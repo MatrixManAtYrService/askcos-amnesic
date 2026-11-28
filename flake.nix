@@ -1,0 +1,108 @@
+{
+  description = "askcos2_amnesic: ASKCOS in a browser tab, checked against pinned upstream";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+
+    # Upstream ASKCOSv2, pinned by flake.lock. Sources only; nothing here is a flake.
+    askcos2-core = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/askcos2_core.git"; flake = false; };
+    template-relevance = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/retro/template_relevance.git"; flake = false; };
+    fast-filter = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/fast_filter.git"; flake = false; };
+    scscore = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/scscore.git"; flake = false; };
+    rxnmapper = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/atom_map/rxnmapper.git"; flake = false; };
+    expand-one = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/tree_search/expand_one.git"; flake = false; };
+    mcts = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/tree_search/mcts.git"; flake = false; };
+    # rdchiral_cpp (MIT). Upstream services pin 1.1.2 from conda-forge.
+    rdchiral-cpp = { url = "git+https://gitlab.com/ljn917/rdchiral_cpp.git"; flake = false; };
+    askcos-vue-nginx = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/askcos-vue-nginx.git"; flake = false; };
+  };
+
+  outputs = inputs:
+    let
+      lib = inputs.nixpkgs.lib;
+      systems = [ "aarch64-darwin" "x86_64-linux" "aarch64-linux" ];
+
+      forAllSystems = f: lib.genAttrs systems (system:
+        let
+          pkgs = import inputs.nixpkgs {
+            inherit system;
+            # mongodb-ce is SSPL. Only the native upstream stack uses it.
+            config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [ "mongodb-ce" ];
+          };
+
+          upstream = import ./nix/upstream { inherit pkgs lib inputs; };
+          weights = import ./nix/weights { inherit pkgs; };
+          chem = import ./nix/chem { inherit pkgs lib; rdchiralSrc = inputs.rdchiral-cpp; };
+          modules = import ./nix/modules { inherit pkgs lib; };
+          harness = import ./nix/checks {
+            inherit pkgs lib inputs chem weights upstream;
+            modulesWasm = modules.wasm;
+          };
+          browser = import ./nix/browser {
+            inherit pkgs lib chem weights;
+            modulesWasm = modules.wasm;
+          };
+        in
+        f { inherit system pkgs upstream weights chem modules harness browser; });
+    in
+    {
+      packages = forAllSystems ({ upstream, weights, chem, modules, browser, ... }:
+        upstream.packages // {
+          default = upstream.packages.upstream-stack;
+
+          # Phase 1: the chemistry module and the first ported module.
+          inherit chem;
+          rdkit-wasm = chem.rdkit;
+        } // lib.concatMapAttrs
+          (version: drv:
+            let tag = lib.replaceStrings [ "." ] [ "_" ] version; in
+            {
+              "chem-${tag}" = drv;
+              "rdkit-wasm-${tag}" = drv.rdkit;
+            })
+          chem.variants // {
+          modules = modules.native;
+          modules-wasm = modules.wasm;
+
+          # Weights converted for the browser, by model name.
+          template-relevance-bkms = weights.templateRelevance.bkms_metabolic.onnx;
+        } // browser.packages);
+
+      apps = forAllSystems ({ system, harness, browser, ... }:
+        let
+          self = inputs.self.packages.${system};
+          named = name: { type = "app"; program = "${self.${name}}/bin/${name}"; };
+        in
+        {
+          default = named "upstream-stack";
+          upstream-stack = named "upstream-stack";
+          upstream-smoke = named "upstream-smoke";
+        } // lib.mapAttrs
+          (name: drv: { type = "app"; program = "${drv}/bin/${name}"; })
+          (harness.apps // browser.apps));
+
+      checks = forAllSystems ({ harness, modules, ... }:
+        harness.checks // { modules = modules.native; });
+
+      # The written contract per module, so other tooling can read it.
+      interfaces = {
+        retro_template_relevance = lib.importJSON ./interfaces/retro_template_relevance.json;
+      };
+
+      devShells = forAllSystems ({ pkgs, ... }: {
+        default = pkgs.mkShell {
+          name = "askcos2-amnesic";
+          packages = [
+            pkgs.cargo
+            pkgs.rustc
+            pkgs.rustfmt
+            pkgs.clippy
+            pkgs.nodejs
+            pkgs.emscripten
+            pkgs.wasm-bindgen-cli
+            pkgs.process-compose
+          ];
+        };
+      });
+    };
+}

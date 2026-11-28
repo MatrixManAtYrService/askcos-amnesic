@@ -1,0 +1,5 @@
+# Rust build output.
+modules/target/
+
+# Recordings and work files that are regenerated.
+golden/logits_*.json

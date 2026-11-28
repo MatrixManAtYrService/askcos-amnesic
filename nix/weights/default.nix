@@ -1,0 +1,67 @@
+# Hash-pinned fetches of upstream model files.
+#
+# `bundle` says whether a file may go into the default static bundle; see
+# "Licensing and provenance" in PLAN.md. Files with `hash = null` have not been
+# fetched yet, so their terms and sizes are unconfirmed.
+{ pkgs }:
+let
+  convertPython = pkgs.python3.withPackages (ps: [ ps.torch ps.onnx ps.onnxruntime ps.numpy ]);
+
+  # .mar -> { model.onnx, templates.jsonl, meta.json }
+  convert = name: file: pkgs.runCommand "template-relevance-${name}-onnx"
+    { nativeBuildInputs = [ pkgs.unzip convertPython ]; }
+    ''
+      mkdir mar
+      unzip -q ${file} -d mar
+      python ${./convert_templ_rel.py} mar $out
+    '';
+
+  mar = { name, url, hash, licence, bundle }: rec {
+    inherit name licence bundle;
+    onnx = convert name file;
+    file =
+      if hash == null then
+        throw "weights: ${name}.mar has no pinned hash yet; prefetch it and fill it in nix/weights/default.nix"
+      else
+        pkgs.fetchurl { name = "${name}.mar"; inherit url hash; };
+  };
+in
+{
+  templateRelevance = {
+    bkms_metabolic = mar {
+      name = "bkms_metabolic";
+      url = "https://www.dropbox.com/s/dux2enmspyaxfho/bkms_metabolic.mar?dl=1";
+      hash = "sha256-Z/IsCT37im+iSVLCx/HPUn5FwVplV66MIaRGqR6uUdI=";
+      licence = "free use (reported)";
+      bundle = true;
+    };
+    pistachio_ringbreaker = mar {
+      name = "pistachio_ringbreaker";
+      url = "https://www.dropbox.com/s/8sfmxbu5ogurjzl/pistachio_ringbreaker.mar?dl=1";
+      hash = null;
+      licence = "free use (reported)";
+      bundle = true;
+    };
+    pistachio = mar {
+      name = "pistachio";
+      url = "https://www.dropbox.com/s/3ql3vkbn4pohfa2/pistachio.mar?dl=1";
+      hash = null;
+      licence = "free use (reported)";
+      bundle = true;
+    };
+    reaxys = mar {
+      name = "reaxys";
+      url = "https://www.dropbox.com/s/yry380bd2ik1r4w/reaxys.mar?dl=1";
+      hash = null;
+      licence = "CC BY-NC 4.0";
+      bundle = false;
+    };
+    reaxys_biocatalysis = mar {
+      name = "reaxys_biocatalysis";
+      url = "https://www.dropbox.com/s/d627vnxzwa8t75m/reaxys_biocatalysis.mar?dl=1";
+      hash = null;
+      licence = "CC BY-NC 4.0";
+      bundle = false;
+    };
+  };
+}
