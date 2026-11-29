@@ -1,0 +1,312 @@
+"""Does upstream's tree search give the same tree twice, and will it give the same one as the port?
+
+Increment 5 of FERMENT.md. The comparison this builds toward is the port's
+tree search against upstream's; the port has no tree search yet (PLAN.md phase
+5), so what runs today is the upstream arm, twice, and the claim that it is
+reproducible at all. That is not a placeholder: a search that does not agree
+with itself cannot be compared to anything, and finding that out is the
+cheapest possible way to learn that the whole comparison needs a different
+design.
+
+**The expander is a table, not a model** (`askcos_verify.expander`). Upstream's
+MCTS asks the gateway for one-step expansions, and the gateway asks whatever
+`tree_search_expand_one`'s `custom_prediction_url` names; the config overlay in
+`nix/upstream/modules.nix` reads that from `EXPAND_ONE_URL`. So the fake is one
+endpoint at the edge, and the search, its selection, its termination and its
+path enumeration are upstream's own code in upstream's own environment. Two
+reasons it is wanted, both about meaning rather than speed: a difference
+between two searches driven by a real model could be the model's, and the real
+expander is a conda environment, a JVM and the weights — the part that would
+not fit beside another project's VMs on this box.
+
+**The bound is the iteration count, and that is checked, not assumed.** MCTS
+runs `while elapsed < expansion_time and not done`, so wall-clock time is a
+hard outer bound. `expansion_time` is set far past what the table can take and
+every recording says which bound stopped it; a run the clock ended is reported
+undecided rather than compared (`askcos_verify.compare.judge_trees`).
+
+The stages, cheapest first:
+
+1. `comparison_works` — in this process, no VM work: a recorded tree against
+   itself must confirm, and against a copy with one edge moved must refute.
+2. `upstream_up` — mongo, the gateway and mcts, with the gateway pointed at
+   the table. Not `template_relevance` and not `expand_one`: the table is
+   standing in for both, which is why this arm costs a fraction of
+   `templ_rel_matches`'s.
+3. `searched` — one search, recorded. Twice, the second after the gateway has
+   been restarted, because the gateway memoizes expand-one answers
+   (`utils/cache.py`): without the restart the second run would be a replay of
+   the first from Mongo, and "it agreed with itself" would be a claim about
+   the cache.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import time
+import urllib.error
+import urllib.request
+
+from ferment.flow import FlowExperiment, experiment, note, stage
+from pydantic import BaseModel
+
+from askcos_verify import compare, expander, stack, trees
+from askcos_verify.stages import (
+    REPO,
+    Broken,
+    Deployed,
+    arch,
+    server,
+    upstream_up,
+    wait_until_up,
+    work_path,
+)
+
+# A port of the fermenter's own choosing, fixed rather than picked at random:
+# it goes into the deployment the gateway was started from, and so into the
+# fingerprint of the stage that started it. An ephemeral port would make every
+# run a new stage and never reuse a checkpoint.
+EXPANDER_PORT = 9399
+
+
+@dataclasses.dataclass
+class Params:
+    """What the run was submitted with (`--param name=value`)."""
+
+    target: str = "CC(=O)Oc1ccccc1C(=O)O"  # aspirin, the table's own target
+    modules: str = "mongo,gateway,mcts"
+    max_iterations: int = 25
+    # Far past what the table can take: the point is that the iteration bound
+    # is what stops the search. If the clock ever wins here, the recording
+    # says so and the comparison refuses to judge it.
+    expansion_time: int = 1800
+    max_depth: int = 4
+    max_branching: int = 25
+    buyables: str = "CC(=O)O,CC(=O)OC(C)=O,O=C=O,c1ccccc1,Clc1ccccc1"
+    tolerance: float = trees.SCORE_TOLERANCE
+
+
+class Searched(BaseModel):
+    arm: str
+    path: str
+    iterations: int
+    bound: str
+    chemicals: int
+    reactions: int
+    paths: int
+    expansions: int
+
+
+def _options(p: Params) -> trees.Options:
+    return trees.Options(
+        max_iterations=p.max_iterations,
+        expansion_time=p.expansion_time,
+        max_depth=p.max_depth,
+        max_branching=p.max_branching,
+        custom_buyables=[s.strip() for s in p.buyables.split(",") if s.strip()],
+    )
+
+
+def _request(p: Params) -> dict[str, object]:
+    """Upstream's `MCTSInput` for one search.
+
+    `custom_buyables` is how a chemical becomes terminal without any reference
+    data: the pricer looks in Mongo, which on this fermenter holds nothing, so
+    termination has to come from the request. That is a property of the
+    instrument and not of upstream — a seeded Mongo would end these searches
+    on real buyability.
+    """
+    options = _options(p)
+    return {
+        "smiles": p.target,
+        "expand_one_options": {
+            # The table ignores filtering and atom mapping; saying so keeps the
+            # gateway from needing fast_filter or rxnmapper to be up.
+            "use_fast_filter": False,
+            "cluster_precursors": False,
+            "return_reacting_atoms": False,
+            "retro_rerank_backend": None,
+        },
+        "build_tree_options": {
+            "expansion_time": options.expansion_time,
+            "max_iterations": options.max_iterations,
+            "max_depth": options.max_depth,
+            "max_branching": options.max_branching,
+            "buyable_logic": "and",
+            "custom_buyables": options.custom_buyables,
+        },
+        "enumerate_paths_options": {"path_format": "json", "json_format": "nodelink"},
+    }
+
+
+# -- stages -------------------------------------------------------------------
+
+
+@stage("tree-comparison-works-{commit}", uses_stack=False, reads=True)
+def comparison_works(commit: str) -> dict[str, str]:
+    """Establish that the tree comparison can refute, before anything is built.
+
+    Two recordings made from one response must confirm; a copy with one edge
+    moved must refute. The committed fixture is small on purpose — what is
+    being checked is the comparison, not the chemistry.
+    """
+    fixture = REPO / "verify/golden/tree_fixed_expander.json"
+    if not fixture.exists():
+        raise Broken(f"no recorded tree at {fixture} to check the comparison against")
+    raw = json.loads(fixture.read_text())
+    same = compare.judge_trees(
+        trees.Recording(**{**raw, "arm": "fixture"}),
+        trees.Recording(**{**raw, "arm": "fixture-again"}),
+    )
+    if same.verdict != "confirmed":
+        raise Broken(f"the comparison does not confirm a tree against itself: {same.verdict}")
+    moved = {**raw, "arm": "perturbed", "edges": [list(e) for e in raw["edges"]]}
+    if not moved["edges"]:
+        raise Broken("the fixture has no edges: nothing to perturb")
+    moved["edges"][0] = [moved["edges"][0][0], "CCO"]  # a step the search did not take
+    refuted = compare.judge_trees(trees.Recording(**raw), trees.Recording(**moved))
+    if refuted.verdict != "refuted":
+        raise Broken(f"the comparison does not refute a moved edge: {refuted.verdict}")
+    note(comparison="can refute", confirmed=same.verdict, refuted=refuted.verdict)
+    return {"confirmed": same.verdict, "refuted": refuted.verdict}
+
+
+@stage("tree-searched-{arm}-{commit}", uses_stack=False, reads=True)
+def searched(start: Deployed, commit: str, arm: str, p: Params) -> Searched:
+    """Run one search against the standing stack and record the tree.
+
+    `start` is the deployment handoff: unread, because what it does is restore
+    the stack this stage needs. The expander runs in this process — it is a
+    table and a socket, nothing worth a process of its own — and what it was
+    asked goes into the recording, because that is the only evidence the search
+    did its own work rather than reading the gateway's cache.
+    """
+    wait_until_up(start.modules)
+    out = work_path(f"tree-{arch()}", f"{arm}-{_target_tag(p.target)}", commit).with_suffix(".tree.json")
+    with expander.FixedExpander(port=EXPANDER_PORT) as fake:
+        note(expander=fake.url, table=len(expander.TABLE))
+        response = _ask_mcts(start.ports.get("gateway", 9100), _request(p))
+        asked = [call.smiles for call in fake.calls]
+    if not asked:
+        raise Broken(
+            "the search never asked the expander: either the gateway answered from its "
+            "cache (utils/cache.py) or it never reached the expander at all. Either way "
+            "this recording is not evidence about the search."
+        )
+    recording = trees.from_response(
+        response, arm=arm, target=p.target, options=_options(p), expansions=asked
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(recording.model_dump_json(indent=2))
+    note(
+        arm=arm,
+        iterations=recording.stats.iterations,
+        bound=recording.bound,
+        chemicals=recording.stats.chemicals,
+        reactions=recording.stats.reactions,
+        paths=recording.stats.paths,
+        expansions=len(asked),
+        recording=str(out),
+    )
+    return Searched(
+        arm=arm,
+        path=str(out),
+        iterations=recording.stats.iterations,
+        bound=recording.bound,
+        chemicals=recording.stats.chemicals,
+        reactions=recording.stats.reactions,
+        paths=recording.stats.paths,
+        expansions=len(asked),
+    )
+
+
+def _ask_mcts(port: int, body: dict[str, object], timeout: float = 3600) -> dict:
+    """One synchronous tree search through the gateway.
+
+    `call-sync-without-token` rather than `call-sync`: the token route wants
+    the OAuth2 dependency, and nothing here has a user.
+    """
+    url = f"http://127.0.0.1:{port}/api/tree-search/mcts/call-sync-without-token"
+    request = urllib.request.Request(
+        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 (loopback)
+            answered = json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        raise Broken(f"the gateway refused the search: {exc.code} {exc.read()[:800]!r}") from exc
+    if answered.get("status") not in (None, "SUCCESS"):
+        raise Broken(f"upstream's search failed: {str(answered.get('error'))[:800]}")
+    if not (answered.get("results") or {}).get("uds"):
+        raise Broken(f"no tree in the answer: {json.dumps(answered)[:800]}")
+    return answered
+
+
+def restart_gateway(modules: tuple[str, ...]) -> None:
+    """Stop and start the stack, to empty the gateway's expand-one cache.
+
+    The gateway drops its `cache` database when it starts (`utils/cache.py`),
+    so a restart is the supported way to ask for an uncached answer. Without
+    it the second search would be served the first one's expansions out of
+    Mongo and the agreement would be the cache's, not the search's.
+    """
+    note(restarting="the stack", why="the gateway caches expand-one answers until it restarts")
+    server("POST", "/askcos/stack/restart", {}, timeout=1800)
+    time.sleep(5)  # let process-compose report the new processes, not the old ones
+    wait_until_up(modules)
+
+
+def _target_tag(target: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(target.encode()).hexdigest()[:8]
+
+
+# -- the experiment -----------------------------------------------------------
+
+
+@experiment()
+def tree_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
+    """Record upstream's tree search twice and judge the pair."""
+    commit = stack.pushed_commit(REPO)
+    modules = tuple(m.strip() for m in p.modules.split(",") if m.strip())
+    x.note(
+        commit=commit,
+        target=p.target,
+        modules=", ".join(modules),
+        max_iterations=p.max_iterations,
+        arch=arch(),
+    )
+
+    checked = comparison_works(commit)
+
+    expander_url = f"http://127.0.0.1:{EXPANDER_PORT}{expander.PATH}"
+    deployed = upstream_up(commit, modules, expander_url)
+
+    first = searched(deployed, commit, "upstream-a", p)
+    restart_gateway(modules)
+    second = searched(deployed, commit, "upstream-b", p)
+
+    comparison = compare.judge_trees(
+        trees.read(first.path), trees.read(second.path), tolerance=p.tolerance
+    )
+    summary = compare.summarise([comparison])
+    for claim in summary["claims"]:
+        x.note(claim=claim)
+
+    # The port's arm, named and not faked. When PLAN.md phase 5 lands, this is
+    # where its recording joins, and the claims above are already written.
+    x.note(
+        port_arm="not built",
+        why="the page has no tree search yet (PLAN.md phase 5); this run judges upstream against itself",
+    )
+    return x.report(
+        commit=commit,
+        target=p.target,
+        arch=arch(),
+        comparison_checked=checked,
+        expander=expander_url,
+        arms={"upstream-a": first.model_dump(), "upstream-b": second.model_dump(), "tab": None},
+        **summary,
+    )

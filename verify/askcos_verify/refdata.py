@@ -45,7 +45,17 @@ from typing import Any, Protocol
 #   one of them a request the comparison itself had made, so a second export
 #   after another run would key differently and claim to be different
 #   reference data. Reference data cannot include a record of who read it.
-SKIP_DATABASES = frozenset({"admin", "config", "local", "logs"})
+# - cache: the gateway's own memo of module answers (`utils/cache.py`). It is
+#   keyed by request and filled by whatever has been asked lately, so an
+#   export after a tree search would carry that search's expansions. The
+#   gateway drops this database when it starts, which says plainly enough that
+#   nothing in it is data anyone is meant to keep.
+# - results: saved tree-search results (`utils/tree_search_results.py`), one
+#   document per search somebody ran. The output of using askcos, not an input
+#   to it.
+#
+# Everything upstream ships as reference data lives in `askcos`.
+SKIP_DATABASES = frozenset({"admin", "cache", "config", "local", "logs", "results"})
 
 
 class Collection(Protocol):

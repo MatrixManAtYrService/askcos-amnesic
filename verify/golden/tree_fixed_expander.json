@@ -1,0 +1,67 @@
+{
+  "arm": "fixture",
+  "target": "CC(=O)Oc1ccccc1C(=O)O",
+  "options": {
+    "max_iterations": 5,
+    "expansion_time": 600,
+    "max_depth": 3,
+    "max_branching": 25,
+    "custom_buyables": [
+      "CC(=O)O"
+    ]
+  },
+  "stats": {
+    "iterations": 5,
+    "chemicals": 3,
+    "reactions": 1,
+    "templates": 1,
+    "paths": 1,
+    "build_seconds": 12.5,
+    "path_seconds": 0.4
+  },
+  "nodes": [
+    {
+      "smiles": "CC(=O)O",
+      "terminal": true,
+      "expanded": false,
+      "done": true,
+      "model_score": null,
+      "plausibility": null
+    },
+    {
+      "smiles": "CC(=O)O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O",
+      "terminal": false,
+      "expanded": false,
+      "done": false,
+      "model_score": 0.9,
+      "plausibility": 0.8
+    },
+    {
+      "smiles": "CC(=O)Oc1ccccc1C(=O)O",
+      "terminal": false,
+      "expanded": true,
+      "done": false,
+      "model_score": null,
+      "plausibility": null
+    }
+  ],
+  "edges": [
+    [
+      "CC(=O)O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O",
+      "CC(=O)O"
+    ],
+    [
+      "CC(=O)Oc1ccccc1C(=O)O",
+      "CC(=O)O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O"
+    ]
+  ],
+  "routes": [
+    [
+      "CC(=O)O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O"
+    ]
+  ],
+  "expansions": [
+    "CC(=O)Oc1ccccc1C(=O)O",
+    "CC(=O)O"
+  ]
+}

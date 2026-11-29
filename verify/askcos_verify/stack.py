@@ -66,13 +66,29 @@ class Deployment:
     commit: str
     specs: dict[str, dict]  # name -> {port, depends_on, launcher}, from the flake
     launchers: dict[str, str]  # name -> store path of the launcher package
+    # Where the gateway sends one-step expansion, if not to upstream's own
+    # service (`EXPAND_ONE_URL`, read by the config overlay in
+    # nix/upstream/modules.nix). Part of the deployment and not of a request,
+    # because it changes what every answer from this stack means: `stack show`
+    # prints it, and a stage that stood the stack up is fingerprinted on it.
+    expand_one_url: str | None = None
 
     def to_dict(self) -> dict:
-        return {"commit": self.commit, "specs": self.specs, "launchers": self.launchers}
+        return {
+            "commit": self.commit,
+            "specs": self.specs,
+            "launchers": self.launchers,
+            "expand_one_url": self.expand_one_url,
+        }
 
     @classmethod
     def from_dict(cls, raw: dict) -> Deployment:
-        return cls(commit=raw["commit"], specs=raw["specs"], launchers=raw["launchers"])
+        return cls(
+            commit=raw["commit"],
+            specs=raw["specs"],
+            launchers=raw["launchers"],
+            expand_one_url=raw.get("expand_one_url"),
+        )
 
     @property
     def names(self) -> list[str]:
@@ -86,7 +102,7 @@ def _nix(args: list[str], cwd: Path | None = None) -> str:
     return out.stdout.strip()
 
 
-def build(repo: Path, modules: list[str] | None = None) -> Deployment:
+def build(repo: Path, modules: list[str] | None = None, expand_one_url: str | None = None) -> Deployment:
     """Build the launchers for `modules` (default: everything the flake knows)
     out of the checkout at `repo`. Slow the first time, and it needs egress:
     run it while a client is attached."""
@@ -108,7 +124,9 @@ def build(repo: Path, modules: list[str] | None = None) -> Deployment:
         )
         for name in wanted
     }
-    return Deployment(commit=pushed_commit(repo), specs=specs, launchers=launchers)
+    return Deployment(
+        commit=pushed_commit(repo), specs=specs, launchers=launchers, expand_one_url=expand_one_url
+    )
 
 
 def pushed_commit(repo: Path) -> str:
@@ -165,6 +183,8 @@ class AskcosStack:
             # `response.json()` raising. Nothing about it looks like a proxy.
             **_no_proxy_env(),
         }
+        if deployment.expand_one_url:
+            env["EXPAND_ONE_URL"] = deployment.expand_one_url
         out = []
         for name in deployment.names:
             spec = deployment.specs[name]

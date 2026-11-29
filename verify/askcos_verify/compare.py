@@ -39,7 +39,7 @@ from ferment.flow.predict import Judgement, Verdict, overall
 from ferment.lab.lens import Changed, Delta, Lens, OnlyIn, as_json, diff, observe
 
 from askcos_verify import cut as cut_mod
-from askcos_verify import lenses
+from askcos_verify import lenses, trees
 from askcos_verify.lenses import SCORE_TOLERANCE, Recording
 
 # Differences listed in a report. The whole count is always reported; this
@@ -177,8 +177,15 @@ def judge(
     )
 
 
-def _deltas(lens: type[Lens[Any, Any]], a: Recording, b: Recording) -> list[Delta[Any, Any]]:
-    """Every difference two recordings show through one lens, in key order."""
+def _deltas(
+    lens: type[Lens[Any, Any]],
+    a: Recording | trees.Recording,
+    b: Recording | trees.Recording,
+) -> list[Delta[Any, Any]]:
+    """Every difference two recordings show through one lens, in key order.
+
+    A lens knows which recording it reads; this only needs the pair to be the
+    kind that lens takes, which is why both shapes are allowed here."""
     left, right = observe(lens(a)), observe(lens(b))  # type: ignore[call-arg]
     if left.sha256 == right.sha256:
         return []  # The hashes are what make the common case free.
@@ -268,3 +275,153 @@ def summarise(comparisons: Iterable[Comparison]) -> dict[str, Any]:
         "claims": [f"{j.verdict}: {j.prediction} - {j.why}" for c in done for j in c.judgements],
         "comparisons": [c.as_json() for c in done],
     }
+
+
+# -- tree search --------------------------------------------------------------
+#
+# The same idea applied to a different subject, and in the same order: first
+# whether the two runs are comparable at all, then what they explored, then
+# what they made of it.
+#
+# The guard that has no counterpart in template relevance is the bound. MCTS's
+# loop is `while elapsed < expansion_time and not done`, so a slow machine
+# ends a search wherever it had got to. Two such runs that agree are two runs
+# that happened to be interrupted in the same place, which is luck, not
+# evidence — so a recording the clock stopped makes every claim `undecided`
+# and says which recording it was.
+
+
+@dataclasses.dataclass(frozen=True)
+class TreeComparison:
+    arms: tuple[str, str]
+    target: str | None
+    judgements: list[Judgement]
+    stats: dict[str, Any]
+    scores: dict[str, Any] | None
+
+    @property
+    def verdict(self) -> Verdict:
+        return overall(self.judgements)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "arms": list(self.arms),
+            "target": self.target,
+            "verdict": self.verdict,
+            "stats": self.stats,
+            "scores": self.scores,
+            "claims": [j.model_dump() if hasattr(j, "model_dump") else j for j in self.judgements],
+        }
+
+
+TREE_LENSES: tuple[type[Lens[Any, Any]], ...] = (
+    trees.Explored,
+    trees.Joins,
+    trees.Routes,
+    trees.Totals,
+    trees.Asked,
+)
+
+_TREE_WHY = {
+    "explored": (
+        "every chemical and reaction reached, with the same decision about each",
+        "the searches reached different nodes, or decided differently about one",
+    ),
+    "joins": (
+        "the graph's edges are the same, so the searches took the same steps",
+        "the graph differs: a step one search took, the other did not",
+    ),
+    "routes": (
+        "the same routes were enumerated, by their reactions",
+        "the enumerated routes differ",
+    ),
+    "totals": (
+        "the counts the search reports agree",
+        "the search's own counts differ",
+    ),
+    "asked": (
+        "both searches asked the expander the same questions, as often",
+        "the expansions asked for differ; a cached answer or a search that "
+        "never reached the expander looks like this",
+    ),
+}
+
+
+def judge_trees(
+    a: trees.Recording, b: trees.Recording, *, tolerance: float = trees.SCORE_TOLERANCE
+) -> TreeComparison:
+    """Judge two tree-search recordings against each other."""
+    names = (a.arm, b.arm)
+    target = trees.covered(a, b)
+    stats = {
+        "iterations": {a.arm: a.stats.iterations, b.arm: b.stats.iterations},
+        "bound": {a.arm: a.bound, b.arm: b.bound},
+        "chemicals": {a.arm: a.stats.chemicals, b.arm: b.stats.chemicals},
+        "reactions": {a.arm: a.stats.reactions, b.arm: b.stats.reactions},
+        "paths": {a.arm: a.stats.paths, b.arm: b.stats.paths},
+        "seconds": {a.arm: a.stats.build_seconds, b.arm: b.stats.build_seconds},
+    }
+    if target is None:
+        why = f"the arms searched different targets ({a.target!r} and {b.target!r})"
+        return TreeComparison(names, None, [_undecided(lens, names, why) for lens in TREE_LENSES], stats, None)
+    rushed = [r.arm for r in (a, b) if r.stopped_by_the_clock]
+    if rushed:
+        why = (
+            f"wall-clock time ended the search in {', '.join(rushed)} "
+            f"(expansion_time, not the iteration bound), so it explored what that machine "
+            "managed in the time: nothing here is a function of the inputs"
+        )
+        return TreeComparison(names, target, [_undecided(lens, names, why) for lens in TREE_LENSES], stats, None)
+
+    judgements = []
+    for lens in TREE_LENSES:
+        deltas = _deltas(lens, a, b)
+        confirmed, refuted = _TREE_WHY[lens.name]
+        judgements.append(_same(lens, names, deltas, confirmed=confirmed, refuted=refuted))
+        if lens is trees.Explored and deltas:
+            # The graph is what every later claim is about. Reporting the
+            # consequences as findings of their own would say five things
+            # happened when one did.
+            judgements.extend(
+                _undecided(rest, names, "the searches explored different graphs: see `explored`")
+                for rest in TREE_LENSES[1:]
+            )
+            return TreeComparison(names, target, judgements, stats, None)
+
+    drift = trees.score_deltas(a, b, tolerance)
+    scores = {
+        "compared": drift.compared,
+        "worst": drift.worst,
+        "where": drift.where,
+        "tolerance": tolerance,
+    }
+    if drift.compared:
+        judgements.append(
+            Judgement(
+                prediction=f"scores: within {tolerance} in {names[0]} and {names[1]}",
+                lens="tree-scores",
+                arms=list(names),
+                verdict="confirmed" if drift.within else "refuted",
+                why=(
+                    f"{drift.compared} compared, worst {drift.worst:.3g}"
+                    if drift.within
+                    else f"{drift.where} moved by {drift.worst:.3g}"
+                ),
+                differences=0 if drift.within else 1,
+            )
+        )
+    else:
+        judgements.append(
+            _undecided_scores(names, "neither recording carries a reaction score to compare")
+        )
+    return TreeComparison(names, target, judgements, stats, scores)
+
+
+def _undecided_scores(arms: tuple[str, str], why: str) -> Judgement:
+    return Judgement(
+        prediction=f"scores: within tolerance in {arms[0]} and {arms[1]}",
+        lens="tree-scores",
+        arms=list(arms),
+        verdict="undecided",
+        why=why,
+    )

@@ -1,0 +1,345 @@
+"""What "the same tree search" means, as lenses, and what stopped the search.
+
+Upstream's MCTS answers with a graph of every chemical and reaction it
+explored, a set of enumerated routes, and a handful of statistics. Deciding
+what of that is the answer took reading its loop (`mcts_controller.py`), and
+these are the decisions:
+
+- **The graph is the answer.** Which chemicals were reached, which reactions
+  joined them, and which of them the search called terminal. Two searches that
+  explored the same graph took the same decisions, because the graph is built
+  by those decisions and nothing else.
+- **Node ids in the routes are not.** `enumerate_paths` labels a route's nodes
+  with fresh UUID4s per run, and hands back `uuid2smiles` to read them. So a
+  route is recorded as the set of its reaction SMILES, resolved through that
+  map; a bare `!=` on the route documents would refuse two identical searches.
+- **Times are never part of it.** `build_time`, `path_time` and
+  `first_path_time` measure the machine, and nothing about them is a property
+  of the search. They are recorded for people and never claimed.
+- **Scores are compared by difference, like template relevance's.** The tree
+  carries a model score and a plausibility per reaction node; with a fixed
+  expander these should be identical, and comparing by delta says *how far
+  off* rather than only *whether*, which is the difference between a finding
+  and a mystery.
+- **What stopped the search has to be claimed first.** The loop is
+  `while elapsed < expansion_time and not done`, so wall-clock time is a hard
+  outer bound sitting next to the iteration count. A search the clock stopped
+  explored however much that machine managed in the time, which is not a
+  function of the inputs and so is not comparable to anything. `bound` reads
+  the statistics and says which one it was; a recording the clock stopped is
+  reported undecided rather than compared, because a comparison of two such
+  runs that happened to agree would be luck reported as evidence.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+from ferment.lab.lens import Entry, Lens
+from pydantic import BaseModel
+
+# The reaction scores a fixed expander hands out are exact, so this is tighter
+# than template relevance's 1e-6: any drift at all would be the search's own
+# arithmetic, which is worth seeing.
+SCORE_TOLERANCE = 1e-9
+
+
+class Options(BaseModel):
+    """The knobs a recording was made with: part of the recording, because two
+    searches run with different bounds are not two readings of one thing."""
+
+    max_iterations: int
+    expansion_time: int
+    max_depth: int
+    max_branching: int
+    custom_buyables: list[str] = []
+
+
+class Stats(BaseModel):
+    iterations: int
+    chemicals: int
+    reactions: int
+    templates: int
+    paths: int
+    # Kept for people and never claimed; see the module docstring.
+    build_seconds: float | None = None
+    path_seconds: float | None = None
+
+
+class Node(BaseModel):
+    smiles: str
+    terminal: bool
+    expanded: bool
+    done: bool
+    # Reaction nodes carry these; chemical nodes do not.
+    model_score: float | None = None
+    plausibility: float | None = None
+
+
+class Recording(BaseModel):
+    """One arm's search over one target."""
+
+    arm: str
+    target: str
+    options: Options
+    stats: Stats
+    nodes: list[Node]
+    edges: list[tuple[str, str]]
+    routes: list[list[str]]  # each route as its reaction SMILES, sorted
+    expansions: list[str]  # what the expander was asked, in order
+
+    @property
+    def stopped_by_the_clock(self) -> bool:
+        """Did wall-clock time end this search rather than the bound?
+
+        The loop checks the clock *and* `done`, so a run that reached its
+        iteration bound is a run the bound stopped. One short of it, with the
+        tree not otherwise finished, is a run the clock stopped — and `done`
+        can also be true because the target was solved or the tree ran out,
+        which is a fine, reproducible reason to stop.
+        """
+        return self.stats.iterations < self.options.max_iterations and not self.finished_the_tree
+
+    @property
+    def bound(self) -> str:
+        """What ended this search, in a word: the clock, the iteration bound,
+        or the tree itself running out — the last being the best ending, and
+        the only one that says the table was explored to exhaustion."""
+        if self.stopped_by_the_clock:
+            return "clock"
+        if self.stats.iterations >= self.options.max_iterations:
+            return "iterations"
+        return "tree"
+
+    @property
+    def finished_the_tree(self) -> bool:
+        """Did the search run out of tree before it ran out of either bound?
+
+        With a fixed table that is the usual ending: every chemical reachable
+        from the target is expanded, so `_select` backtracks to the root and
+        the loop breaks. Reproducible, and the best outcome for a comparison.
+        """
+        return all(node.expanded or node.terminal for node in self.nodes if _is_chemical(node.smiles))
+
+
+def _is_chemical(smiles: str) -> bool:
+    return ">>" not in smiles
+
+
+def read(path: Path | str) -> Recording:
+    """A recording from disk. The arm is in the file: a recording that had to
+    be told which arm it came from could be relabelled by the reader."""
+    return Recording(**json.loads(Path(path).read_text()))
+
+
+def from_response(
+    response: dict[str, Any], *, arm: str, target: str, options: Options, expansions: list[str]
+) -> Recording:
+    """Turn what the gateway answered into a recording.
+
+    The shape is upstream's: `results.uds` holds `node_dict` (by SMILES),
+    `graph` (links, by SMILES), `pathways` (links, by UUID) and `uuid2smiles`;
+    `results.stats` holds the counts. A missing piece raises rather than
+    recording a tree with holes in it.
+    """
+    results = response["results"]
+    uds, raw_stats = results["uds"], results["stats"]
+    nodes = [
+        Node(
+            smiles=smiles,
+            terminal=bool(node.get("terminal", False)),
+            expanded=bool(node.get("expanded", False)),
+            done=bool(node.get("done", False)),
+            model_score=_number(node.get("rxn_score_from_model")),
+            plausibility=_number(node.get("plausibility")),
+        )
+        for smiles, node in sorted(uds["node_dict"].items())
+    ]
+    edges = sorted((link["source"], link["target"]) for link in uds["graph"])
+    uuid2smiles = uds["uuid2smiles"]
+    routes = sorted(
+        sorted(
+            uuid2smiles.get(link["target"], link["target"])
+            for link in route
+            if ">>" in uuid2smiles.get(link["target"], "")
+        )
+        for route in uds["pathways"]
+    )
+    stats = Stats(
+        iterations=raw_stats["total_iterations"],
+        chemicals=raw_stats["total_chemicals"],
+        reactions=raw_stats["total_reactions"],
+        templates=raw_stats["total_templates"],
+        paths=raw_stats["total_paths"],
+        build_seconds=_number(raw_stats.get("build_time")),
+        path_seconds=_number(raw_stats.get("path_time")),
+    )
+    return Recording(
+        arm=arm,
+        target=target,
+        options=options,
+        stats=stats,
+        nodes=nodes,
+        edges=edges,
+        routes=routes,
+        expansions=expansions,
+    )
+
+
+def _number(value: Any) -> float | None:
+    return None if value is None else float(value)
+
+
+@dataclasses.dataclass(frozen=True, order=True)
+class NodeKey:
+    smiles: str
+
+
+@dataclasses.dataclass(frozen=True, order=True)
+class RouteKey:
+    position: int
+
+
+@dataclasses.dataclass(frozen=True)
+class Shape:
+    terminal: bool
+    expanded: bool
+    done: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class Route:
+    reactions: tuple[str, ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class Counts:
+    chemicals: int
+    reactions: int
+    templates: int
+    paths: int
+
+
+@dataclasses.dataclass(frozen=True)
+class _OnRecording:
+    recording: Recording
+
+
+@dataclasses.dataclass(frozen=True)
+class Explored(_OnRecording, Lens[NodeKey, Shape]):
+    """Every node the search reached, and what it decided about it.
+
+    First of the lenses: if two searches explored different graphs, every
+    other difference is a consequence of that one."""
+
+    name = "explored"
+
+    def read(self) -> Iterator[Entry[NodeKey, Shape]]:
+        for node in self.recording.nodes:
+            yield Entry(
+                key=NodeKey(node.smiles),
+                value=Shape(terminal=node.terminal, expanded=node.expanded, done=node.done),
+            )
+
+
+@dataclasses.dataclass(frozen=True)
+class Joins(_OnRecording, Lens[NodeKey, tuple[str, ...]]):
+    """Which chemicals each node leads to: the graph's edges, by SMILES."""
+
+    name = "joins"
+
+    def read(self) -> Iterator[Entry[NodeKey, tuple[str, ...]]]:
+        by_source: dict[str, list[str]] = {}
+        for source, target in self.recording.edges:
+            by_source.setdefault(source, []).append(target)
+        for source, targets in sorted(by_source.items()):
+            yield Entry(key=NodeKey(source), value=tuple(sorted(targets)))
+
+
+@dataclasses.dataclass(frozen=True)
+class Routes(_OnRecording, Lens[RouteKey, Route]):
+    """The enumerated routes, each as its reactions, UUIDs resolved away."""
+
+    name = "routes"
+
+    def read(self) -> Iterator[Entry[RouteKey, Route]]:
+        for position, route in enumerate(self.recording.routes):
+            yield Entry(key=RouteKey(position), value=Route(tuple(route)))
+
+
+@dataclasses.dataclass(frozen=True)
+class Asked(_OnRecording, Lens[NodeKey, int]):
+    """What the expander was asked, and how often.
+
+    Not a property of the tree, and that is the point: a run served a cached
+    answer, or one that never reached the expander at all, leaves a tree that
+    looks ordinary. The questions are the only record that the search did its
+    own work."""
+
+    name = "asked"
+
+    def read(self) -> Iterator[Entry[NodeKey, int]]:
+        counts: dict[str, int] = {}
+        for smiles in self.recording.expansions:
+            counts[smiles] = counts.get(smiles, 0) + 1
+        for smiles, count in sorted(counts.items()):
+            yield Entry(key=NodeKey(smiles), value=count)
+
+
+@dataclasses.dataclass(frozen=True)
+class Totals(_OnRecording, Lens[NodeKey, Counts]):
+    """The search's own counts, which should follow from the graph but are
+    worth claiming separately: they are what upstream reports to a caller."""
+
+    name = "totals"
+
+    def read(self) -> Iterator[Entry[NodeKey, Counts]]:
+        s = self.recording.stats
+        yield Entry(
+            key=NodeKey(self.recording.target),
+            value=Counts(
+                chemicals=s.chemicals, reactions=s.reactions, templates=s.templates, paths=s.paths
+            ),
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class ScoreDrift:
+    compared: int
+    worst: float
+    where: str | None
+    within: bool
+
+
+def score_deltas(a: Recording, b: Recording, tolerance: float = SCORE_TOLERANCE) -> ScoreDrift:
+    """How far the reaction scores moved between two recordings.
+
+    Only nodes both recordings hold, and only those where both carry a score:
+    a chemical node has none, and claiming otherwise would compare None with
+    None and call it agreement.
+    """
+    theirs = {node.smiles: node for node in b.nodes}
+    compared, worst, where = 0, 0.0, None
+    for node in a.nodes:
+        other = theirs.get(node.smiles)
+        if other is None:
+            continue
+        for field in ("model_score", "plausibility"):
+            mine, yours = getattr(node, field), getattr(other, field)
+            if mine is None or yours is None:
+                continue
+            compared += 1
+            delta = abs(mine - yours)
+            if delta > worst:
+                worst, where = delta, f"{node.smiles} {field}"
+    return ScoreDrift(compared=compared, worst=worst, where=where, within=worst <= tolerance)
+
+
+def covered(*recordings: Recording) -> str | None:
+    """The target all the recordings are about, or None if they disagree."""
+    targets = {recording.target for recording in recordings}
+    return targets.pop() if len(targets) == 1 else None

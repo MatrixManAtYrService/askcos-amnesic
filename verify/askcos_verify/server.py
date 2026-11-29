@@ -38,9 +38,17 @@ GATEWAY = "gateway"
 
 
 class Deploy(BaseModel):
-    """Which of upstream's processes to run. `modules` omitted: all of them."""
+    """Which of upstream's processes to run. `modules` omitted: all of them.
+
+    `expand_one_url`: where the gateway sends one-step expansion. Omitted,
+    upstream's own expand_one service answers it, as shipped. Given, it is
+    whatever is listening there — the verification flow points it at a fixed
+    table so that a tree-search comparison is about the search
+    (`askcos_verify.expander`).
+    """
 
     modules: list[str] | None = None
+    expand_one_url: str | None = None
 
 
 def systemd_launch(
@@ -130,7 +138,7 @@ def build_app():
         Slow the first time (nix fetches), and the modules then resolve their
         conda environments on first start: `GET /board` shows the wait."""
         try:
-            deployment = stack_mod.build(repo, req.modules)
+            deployment = stack_mod.build(repo, req.modules, req.expand_one_url)
         except RuntimeError as e:
             raise HTTPException(422, str(e)) from e
         workload.record(deployment)
@@ -139,6 +147,21 @@ def build_app():
         # process's readiness, say how it's going.
         controller.relaunch(wait_ready=False)
         return deployment.to_dict()
+
+    @app.post("/askcos/stack/restart")
+    def restart_stack():
+        """Stop and start the recorded stack, without rebuilding anything.
+
+        The reason this exists rather than re-posting the deployment: the
+        gateway memoizes module answers in Mongo and drops that database when
+        it starts (upstream's `utils/cache.py`), so a restart is the supported
+        way to ask it for an uncached answer. A comparison that wants two
+        independent runs of the same search needs exactly that.
+        """
+        if workload.deployment() is None:
+            raise HTTPException(409, "nothing is deployed to restart")
+        controller.relaunch(wait_ready=False)
+        return {"restarted": True}
 
     @app.delete("/askcos/stack")
     def teardown_stack():

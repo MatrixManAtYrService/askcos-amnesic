@@ -33,6 +33,8 @@ let
   # A config for the gateway that enables only the working set. It is added
   # next to upstream's configs; no upstream file is edited.
   gatewayConfig = pkgs.writeText "module_config_working_set.py" ''
+    import os
+
     from configs.module_config_full import module_config
 
     _keep = ${builtins.toJSON workingSet}
@@ -43,6 +45,18 @@ let
     module_config["retro_template_relevance"]["deployment"][
         "available_model_names"
     ] = ${builtins.toJSON templateSets}
+
+    # Where one-step expansion comes from. Unset: upstream's own expand_one
+    # service, as shipped. Set: anything answering that contract on that URL,
+    # which is how the verification flow substitutes a fixed table for the
+    # model (verify/askcos_verify/expander.py) and compares two tree searches
+    # rather than two models. The gateway already supports this; no upstream
+    # file is edited to allow it.
+    _expand_one = os.environ.get("EXPAND_ONE_URL", "")
+    if _expand_one:
+        module_config["tree_search_expand_one"]["deployment"][
+            "custom_prediction_url"
+        ] = _expand_one
   '';
 
   torchStack = {

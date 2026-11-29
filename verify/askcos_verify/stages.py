@@ -173,14 +173,23 @@ def covers_corpus(responses: Path, corpus: Path) -> bool:
 
 
 @stage("upstream-up-{commit}", checkpoint=True, uses_stack=False, reads=True)
-def upstream_up(commit: str, modules: tuple[str, ...]) -> Deployed:
+def upstream_up(commit: str, modules: tuple[str, ...], expand_one_url: str = "") -> Deployed:
     """Build upstream's launchers from the pushed checkout and run exactly those.
 
     Checkpointed because this is the expensive state on the fermenter: six
     conda environments and a seeded Mongo. A later run restores it instead of
     resolving them again.
+
+    `expand_one_url` is an argument rather than something the caller arranges
+    afterwards, so it lands in the stage's fingerprint: a stack whose expander
+    is a table is not the stack whose expander is upstream's model, and
+    restoring one for the other would compare two different things while
+    reporting one name.
     """
-    deployed = server("POST", "/askcos/stack", {"modules": list(modules)}, timeout=3600)
+    body: dict[str, object] = {"modules": list(modules)}
+    if expand_one_url:
+        body["expand_one_url"] = expand_one_url
+    deployed = server("POST", "/askcos/stack", body, timeout=3600)
     ports = {name: int(spec["port"]) for name, spec in (deployed.get("specs") or {}).items()}
     wait_until_up(modules)
     return Deployed(commit=commit, modules=modules, ports=ports)

@@ -61,6 +61,10 @@ def mongo(**extra):
             "admin": {"system.version": [{"_id": "x"}]},
             "local": {"startup_log": [{"_id": "y"}]},
             "logs": {"api_calls": [{"_id": "call-1"}, {"_id": "call-2"}]},
+            # Written by using askcos, not shipped with it: the gateway's memo
+            # of module answers, and the trees somebody searched for.
+            "cache": {"tree_search_expand_one": [{"_id": "memo-1"}]},
+            "results": {"results": [{"_id": "search-1"}]},
             **extra,
         }
     )
@@ -73,8 +77,9 @@ def test_the_inventory_leaves_mongo_s_own_bookkeeping_out() -> None:
 
 
 def test_reading_the_data_does_not_change_what_the_data_is() -> None:
-    # The gateway logs every call, so running the comparison changes `logs`.
-    # If that counted, every export would claim to be new reference data.
+    # The gateway logs every call, caches every module answer and saves every
+    # tree somebody searched for. If any of those counted, every export would
+    # claim to be new reference data.
     before = refdata.inventory(mongo())
     busier = FakeMongo(
         {
@@ -83,6 +88,8 @@ def test_reading_the_data_does_not_change_what_the_data_is() -> None:
                 for k, v in mongo().databases.items()
             },
             "logs": {"api_calls": [{"_id": f"call-{i}"} for i in range(99)]},
+            "cache": {"tree_search_expand_one": [{"_id": f"memo-{i}"} for i in range(40)]},
+            "results": {"results": [{"_id": f"search-{i}"} for i in range(7)]},
         }
     )
     assert refdata.inventory(busier).key() == before.key()
