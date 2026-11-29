@@ -597,7 +597,11 @@ Seven faults, found in this order, each by something cheaper than the last:
   derivation paths, from one `nix eval` and no build. A derivation path is the
   hash of everything that goes into the launcher, so it moves when a pin, a
   conda spec or the gateway's generated config moves, and sits still for
-  everything else — checked by hand both ways.
+  everything else — checked by hand both ways, and then measured: run 22 paid
+  the last re-seed for the rename (**13m 46s**), and run 23, a
+  documentation-only commit, restored both checkpoints instead
+  (`reused=32`, `reused=33`, no load at all) and finished the same six
+  confirmations in **2m 41s**.
 
 Reading upstream for all this also turned up two Mongo databases the gateway
 writes *while it runs*: `cache` (its memo of module answers) and `results`
@@ -971,8 +975,10 @@ made on changes, because `seeded` starts from `upstream_up`'s handoff and a
 stage's fingerprint includes the stage it starts from. That used to mean every
 commit to this repository, which is how runs 20 and 21 each came to re-seed
 for a change to a lens; `upstream_up` is keyed on the launchers' derivation
-paths now, so the bill arrives only when what upstream runs really changes. A
-genuinely new module set still pays it once.
+paths now, so the bill arrives only when what upstream runs really changes:
+run 22 took 13m 46s building and seeding, and run 23 — a commit that touched
+only documentation — restored both checkpoints and ran the same comparison in
+2m 41s. A genuinely new module set still pays it once.
 
 ## Decisions, with recommendations
 
