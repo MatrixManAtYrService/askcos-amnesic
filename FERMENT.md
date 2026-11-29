@@ -496,12 +496,29 @@ and not 4.
 Both arms ended with `bound=tree`: the table was explored out, not cut short
 by a clock or a count.
 
-**Run 15, for comparison, explored 13 nodes and compared 10 scores**, because
-termination came from a stop list written into the experiment. The deeper tree
-was the instrument's, not the chemistry's. Getting both — a real catalogue and
-a tree worth walking — needs a table whose intermediates are not purchasable,
-which is a separate change; candidates can be checked first, since
-`POST /api/buyables/lookup` answers for a list of SMILES in one call. The second recording is taken after a stack restart,
+**Buyability is an input, and there are two ways to supply it**, so there are
+two cases and each recording says which it used (`terminated_by`):
+
+| | catalogue (run 23) | list (run 27) |
+|---|---|---|
+| profile | `bkms` | `bkms_unpriced` |
+| `custom_buyables` | empty | the table's five leaves, computed |
+| nodes | 6 | **13** — 8 chemicals, 5 reactions |
+| expansions | 1 | **3** |
+| routes | 2 | **4** |
+| scores compared | 4 | **10**, worst 0.0 |
+| `priced` | 3 | 0 |
+
+Neither is more honest than the other. The catalogue is the input a user has,
+and it ends this table's search after one expansion because aspirin's
+precursors are all purchasable. A list is small enough to sit inside the
+recording, so two implementations can be handed it character for character,
+and it chooses the depth of the tree rather than discovering it — which is why
+it is the case the port's arm will be judged on. Both are on the shelf, each
+keyed on the data it holds, and both recordings are committed as fixtures
+(`golden/tree_fixed_expander.json`, `golden/tree_priced.json`) because they
+exercise different halves of the `explored` lens: the deep one has routes and
+no prices, the shallow one prices and no routes. The second recording is taken after a stack restart,
 because the gateway memoizes expand-one answers in Mongo and drops that
 database when it starts — without the restart the second run would be a
 replay of the first and "it agreed with itself" would be a claim about the

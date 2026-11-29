@@ -1,5 +1,5 @@
 {
-  "arm": "fixture",
+  "arm": "upstream-a",
   "target": "CC(=O)Oc1ccccc1C(=O)O",
   "options": {
     "max_iterations": 25,
@@ -9,9 +9,9 @@
     "custom_buyables": [
       "CC(=O)O",
       "CC(=O)OC(C)=O",
+      "Clc1ccccc1",
       "O=C=O",
-      "c1ccccc1",
-      "Clc1ccccc1"
+      "c1ccccc1"
     ]
   },
   "stats": {
@@ -20,111 +20,98 @@
     "reactions": 5,
     "templates": 5,
     "paths": 4,
-    "build_seconds": 0.5072677135467529,
-    "path_seconds": 0.013305187225341797
+    "build_seconds": 0.8272786140441895,
+    "path_seconds": 0.015124320983886719
   },
   "nodes": [
     {
       "smiles": "CC(=O)O",
       "terminal": true,
-      "expanded": false,
-      "done": false,
+      "ppg": 0.0,
       "model_score": null,
       "plausibility": null
     },
     {
       "smiles": "CC(=O)O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O",
       "terminal": false,
-      "expanded": false,
-      "done": false,
+      "ppg": null,
       "model_score": 0.9,
       "plausibility": 0.8
     },
     {
       "smiles": "CC(=O)OC(C)=O",
       "terminal": true,
-      "expanded": false,
-      "done": false,
+      "ppg": 0.0,
       "model_score": null,
       "plausibility": null
     },
     {
       "smiles": "CC(=O)OC(C)=O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O",
       "terminal": false,
-      "expanded": false,
-      "done": false,
+      "ppg": null,
       "model_score": 0.45,
       "plausibility": 0.8
     },
     {
       "smiles": "CC(=O)Oc1ccccc1C(=O)O",
       "terminal": false,
-      "expanded": false,
-      "done": false,
+      "ppg": 0.0,
       "model_score": null,
       "plausibility": null
     },
     {
       "smiles": "Clc1ccccc1",
       "terminal": true,
-      "expanded": false,
-      "done": false,
+      "ppg": 0.0,
       "model_score": null,
       "plausibility": null
     },
     {
       "smiles": "Clc1ccccc1>>Oc1ccccc1",
       "terminal": false,
-      "expanded": false,
-      "done": false,
+      "ppg": null,
       "model_score": 0.45,
       "plausibility": 0.8
     },
     {
       "smiles": "O=C(O)c1ccccc1O",
       "terminal": false,
-      "expanded": false,
-      "done": false,
+      "ppg": 0.0,
       "model_score": null,
       "plausibility": null
     },
     {
       "smiles": "O=C=O",
       "terminal": true,
-      "expanded": false,
-      "done": false,
+      "ppg": 0.0,
       "model_score": null,
       "plausibility": null
     },
     {
       "smiles": "Oc1ccccc1",
       "terminal": false,
-      "expanded": false,
-      "done": false,
+      "ppg": 0.0,
       "model_score": null,
       "plausibility": null
     },
     {
       "smiles": "Oc1ccccc1.O=C=O>>O=C(O)c1ccccc1O",
       "terminal": false,
-      "expanded": false,
-      "done": false,
+      "ppg": null,
       "model_score": 0.9,
       "plausibility": 0.8
     },
     {
       "smiles": "c1ccccc1",
       "terminal": true,
-      "expanded": false,
-      "done": false,
+      "ppg": 0.0,
       "model_score": null,
       "plausibility": null
     },
     {
       "smiles": "c1ccccc1>>Oc1ccccc1",
       "terminal": false,
-      "expanded": false,
-      "done": false,
+      "ppg": null,
       "model_score": 0.9,
       "plausibility": 0.8
     }

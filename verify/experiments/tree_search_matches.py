@@ -220,33 +220,41 @@ def comparison_works(commit: str) -> dict[str, str]:
     suite runs locally, with more perturbations, in
     `verify/tests/test_implementations.py`.
     """
-    fixture = REPO / "verify/golden/tree_fixed_expander.json"
-    if not fixture.exists():
-        raise Broken(f"no recorded tree at {fixture} to check the comparison against")
-    held = implementations.Replay.from_file(fixture, "fixture")
-    target, options = held.recording.target, held.recording.options
+    # Both recorded trees, because they exercise different fields. The deep
+    # one has four routes and no prices (buyability came from the list); the
+    # shallow one has prices from the catalogues and no list. Checking only
+    # one would leave half the `explored` lens unexercised here, which is the
+    # mistake this stage exists to catch.
+    checked = {}
+    for name in ("tree_fixed_expander.json", "tree_priced.json"):
+        fixture = REPO / "verify/golden" / name
+        if not fixture.exists():
+            raise Broken(f"no recorded tree at {fixture} to check the comparison against")
+        held = implementations.Replay.from_file(fixture, "fixture")
+        target, options = held.recording.target, held.recording.options
 
-    same = compare.judge_trees(
-        held.search(target, options),
-        implementations.Replay(held.recording, "fixture-again").search(target, options),
-    )
-    if same.verdict != "confirmed":
-        raise Broken(f"an implementation is not equivalent to itself: {same.verdict}")
+        same = compare.judge_trees(
+            held.search(target, options),
+            implementations.Replay(held.recording, "fixture-again").search(target, options),
+        )
+        if same.verdict != "confirmed":
+            raise Broken(f"{name}: an implementation is not equivalent to itself: {same.verdict}")
 
-    moved = implementations.perturbed(held.recording)
-    refuted = compare.judge_trees(held.search(target, options), moved.search(target, options))
-    if refuted.verdict != "refuted":
-        raise Broken(f"the comparison does not refute a moved edge: {refuted.verdict}")
+        moved = implementations.perturbed(held.recording)
+        refuted = compare.judge_trees(held.search(target, options), moved.search(target, options))
+        if refuted.verdict != "refuted":
+            raise Broken(f"{name}: the comparison does not refute a moved edge: {refuted.verdict}")
 
-    try:
-        held.search("CCO", options)
-    except implementations.Mismatch:
-        refusing = "refuses"
-    else:
-        raise Broken("an implementation answered a question it was not made for")
+        try:
+            held.search("CCO", options)
+        except implementations.Mismatch:
+            pass
+        else:
+            raise Broken(f"{name}: an implementation answered a question it was not made for")
 
-    note(self_equivalent=same.verdict, refutes=refuted.verdict, wrong_question=refusing)
-    return {"confirmed": same.verdict, "refuted": refuted.verdict, "wrong_question": refusing}
+        checked[name] = f"{same.verdict}, then {refuted.verdict}, and refuses the wrong question"
+        note(fixture=name, self_equivalent=same.verdict, refutes=refuted.verdict)
+    return checked
 
 
 @stage("tree-searched-{arm}-{commit}", uses_stack=False, reads=True)

@@ -1,0 +1,101 @@
+{
+  "arm": "upstream-a",
+  "target": "CC(=O)Oc1ccccc1C(=O)O",
+  "options": {
+    "max_iterations": 25,
+    "expansion_time": 1800,
+    "max_depth": 4,
+    "max_branching": 25,
+    "custom_buyables": []
+  },
+  "stats": {
+    "iterations": 1,
+    "chemicals": 4,
+    "reactions": 2,
+    "templates": 2,
+    "paths": 2,
+    "build_seconds": 11.645514249801636,
+    "path_seconds": 0.0064051151275634766
+  },
+  "nodes": [
+    {
+      "smiles": "CC(=O)O",
+      "terminal": true,
+      "ppg": 15.0,
+      "model_score": null,
+      "plausibility": null
+    },
+    {
+      "smiles": "CC(=O)O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O",
+      "terminal": false,
+      "ppg": null,
+      "model_score": 0.9,
+      "plausibility": 0.8
+    },
+    {
+      "smiles": "CC(=O)OC(C)=O",
+      "terminal": true,
+      "ppg": 1.0,
+      "model_score": null,
+      "plausibility": null
+    },
+    {
+      "smiles": "CC(=O)OC(C)=O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O",
+      "terminal": false,
+      "ppg": null,
+      "model_score": 0.45,
+      "plausibility": 0.8
+    },
+    {
+      "smiles": "CC(=O)Oc1ccccc1C(=O)O",
+      "terminal": false,
+      "ppg": 1.0,
+      "model_score": null,
+      "plausibility": null
+    },
+    {
+      "smiles": "O=C(O)c1ccccc1O",
+      "terminal": true,
+      "ppg": 0.23,
+      "model_score": null,
+      "plausibility": null
+    }
+  ],
+  "edges": [
+    [
+      "CC(=O)O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O",
+      "CC(=O)O"
+    ],
+    [
+      "CC(=O)O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O",
+      "O=C(O)c1ccccc1O"
+    ],
+    [
+      "CC(=O)OC(C)=O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O",
+      "CC(=O)OC(C)=O"
+    ],
+    [
+      "CC(=O)OC(C)=O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O",
+      "O=C(O)c1ccccc1O"
+    ],
+    [
+      "CC(=O)Oc1ccccc1C(=O)O",
+      "CC(=O)O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O"
+    ],
+    [
+      "CC(=O)Oc1ccccc1C(=O)O",
+      "CC(=O)OC(C)=O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O"
+    ]
+  ],
+  "routes": [
+    [
+      "CC(=O)O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O"
+    ],
+    [
+      "CC(=O)OC(C)=O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O"
+    ]
+  ],
+  "expansions": [
+    "CC(=O)Oc1ccccc1C(=O)O"
+  ]
+}
