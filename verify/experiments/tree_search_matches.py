@@ -51,7 +51,7 @@ import urllib.request
 from ferment.flow import FlowExperiment, experiment, note, stage
 from pydantic import BaseModel
 
-from askcos_verify import compare, datasets, expander, stack, trees
+from askcos_verify import compare, datasets, expander, implementations, stack, trees
 from askcos_verify.stages import (
     REPO,
     Broken,
@@ -194,35 +194,59 @@ def _request(p: Params) -> dict[str, object]:
 
 @stage("tree-comparison-works-{commit}", uses_stack=False, reads=True)
 def comparison_works(commit: str) -> dict[str, str]:
-    """Establish that the tree comparison can refute, before anything is built.
+    """Ask the harness whether an implementation is equivalent to itself.
 
-    Two recordings made from one response must confirm; a copy with one edge
-    moved must refute. The fixture is a real recording from this flow, not a
-    hand-made one, so a change that makes the comparison unable to read what
-    the box actually produces fails here rather than after a stack comes up.
+    Structurally the comparison this flow is for — two arms, one interface,
+    the same lenses, the same refusals — with an answer known in advance. A
+    `no` cannot be a difference between implementations, so it is a bug in the
+    harness, which is where every fault found so far has been.
+
+    Three questions, in order, each the control for the next:
+
+    1. **an implementation against itself** must confirm. Two `Replay`s over
+       one recording, each rebuilding its answer from JSON, so no object is
+       shared and no lens can agree because it was shown the same thing twice.
+    2. **the same machinery must be able to refuse**: a copy with one edge
+       moved must refute. Without this, a comparison that confirmed everything
+       would pass step 1.
+    3. **an implementation must refuse a question it cannot answer**: asked for
+       another target, `Replay` raises rather than answering, because a mock
+       that answers anything hides the mistake of comparing two arms that were
+       asked different things.
+
+    The fixture is a real recording from this flow rather than a hand-made
+    one, so a change that stops the comparison reading what the box actually
+    produces fails here, in milliseconds, before a stack comes up. The same
+    suite runs locally, with more perturbations, in
+    `verify/tests/test_implementations.py`.
     """
     fixture = REPO / "verify/golden/tree_fixed_expander.json"
     if not fixture.exists():
         raise Broken(f"no recorded tree at {fixture} to check the comparison against")
-    raw = json.loads(fixture.read_text())
+    held = implementations.Replay.from_file(fixture, "fixture")
+    target, options = held.recording.target, held.recording.options
+
     same = compare.judge_trees(
-        trees.Recording.model_validate({**raw, "arm": "fixture"}),
-        trees.Recording.model_validate({**raw, "arm": "fixture-again"}),
+        held.search(target, options),
+        implementations.Replay(held.recording, "fixture-again").search(target, options),
     )
     if same.verdict != "confirmed":
-        raise Broken(f"the comparison does not confirm a tree against itself: {same.verdict}")
-    edges: list[list[str]] = [list(edge) for edge in raw["edges"]]
-    if not edges:
-        raise Broken("the fixture has no edges: nothing to perturb")
-    edges[0] = [edges[0][0], "CCO"]  # a step the search did not take
-    moved = {**raw, "arm": "perturbed", "edges": edges}
-    refuted = compare.judge_trees(
-        trees.Recording.model_validate(raw), trees.Recording.model_validate(moved)
-    )
+        raise Broken(f"an implementation is not equivalent to itself: {same.verdict}")
+
+    moved = implementations.perturbed(held.recording)
+    refuted = compare.judge_trees(held.search(target, options), moved.search(target, options))
     if refuted.verdict != "refuted":
         raise Broken(f"the comparison does not refute a moved edge: {refuted.verdict}")
-    note(comparison="can refute", confirmed=same.verdict, refuted=refuted.verdict)
-    return {"confirmed": same.verdict, "refuted": refuted.verdict}
+
+    try:
+        held.search("CCO", options)
+    except implementations.Mismatch:
+        refusing = "refuses"
+    else:
+        raise Broken("an implementation answered a question it was not made for")
+
+    note(self_equivalent=same.verdict, refutes=refuted.verdict, wrong_question=refusing)
+    return {"confirmed": same.verdict, "refuted": refuted.verdict, "wrong_question": refusing}
 
 
 @stage("tree-searched-{arm}-{commit}", uses_stack=False, reads=True)

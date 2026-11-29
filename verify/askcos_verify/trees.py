@@ -409,6 +409,16 @@ def covered(*recordings: Recording) -> str | None:
     return targets.pop() if len(targets) == 1 else None
 
 
+def options_differ(a: Options, b: Options, left: str = "held", right: str = "asked") -> list[str]:
+    """Which of two option sets disagree, field by field, as readable phrases."""
+    out = []
+    for field in type(a).model_fields:
+        mine, theirs = getattr(a, field), getattr(b, field)
+        if mine != theirs:
+            out.append(f"{field}: {mine!r} {left}, {theirs!r} {right}")
+    return out
+
+
 def inputs_differ(a: Recording, b: Recording) -> list[str]:
     """Which of the search's inputs the two recordings were not given alike.
 
@@ -419,9 +429,4 @@ def inputs_differ(a: Recording, b: Recording) -> list[str]:
     nothing. Both the target and the expander's table are checked elsewhere
     (`covered`, and the `asked` lens); this is the rest of it.
     """
-    out = []
-    for field in type(a.options).model_fields:
-        left, right = getattr(a.options, field), getattr(b.options, field)
-        if left != right:
-            out.append(f"{field}: {left!r} in {a.arm}, {right!r} in {b.arm}")
-    return out
+    return options_differ(a.options, b.options, f"in {a.arm}", f"in {b.arm}")
