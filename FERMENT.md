@@ -214,20 +214,20 @@ Each one ends somewhere useful, and only the third needs the amd64 box.
 | 2 ✅ | The candidate on the same fermenter: the page's server, a headless Chromium runner, the digest as a lens | the `Tab` arm answers the whole corpus with nobody attached |
 | 3 ✅ | The first experiment: `templ_rel_matches`, arms `upstream` and `tab`, claiming `Same(ModelInput)` and `Same(Answers)` with the cumulative-probability cut applied first. The `node` arm and the seven negative arms are not built: the negative is a self-check over the committed recording, which costs milliseconds and runs first | the attribution gap PLAN.md defers is closed: the reference is upstream's own `rdchiral_cpp`, not pure-Python rdchiral |
 | 4 ◑ | `export_refdata`, and the blob on the shelf | both arms start from one blob, and phase 3 has a reproducible input. **The mechanism is built and verified; the data to put in it is not there yet** — see below. The `seeded` stage that loads a blob back belongs to the first flow that needs it |
-| 5 | `flows/tree.py` with the fake expander | phase 5's exit criterion is an experiment, not a judgement call |
+| 5 ◑ | `tree_search_matches`, with the fake expander | phase 5's exit criterion is an experiment, not a judgement call. **The experiment is built, runs on the box and confirms** — of upstream against itself, because the port has no tree search yet. Its arm is named and empty, not faked |
 
-**Increment 5 waits on a decision about memory, not on code.** It needs
-`expand_one` and `tree_search` — two of the five upstream modules nobody has
-started yet — and each wants its own conda environment and, for the torchserve
-ones, a JVM with a model loaded. The askcos fermenter is allotted 56 GiB, and
-the box itself (checked 2026-11-29) is at 85 of 125 GiB used with 40
-available, with skillet's two VMs holding most of the rest for another
-project. Growing this VM's working set toward its allotment is exactly the
-pressure that would show up in skillet's work, so the first run of those
-modules should happen when someone can watch the box, not unattended. The
-harness is ready for them: `askcos_verify/stages.py` already stands upstream
-up by module list, so `--param modules=mongo,gateway,expand_one,tree_search`
-is the whole difference.
+**Increment 5's memory worry mostly dissolved, 2026-11-29.** It was expected
+to need `expand_one` and `tree_search`, each with a conda environment and a
+model-loading JVM. It needs neither. Upstream's MCTS asks the *gateway* for
+one-step expansions, and the gateway asks whatever
+`tree_search_expand_one`'s `custom_prediction_url` names — so the fake
+expander replaces `expand_one` *and* `template_relevance` rather than adding
+to them, and the arm runs on `mongo, gateway, mcts`. That is a smaller
+working set than increment 3's. The box was unchanged through the whole
+session: 40 GiB available, `skillet-workload` at 40.6 GiB and `skillet` at
+7.8 GiB, neither touched. `mcts`'s own environment cost one first resolve of
+about 10 minutes through the attach and is keyed on its spec, so later runs
+reuse it across commits.
 
 Where it stands, 2026-11-28: **1a and 1b are done.** On the `askcos`
 fermenter, `stack up` builds upstream's launchers from a recorded commit and
@@ -454,6 +454,85 @@ Two things follow, one fixed and one for a waking decision.
   worth keeping on the shelf. Once it is there, `export_refdata` already turns
   it into a ref, and the mechanism has been exercised end to end on real data,
   small as that data was.
+
+## Tree search: the same tree twice, with the model replaced by a table
+
+Done as far as the port allows, 2026-11-29. `verify/experiments/tree_search_matches.py`
+stands `mongo, gateway, mcts` up, runs one search, restarts the stack, runs it
+again, and judges the pair. **Run 15: confirmed, all six claims, 147 seconds.**
+
+| claim | what it found |
+|---|---|
+| `explored` | the same 13 nodes — 8 chemicals, 5 reactions — with the same decision about each |
+| `joins` | the same 13 edges: the searches took the same steps |
+| `routes` | the same 4 routes, by their reactions |
+| `totals` | upstream's own counts agree: 8 chemicals, 5 reactions, 4 paths |
+| `asked` | both searches asked the table the same 3 questions |
+| `scores` | 10 compared, worst **0.0**, inside 1e-9 |
+
+Both arms ended with `bound=tree`: the table was explored out, not cut short
+by a clock or a count. The second recording is taken after a stack restart,
+because the gateway memoizes expand-one answers in Mongo and drops that
+database when it starts — without the restart the second run would be a
+replay of the first and "it agreed with itself" would be a claim about the
+cache.
+
+**What is faked, and what is not.** The fake is one HTTP endpoint:
+`askcos_verify.expander` serves a table of five molecules on `127.0.0.1:9399`,
+and the config overlay in `nix/upstream/modules.nix` points
+`tree_search_expand_one`'s `custom_prediction_url` there from `EXPAND_ONE_URL`.
+No upstream file is patched — the gateway already supports the override. MCTS's
+selection, its tree, its termination and its path enumeration are upstream's
+own code in upstream's own environment. Two reasons to want that: a difference
+between two searches driven by a neural model could be the model's, and the
+real expander is the expensive half.
+
+**The port's arm is named and empty.** The page has no tree search yet
+(PLAN.md phase 5), so this judges upstream against itself. That is not a
+placeholder: a search that does not agree with itself cannot be compared to
+anything, and learning that would have meant redesigning the comparison. It
+agrees, so when phase 5 lands the claims are already written and the arm has
+somewhere to plug in.
+
+**The termination problem, and how it was solved.** Upstream's search is
+bounded by wall clock: `while elapsed < expansion_time and not done`. Two runs
+the clock interrupted that happen to agree are luck reported as evidence, so
+every recording says which bound stopped it and `compare.judge_trees` reports
+`undecided` rather than comparing one the clock ended. Termination itself
+comes from `custom_buyables` in the request, because the pricer looks in Mongo
+and this fermenter's Mongo holds nothing — a property of the instrument, not
+of upstream. A seeded Mongo would end these searches on real buyability.
+
+Four faults, found in this order, each by something cheaper than the last:
+
+- **ruff and `ty` caught two in seconds**, as in increment 3. Then run 12
+  failed on an error my own tree had already fixed: `experiment run` posts
+  only the script, and the library is whatever `fermenter deploy` last
+  pushed. A library change needs a deploy first.
+- **the gateway checks the one-step model's name before it forwards.** MCTS's
+  default is `reaxys`; this working set serves `bkms_metabolic` only. The
+  request was rejected with a 422 — and MCTS tried to parse that as a
+  response, swallowed the `ValidationError`, and reported a tree with one
+  node and no reactions. **An empty tree, not an error.** The stage's own
+  check — the expander was asked nothing, so this recording is not evidence —
+  is what names it. That check was written before the fault appeared, which
+  is the argument for writing it.
+- **the envelope has two spellings.** The module answers
+  `{"status", "error", "results"}` and the gateway wraps it as
+  `{"status_code", "message", "result"}`. Reading the wrong one turned a good
+  tree into "no tree in the answer".
+- **the first bound check guessed and guessed wrong.** It inferred the bound
+  from whether every chemical had been expanded; the table runs out before
+  the depth limit does, so a search that finished in half a second was called
+  one the clock cut short, and run 14 reported `undecided` on six claims that
+  were all true. Upstream reports how long `build_tree` took, so the question
+  answers itself. Run 15 is the same searches, measured instead of guessed.
+
+Reading upstream for all this also turned up two Mongo databases the gateway
+writes *while it runs*: `cache` (its memo of module answers) and `results`
+(saved searches). Either would have been exported by increment 4 as reference
+data and made every export key differently — the same fault `logs` had, found
+by reading rather than by a failed run. Both are skipped now, with a test.
 
 ## The machines
 

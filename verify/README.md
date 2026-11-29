@@ -93,6 +93,42 @@ recomputes the logits (`nix run .#logits-templ-rel`) over the fingerprints
 upstream recorded. Measured on the two committed recordings: **1** answer set
 aside, after which all 76 molecules agree exactly.
 
+## Tree search, with the model replaced by a table
+
+```
+nix run ./verify# -- experiment run askcos verify/experiments/tree_search_matches.py
+```
+
+Upstream's MCTS asks the gateway for one-step expansions, and the gateway asks
+whatever `tree_search_expand_one`'s `custom_prediction_url` names. So
+`askcos_verify/expander.py` serves a five-molecule table on `127.0.0.1:9399`,
+`EXPAND_ONE_URL` points the gateway at it, and the search runs on
+`mongo, gateway, mcts` — no weights, no TorchServe, no `expand_one`. The
+search itself, its selection, its termination and its path enumeration are
+upstream's own code; the fake is one endpoint at the edge, and no upstream
+file is patched to install it. `python -m askcos_verify.expander` serves the
+same table for poking at a standing stack by hand.
+
+What that buys is a comparison about the *search*: a difference between two
+searches driven by a neural model could be the model's.
+
+`askcos_verify/trees.py` says what "the same search" means — the graph is the
+answer; route node ids are UUID4s per run and so are resolved to SMILES;
+times are recorded and never claimed; scores are compared by delta. The guard
+template relevance has no counterpart for is the bound: MCTS runs
+`while elapsed < expansion_time and not done`, so each recording says which
+bound stopped it, measured from the build time upstream reports, and a run the
+clock ended is reported undecided rather than compared.
+
+The run records twice, with a stack restart between, because the gateway
+memoizes expand-one answers until it restarts: without that the second
+recording would be a replay of the first. Measured on the box: 8 chemicals, 5
+reactions, 4 routes, 3 expansions, identical both times, scores worst 0.0.
+
+**The port's arm is empty on purpose.** The page has no tree search yet, so
+this judges upstream against itself — which is worth knowing first, because a
+search that does not agree with itself cannot be compared to anything.
+
 ## The reference data as a blob
 
 ```
@@ -140,19 +176,21 @@ askcos_verify/
   stack.py           what runs: the launchers, from the flake's own data
   lenses.py          what "the same answer" means, and why, with the evidence
   cut.py             the cumulative-probability cut, and what deciding it rests on
+  trees.py           what "the same tree search" means, and which bound stopped it
+  expander.py        the one-step model as a table, served where the gateway looks
   compare.py         the claims a run makes, judged into verdicts
   refdata.py         Mongo's contents as one blob, and what it is keyed on
   stages.py          the stages the experiments share, so checkpoints are reused
 experiments/
   templ_rel_matches.py   both arms over one corpus, cheapest stage first
+  tree_search_matches.py one search, twice, with the table as the expander
   export_refdata.py      the chore: the reference data onto the shelf
 vm/bootstrap.sh      runs on the VM after a push: build, then start two units
 ```
 
-Still to come, in this order: the cumulative probability per answer, so the
-comparison can apply the truncation rule `nix/checks/compare_templ_rel.mjs`
-already uses instead of reporting a difference the repo has judged not to be
-one; the reference-data export; tree search against a stubbed expander.
+Still to come: the reference data itself, so `export_refdata` has something
+worth exporting and both arms can be required to start from one blob; and the
+port's own tree search, whose arm `tree_search_matches` already names.
 FERMENT.md's increment table is the running list.
 
 ## Working on it
