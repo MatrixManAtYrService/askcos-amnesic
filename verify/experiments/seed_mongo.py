@@ -42,10 +42,10 @@ class Params:
     profile: str = "bkms"
     mongo_url: str = MONGO_URL
     modules: str = "mongo"
-    # Delete each file once its documents are in Mongo. The loaded form is
-    # what the stack reads, the drive holds the source, and the volume is the
-    # one copy worth not keeping twice.
-    forget_files: bool = True
+    # Keep the pushed files after loading. They are what another flow hashes
+    # to name this state (`seed_key`), so deleting them would save 47 MB and
+    # cost the ability to start a tree search from the seeded Mongo.
+    forget_files: bool = False
     batch: int = seed.BATCH
 
 

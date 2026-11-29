@@ -237,10 +237,12 @@ class Seeded(Handoff):
     profile: str
     documents: int
     collections: dict[str, int]
-    # What was running when the data was loaded. Carried because a stage that
-    # starts from this state still has to wait for the services to answer,
-    # and it should not have to be told separately which ones.
+    # What was running when the data was loaded, and where it listens. Carried
+    # because a stage that starts from this state still has to wait for the
+    # services and then talk to them, and it should not have to be told
+    # separately what `Deployed` already knew.
     modules: tuple[str, ...]
+    ports: dict[str, int]
 
 
 def data_root() -> Path:
@@ -290,7 +292,7 @@ def seeded(
     profile: str,
     files: tuple[tuple[str, str], ...],
     mongo_url: str = "mongodb://127.0.0.1:27017",
-    forget_files: bool = True,
+    forget_files: bool = False,
     batch: int = 2_000,
 ) -> Seeded:
     """Load each file into its collection, dropping the collection first.
@@ -302,6 +304,12 @@ def seeded(
 
     The first file of each collection drops it (`seed.plan`), which is what
     makes the load repeatable.
+
+    `forget_files` defaults to off, and the reason is the key. Another flow
+    that wants to start from this state has to name it, naming it means
+    hashing the files and their digests, and that cannot be done once the
+    files are gone. Deleting them saved 47 MB on a 300 GiB volume and cost
+    the ability to refer to the state they produced.
     """
     from pymongo import MongoClient
 
@@ -343,4 +351,5 @@ def seeded(
         documents=sum(r.documents for r in loaded),
         collections=collections,
         modules=start.modules,
+        ports=start.ports,
     )

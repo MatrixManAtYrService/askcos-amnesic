@@ -51,12 +51,15 @@ import urllib.request
 from ferment.flow import FlowExperiment, experiment, note, stage
 from pydantic import BaseModel
 
-from askcos_verify import compare, expander, stack, trees
+from askcos_verify import compare, datasets, expander, stack, trees
 from askcos_verify.stages import (
     REPO,
     Broken,
-    Deployed,
+    Seeded,
     arch,
+    present,
+    seed_key,
+    seeded,
     server,
     upstream_up,
     wait_until_up,
@@ -89,7 +92,15 @@ class Params:
     expansion_time: int = 1800
     max_depth: int = 4
     max_branching: int = 25
-    buyables: str = "CC(=O)O,CC(=O)OC(C)=O,O=C=O,c1ccccc1,Clc1ccccc1"
+    # Which seed data the search terminates against. With Mongo seeded, the
+    # pricer answers "is this purchasable" the way it would for a user, and
+    # the search stops where a real one would.
+    profile: str = "bkms"
+    # A stop list for a fermenter whose Mongo is empty. Left blank by
+    # default now that it need not be: before the seed existed, every
+    # terminal node in these searches was one this list named, which made
+    # termination a property of the instrument rather than of the chemistry.
+    buyables: str = ""
     tolerance: float = trees.SCORE_TOLERANCE
 
 
@@ -187,11 +198,14 @@ def comparison_works(commit: str) -> dict[str, str]:
 
 
 @stage("tree-searched-{arm}-{commit}", uses_stack=False, reads=True)
-def searched(start: Deployed, commit: str, arm: str, p: Params) -> Searched:
+def searched(start: Seeded, commit: str, arm: str, p: Params) -> Searched:
     """Run one search against the standing stack and record the tree.
 
-    `start` is the deployment handoff: unread, because what it does is restore
-    the stack this stage needs. The expander runs in this process — it is a
+    `start` is the *seeded* handoff, not the deployed one: restoring it brings
+    back the volume with upstream's buyables in Mongo, so the search
+    terminates on real purchasability. Taking `Deployed` here would roll the
+    volume back past the seed — which is exactly how `export_refdata` came to
+    export nothing and report success (FERMENT.md). The expander runs in this process — it is a
     table and a socket, nothing worth a process of its own — and what it was
     asked goes into the recording, because that is the only evidence the search
     did its own work rather than reading the gateway's cache.
@@ -293,6 +307,7 @@ def tree_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         commit=commit,
         target=p.target,
         model=p.model,
+        profile=p.profile,
         modules=", ".join(modules),
         max_iterations=p.max_iterations,
         arch=arch(),
@@ -303,9 +318,18 @@ def tree_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     expander_url = f"http://127.0.0.1:{EXPANDER_PORT}{expander.PATH}"
     deployed = upstream_up(commit, modules, expander_url)
 
-    first = searched(deployed, commit, "upstream-a", p)
+    # The seeded state, so the pricer can answer "is this purchasable" from
+    # upstream's own catalogs instead of from a list in this file.
+    names = [d.name for d in datasets.wanted(None, p.profile)]
+    found = present(names)
+    key = seed_key(found)
+    x.note(seed_key=key, profile=p.profile)
+    ready = seeded(deployed, key, p.profile, tuple(found))
+    x.note(buyables=ready.collections.get("askcos.buyables"), documents=ready.documents)
+
+    first = searched(ready, commit, "upstream-a", p)
     restart_gateway(modules)
-    second = searched(deployed, commit, "upstream-b", p)
+    second = searched(ready, commit, "upstream-b", p)
 
     comparison = compare.judge_trees(
         trees.read(first.path), trees.read(second.path), tolerance=p.tolerance
