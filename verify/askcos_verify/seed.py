@@ -22,14 +22,15 @@ decide what the resulting database *is* kept faithfully:
   and the vendor as `_id`, so the same compound from two catalogs collides on
   purpose, and the last writer wins. That is the behaviour being reproduced,
   not a bug being tolerated.
-- **a document with no `_id` is inserted, not refused.** Measured on the real
-  files: `reactions.bkms_metabolic.json.gz` has no `_id` on any of its 15,309
-  documents, and upstream upserts that collection. `mongoimport` has nothing
-  to match on, so it inserts and Mongo assigns an id — meaning upstream's own
-  load is not idempotent for that file. Matching that is the point, and
-  `Loaded.unkeyed` counts them so the difference is visible instead of
-  assumed. What keeps a *run* repeatable is dropping the collection before
-  its first file (`plan`), not the mode.
+- **a document with no `_id` is inserted, not refused**, because that is what
+  `mongoimport` does when it has nothing to match on. Measured on the real
+  files, nothing in the `bkms` profile needs it: every document of the three
+  upserted files carries an `_id`, and the one file that has none
+  (`historian.bkms_metabolic.json.gz`) is inserted, where an id is
+  irrelevant. `Loaded.unkeyed` counts them anyway — it read 0 on the first
+  real load — so a future file that does need it says so instead of quietly
+  growing a collection on every run. What keeps a *run* repeatable is
+  dropping the collection before its first file (`plan`), not the mode.
 
 Nothing here knows about a fermenter: the client is passed in, so the whole
 thing is exercised against a stand-in (`tests/test_seed.py`).

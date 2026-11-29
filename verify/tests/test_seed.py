@@ -143,10 +143,10 @@ def test_upserting_matches_on_id_as_mongoimport_does(tmp_path) -> None:
 
 
 def test_a_document_with_no_id_is_inserted_as_mongoimport_would(tmp_path) -> None:
-    # Measured on the real files: every one of reactions.bkms_metabolic's
-    # 15,309 documents lacks an _id, and upstream upserts that collection.
-    # mongoimport has nothing to match on, so it inserts. Refusing them would
-    # be a difference from upstream dressed up as strictness.
+    # What mongoimport does with nothing to match on. No file in the bkms
+    # profile needs this — the upserted ones all carry an _id — but refusing
+    # such a document would be a difference from upstream dressed up as
+    # strictness, and `unkeyed` is what would make it visible.
     client = FakeMongo()
     path = write(tmp_path, [{"smiles": "CCO"}, {"_id": "k", "smiles": "CCC"}])
     loaded = seed.load(
