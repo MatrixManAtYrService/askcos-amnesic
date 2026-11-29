@@ -113,7 +113,9 @@ class Searched(BaseModel):
     reactions: int
     paths: int
     expansions: int
-    target_done: bool
+    # How many leaves the pricer priced: the catalogue's fingerprint on this
+    # search. See `trees.Recording.priced`.
+    priced: int
 
 
 def _options(p: Params) -> trees.Options:
@@ -129,11 +131,14 @@ def _options(p: Params) -> trees.Options:
 def _request(p: Params) -> dict[str, object]:
     """Upstream's `MCTSInput` for one search.
 
-    `custom_buyables` is how a chemical becomes terminal without any reference
-    data: the pricer looks in Mongo, which on this fermenter holds nothing, so
-    termination has to come from the request. That is a property of the
-    instrument and not of upstream — a seeded Mongo would end these searches
-    on real buyability.
+    `custom_buyables` is how a chemical becomes terminal when nothing is
+    seeded: the pricer looks in Mongo, and an empty Mongo makes every leaf a
+    dead end, so termination has to come from the request. It is empty now,
+    and deliberately — the flow starts from `Seeded`, the pricer finds
+    upstream's own catalogues, and what stops the search is a price. `buyable_logic`
+    stays `"and"`, which is upstream's default: price is the only criterion
+    switched on, the rest (`max_ppg`, scscore, chemical popularity) being
+    `"none"` unless asked for.
     """
     options = _options(p)
     return {
@@ -235,7 +240,7 @@ def searched(start: Seeded, commit: str, arm: str, p: Params) -> Searched:
         reactions=recording.stats.reactions,
         paths=recording.stats.paths,
         expansions=len(asked),
-        target_done=recording.target_done,
+        priced=recording.priced,
         recording=str(out),
     )
     return Searched(
@@ -247,7 +252,7 @@ def searched(start: Seeded, commit: str, arm: str, p: Params) -> Searched:
         reactions=recording.stats.reactions,
         paths=recording.stats.paths,
         expansions=len(asked),
-        target_done=recording.target_done,
+        priced=recording.priced,
     )
 
 

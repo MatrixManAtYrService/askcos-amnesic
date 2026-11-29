@@ -76,10 +76,27 @@ class Stats(BaseModel):
 
 
 class Node(BaseModel):
+    """One chemical or reaction the search reached, as the answer describes it.
+
+    Only fields the answer really carries. Upstream's `get_graph_from_tree`
+    deletes every node attribute outside `PATH_KEY_DICT` before serialising,
+    so the search's own bookkeeping — `expanded`, `done`, the visit counts, the
+    estimated values — never leaves the module. An earlier version of this
+    recorded `expanded` and `done` anyway: both read `False` on every node of
+    every run, which compared equal and so confirmed a claim that measured
+    nothing. Two searches can disagree about those and still be called the
+    same by this lens; what the lens can see is the graph and the decisions
+    that survive serialisation.
+    """
+
     smiles: str
+    # Whether the search stopped here. With a real buyables catalogue this is
+    # the catalogue's answer, and `ppg` is the price it gave.
     terminal: bool
-    expanded: bool
-    done: bool
+    # The price per gram the pricer found, for a chemical it called terminal:
+    # the evidence that termination came from the data rather than from a stop
+    # list. None on reactions, and on chemicals that are not terminal.
+    ppg: float | None = None
     # Reaction nodes carry these; chemical nodes do not.
     model_score: float | None = None
     plausibility: float | None = None
@@ -131,15 +148,18 @@ class Recording(BaseModel):
         return "tree"
 
     @property
-    def target_done(self) -> bool:
-        """Did the search finish the target: MCTS's own first stopping
-        condition (`tree.nodes[target]["done"]`), reported because it is the
-        difference between a tree that was explored out and one that was cut
-        short by a bound."""
-        for node in self.nodes:
-            if node.smiles == self.target:
-                return node.done
-        return False
+    def priced(self) -> int:
+        """How many of the search's leaves the pricer put a price on.
+
+        This replaced a `target_done` that read `tree.nodes[target]["done"]`:
+        upstream deletes that attribute before answering (see `Node`), so the
+        property was always False and said so in every report, including of
+        searches that had explored the whole table. What can be asked of the
+        answer is how many chemicals it stopped at with a price, which is the
+        question that matters once a real catalogue is seeded — a search that
+        terminates with nothing priced terminated on something else.
+        """
+        return sum(1 for node in self.nodes if node.terminal and node.ppg is not None)
 
 
 def _is_chemical(smiles: str) -> bool:
@@ -169,8 +189,7 @@ def from_response(
         Node(
             smiles=smiles,
             terminal=bool(node.get("terminal", False)),
-            expanded=bool(node.get("expanded", False)),
-            done=bool(node.get("done", False)),
+            ppg=_number(node.get("ppg")),
             model_score=_number(node.get("rxn_score_from_model")),
             plausibility=_number(node.get("plausibility")),
         )
@@ -224,8 +243,7 @@ class RouteKey:
 @dataclasses.dataclass(frozen=True)
 class Shape:
     terminal: bool
-    expanded: bool
-    done: bool
+    ppg: float | None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -248,19 +266,19 @@ class _OnRecording:
 
 @dataclasses.dataclass(frozen=True)
 class Explored(_OnRecording, Lens[NodeKey, Shape]):
-    """Every node the search reached, and what it decided about it.
+    """Every node the search reached, whether it stopped there, and at what price.
 
     First of the lenses: if two searches explored different graphs, every
-    other difference is a consequence of that one."""
+    other difference is a consequence of that one. The price is in it because
+    with a seeded catalogue the stopping decision *is* a lookup — two searches
+    that called the same chemical terminal at different prices read different
+    data, which is worth a refutation rather than a shrug."""
 
     name = "explored"
 
     def read(self) -> Iterator[Entry[NodeKey, Shape]]:
         for node in self.recording.nodes:
-            yield Entry(
-                key=NodeKey(node.smiles),
-                value=Shape(terminal=node.terminal, expanded=node.expanded, done=node.done),
-            )
+            yield Entry(key=NodeKey(node.smiles), value=Shape(node.terminal, node.ppg))
 
 
 @dataclasses.dataclass(frozen=True)

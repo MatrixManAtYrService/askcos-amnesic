@@ -40,14 +40,21 @@ def response(*, iterations: int = 5, score: float = 0.9, build_time: float = 12.
         },
         "uds": {
             "node_dict": {
-                TARGET: {"smiles": TARGET, "expanded": True, "done": False, "terminal": False},
-                "CC(=O)O": {"smiles": "CC(=O)O", "terminal": True, "expanded": False, "done": True},
+                # The keys upstream really answers with: `get_graph_from_tree`
+                # deletes every attribute outside its `PATH_KEY_DICT`, so the
+                # search's own `expanded`/`done` bookkeeping is not in here.
+                TARGET: {"smiles": TARGET, "type": "chemical", "terminal": False},
+                "CC(=O)O": {
+                    "smiles": "CC(=O)O",
+                    "type": "chemical",
+                    "terminal": True,
+                    "ppg": 15.0,
+                },
                 REACTION: {
                     "smiles": REACTION,
+                    "type": "reaction",
                     "rxn_score_from_model": score,
                     "plausibility": 0.8,
-                    "expanded": False,
-                    "done": False,
                 },
             },
             "graph": [
@@ -144,16 +151,31 @@ def test_reaching_the_iteration_bound_is_the_iteration_bound() -> None:
     assert recording(iterations=OPTIONS.max_iterations, build_time=2.0).bound == "iterations"
 
 
-def test_whether_the_target_was_finished_is_reported() -> None:
-    # MCTS's own first stopping condition, and the difference between a tree
-    # explored out and one a bound cut short.
-    assert not recording().target_done
-    done = response()
-    done["uds"]["node_dict"][TARGET]["done"] = True
-    finished = trees.from_response(
-        done, arm="finished", target=TARGET, options=OPTIONS, expansions=[TARGET]
+def test_the_priced_leaves_are_counted() -> None:
+    # What replaced a `target_done` that read an attribute upstream deletes
+    # before answering, and so was False on every run ever recorded.
+    assert recording().priced == 1
+    free = response()
+    del free["uds"]["node_dict"]["CC(=O)O"]["ppg"]
+    unpriced = trees.from_response(
+        free, arm="unpriced", target=TARGET, options=OPTIONS, expansions=[TARGET]
     )
-    assert finished.target_done
+    # Still terminal, because the request's `custom_buyables` can say so
+    # without any price. A search in that state terminated on the instrument.
+    assert unpriced.priced == 0
+    assert [n.terminal for n in unpriced.nodes if n.smiles == "CC(=O)O"] == [True]
+
+
+def test_a_price_that_moved_is_a_difference_in_what_was_explored() -> None:
+    # The stopping decision is a lookup once a catalogue is seeded, so two
+    # searches that stop at the same chemical for different money read
+    # different data.
+    dearer = response()
+    dearer["uds"]["node_dict"]["CC(=O)O"]["ppg"] = 15.5
+    moved = trees.from_response(
+        dearer, arm="dearer", target=TARGET, options=OPTIONS, expansions=[TARGET, "CC(=O)O"]
+    )
+    assert differences(trees.Explored, recording(), moved)
 
 
 def test_two_recordings_of_different_targets_are_not_comparable() -> None:
