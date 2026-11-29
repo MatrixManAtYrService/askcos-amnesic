@@ -48,7 +48,11 @@ VM_AGENT_PORT = 8402
 # enough here; ferment.attachments hands out pairs when that stops being true.
 CLIENT_PORT = 43104
 
-# Where things live on the VM, under the ssh user's home.
+# Where things live on the VM, under the ssh user's home. Relative because
+# `ssh.push_dir` takes its destination that way and because the ssh user lands
+# in its home; pass any of them through `vm()` before putting one in a shell
+# command, since a command that `cd`s first would otherwise resolve it
+# somewhere else entirely.
 VM_ROOT = "ferment"
 VM_SRC = f"{VM_ROOT}/src"
 VM_STATE = f"{VM_ROOT}/state"
@@ -61,6 +65,18 @@ VM_VERIFY = f"{VM_REPO}/verify"
 VM_ASKCOS_STATE = f"{VM_ROOT}/askcos"
 # The name of that directory inside the volume (ferment.volume dirs).
 VOLUME_DIR = "askcos"
+
+
+def vm(path: str) -> str:
+    """Anchor a VM path to the ssh user's home, for use in a shell command.
+
+    The constants above are relative, and every command that runs from the
+    home directory is fine with that. One that `cd`s somewhere first is not:
+    `tab digest` has to `cd` into the repo to reach the flake, and wrote its
+    digest into the checkout instead of the state directory until this
+    existed. `$HOME` is quoted rather than expanded here because the client
+    does not know the VM's home, and the shell on the far side does."""
+    return f'"$HOME"/{path}'
 
 
 def load_config() -> dict:

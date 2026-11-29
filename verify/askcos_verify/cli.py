@@ -15,11 +15,13 @@ the proxy. Everything else works detached.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
@@ -83,6 +85,80 @@ def _fail(e: Exception) -> None:
     raise typer.Exit(1)
 
 
+def _log_path(label: str) -> Path:
+    """Where one remote command's output is kept, locally."""
+    stamp = dt.datetime.now().strftime("%Y%m%dT%H%M%S")
+    directory = Path(
+        os.environ.get("ASKCOS_VERIFY_LOGS") or Path.home() / ".local/state/askcos-verify/logs"
+    )
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / f"{stamp}-{label}.log"
+
+
+def _remote(
+    target,
+    command: str,
+    *,
+    label: str,
+    forwards: list[ssh.Forward] | None = None,
+) -> str:
+    """Run one command on the fermenter, streaming its output and keeping all
+    of it, and return what it printed.
+
+    Every remote command goes through this, for two reasons that cost real
+    time to learn:
+
+    - **The whole output is kept.** A failure on the fermenter is often one
+      line a long way up (a navigation race under a WASM compile, a git fetch
+      under an evaluation trace), and piping the run through `tail` to keep it
+      readable throws exactly that line away. The log file is named on
+      failure, so the diagnosis is always still there.
+    - **It cannot be detached.** This waits, which means a command's life is
+      the ssh session's life, which is the proxy forward's life. A build sent
+      off with `setsid` outlives the tunnel the VM reaches the network
+      through, and then fails 74 seconds later as though the host were down.
+    """
+    path = _log_path(label)
+    argv = [*ssh.argv(target, forwards), "--", command]
+    out: list[str] = []
+    with path.open("w") as handle:
+        handle.write(f"$ {command}\n\n")
+        proc = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            out.append(line)
+            handle.write(line)
+            handle.flush()
+            sys.stderr.write(line)
+        code = proc.wait()
+    if code != 0:
+        log(f"{label} failed (exit {code}); the whole log is at {path}")
+        raise subprocess.CalledProcessError(code, argv, output="".join(out))
+    return "".join(out)
+
+
+def _fetch(target, path: str) -> str:
+    """Read a file from the fermenter. Separate from `_remote` because this is
+    data, not a command whose account of itself anyone wants: its bytes are
+    the point, so they are neither streamed nor logged."""
+    return ssh.run(target, f"cat {path}", capture=True).stdout
+
+
+def _quietly(what: str, action: Callable[[], object]) -> None:
+    """Do something after the result is in, and never let it change the result.
+
+    Tearing down is not part of the answer. A headless run that had already
+    written its 76 cases still exited non-zero because deleting a browser
+    profile lost a race with the browser writing it, which is a tidiness
+    problem reported as a failed check."""
+    try:
+        action()
+    except Exception as e:  # noqa: BLE001 - deliberately: teardown cannot fail a run
+        log(f"{what} did not finish cleanly ({e}); carrying on")
+
+
 def _host(cfg: dict, name: str | None = None, *, host: str | None = None) -> tuple[str, dict]:
     """The host entry to use: `--host`, the one a known fermenter is on, or the
     only one there is."""
@@ -135,19 +211,22 @@ def _local_commit(root: Path) -> str:
 def _git_through_proxy() -> str:
     """Teach the nix daemon's git about the proxy's CA.
 
-    ferment's `install_script` puts http_proxy, SSL_CERT_FILE, NIX_SSL_CERT_FILE
-    and REQUESTS_CA_BUNDLE into systemd's environment and restarts the daemon,
-    which covers nix's own fetching and anything using python or openssl. It
-    does not set GIT_SSL_CAINFO or CURL_CA_BUNDLE, and a `git+https` flake
-    input is fetched by the daemon shelling out to git, which uses curl, which
-    honours neither of the names that are set. The failure is just "Failed to
-    fetch git repository", with no mention of a proxy or a certificate.
+    ferment's `install_script` writes both the shell env file and systemd's
+    manager environment. The env file already names GIT_SSL_CAINFO and
+    CURL_CA_BUNDLE, so a shell that sources it (`outbound.PRELUDE`) is fine;
+    systemd's manager environment gets the shorter set, so a unit, or the nix
+    daemon, inherits no name that git-over-curl honours. This closes that gap
+    for the daemon's side of a fetch.
 
-    This repo meets it because `nix/chem` builds rdchiral_cpp from gitlab; the
-    upstream module sources never showed it, because they arrive from the
-    shared nix cache instead of being fetched. Idempotent, and the daemon is
-    restarted only when this changed something, since restarting it mid-build
-    would lose the build.
+    Either way the failure is only "Failed to fetch git repository", naming
+    neither a proxy nor a certificate: whichever process does the fetching, it
+    needs both the proxy and the CA, and the message says nothing about which
+    is missing. This repo meets it because `nix/chem` builds rdchiral_cpp from
+    gitlab; the upstream module sources never showed it, because they arrive
+    from the shared nix cache instead of being fetched.
+
+    Idempotent, and the daemon is restarted only when this changed something,
+    since restarting it mid-build would lose the build.
     """
     ca = "/etc/ferment/outbound-ca.pem"
     return (
@@ -183,7 +262,11 @@ def _push_and_start(target, name: str, allow: list[str], ferment_src: Path | Non
     ssh.push_dir(target, root, settings.VM_REPO)
     # The push carries no .git, so tell the VM what it just got: a deployment
     # records the commit, and an arm will be keyed on it.
-    ssh.run(target, f"printf %s {shlex.quote(commit)} > {settings.VM_REPO}/{stack.PUSHED_COMMIT}")
+    _remote(
+        target,
+        f"printf %s {shlex.quote(commit)} > {settings.vm(settings.VM_REPO)}/{stack.PUSHED_COMMIT}",
+        label="record-commit",
+    )
     if ferment_src is not None:
         if not (ferment_src / "pyproject.toml").exists():
             raise ValueError(f"{ferment_src} is not a ferment checkout")
@@ -194,24 +277,50 @@ def _push_and_start(target, name: str, allow: list[str], ferment_src: Path | Non
         forwards = [proxy.forward()] if proxy else []
         if proxy:
             log(f"carrying {name}'s outbound connections, to: {', '.join(allow)}")
-            ssh.run(target, outbound.install_script())
-            ssh.run(target, _git_through_proxy())
+            _remote(target, outbound.install_script(), label="outbound-install")
+            _remote(target, _git_through_proxy(), label="outbound-git")
         else:
-            ssh.run(target, outbound.remove_script())
+            _remote(target, outbound.remove_script(), label="outbound-remove")
         log("building the VM's runtime and starting its units (first time: minutes)...")
-        ssh.run(
+        _remote(
             target,
-            f"{outbound.PRELUDE}bash {settings.VM_VERIFY}/vm/bootstrap.sh",
+            f"{outbound.PRELUDE}bash {settings.vm(settings.VM_VERIFY)}/vm/bootstrap.sh",
+            label="bootstrap",
             forwards=forwards,
         )
     finally:
         if proxy:
-            refused = proxy.seen.get("denied") or {}
-            proxy.close()
-            if refused:
-                log(
-                    f"outbound: refused {', '.join(refused)}; add what it needs to the host's `outbound`"
-                )
+            _report_refusals(proxy)
+
+
+def _report_refusals(proxy) -> None:
+    """Close the proxy and say what it turned away. Teardown, so it cannot
+    fail whatever the command it was carrying already decided."""
+    refused = proxy.seen.get("denied") or {}
+    _quietly("closing the outbound proxy", proxy.close)
+    if refused:
+        log(f"outbound: refused {', '.join(refused)}; add what it needs to the host's `outbound`")
+
+
+def _build_with_outbound(target, allow: list[str], command: str, *, label: str) -> str:
+    """Run a command on the fermenter with this machine carrying its egress.
+
+    Separate from `_push_and_start` because a build is not a deployment: the
+    units are already running and must stay that way. What the two share is
+    that the VM has no route of its own, so anything that fetches needs the
+    proxy held open for as long as it runs — a detached build outlives the
+    tunnel and then fails as though the host were down."""
+    proxy = outbound.Proxy(allow) if allow else None
+    try:
+        return _remote(
+            target,
+            f"{outbound.PRELUDE}{command}",
+            label=label,
+            forwards=[proxy.forward()] if proxy else [],
+        )
+    finally:
+        if proxy:
+            _report_refusals(proxy)
 
 
 def _server(cfg: dict, name: str) -> str:
@@ -403,22 +512,32 @@ def tab_digest(
     store has it."""
     cfg = settings.load_config()
     try:
-        target, _, _ = _target(cfg, name)
-        remote = f"{settings.VM_STATE}/tab-digest.json"
+        target, spec, _ = _target(cfg, name)
+        # This command `cd`s into the repo to reach the flake, so the digest's
+        # path has to be anchored or the driver writes it into the checkout.
+        remote = f"{settings.vm(settings.VM_STATE)}/tab-digest.json"
+        in_repo = f"cd {settings.vm(settings.VM_REPO)} && "
         log(f"building the page and the driver on {name} (first time: a long compile)...")
-        ssh.run(
+        # The build has to carry the proxy, and the shell PRELUDE is how: a
+        # `git+https` flake input (rdchiral_cpp) is fetched by the evaluating
+        # nix process, which is this shell, not the daemon. systemd's manager
+        # environment does not reach it, so without the PRELUDE git tries
+        # gitlab.com directly and spends 74 seconds failing to connect.
+        _build_with_outbound(
             target,
-            f"cd {settings.VM_REPO} && "
-            f"nix build --no-link --print-out-paths '.#browser-headless' > /dev/null",
+            _allow(cfg, spec),
+            f"{in_repo}nix build --no-link --print-out-paths '.#browser-headless' > /dev/null",
+            label="tab-build",
         )
         log("driving the page...")
-        ssh.run(
+        _remote(
             target,
-            f"cd {settings.VM_REPO} && "
+            f"{in_repo}"
             f"$(nix build --no-link --print-out-paths '.#browser-headless')/bin/browser-headless "
-            f"{shlex.quote(remote)} {port}",
+            f"{remote} {port}",
+            label="tab-drive",
         )
-        got = ssh.run(target, f"cat {shlex.quote(remote)}", capture=True).stdout
+        got = _fetch(target, remote)
     except (ProviderError, ValueError, subprocess.CalledProcessError) as e:
         _fail(e)
     digest = json.loads(got)
