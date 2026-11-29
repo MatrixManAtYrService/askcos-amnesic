@@ -307,15 +307,20 @@ def seeded(
     forget_files: bool = False,
     batch: int = 2_000,
 ) -> Seeded:
-    """Load each file into its collection, dropping the collection first.
+    """Make Mongo hold exactly these files, and nothing else the manifest knows.
 
     `start` is the deployment handoff, unread: what it does is restore the
     stack this stage needs. `key` and `files` are arguments so the digests are
     in the fingerprint — the same profile loaded from different bytes is not
     the same stage.
 
-    The first file of each collection drops it (`seed.plan`), which is what
-    makes the load repeatable.
+    **Every collection in the manifest is dropped first** (`seed.wipe`), not
+    only the ones being loaded. Loading alone would make the stage additive,
+    and the volume it starts from is whatever the stack's checkpoint held: run
+    25 asked for a profile with no catalogues and got a search that stopped on
+    prices, because 739,719 buyables were still there from a run two commits
+    earlier, under a key that claimed the state was three files. A key is only
+    worth having if the same key means the same Mongo.
 
     `forget_files` defaults to off, and the reason is the key. Another flow
     that wants to start from this state has to name it, naming it means
@@ -333,6 +338,8 @@ def seeded(
 
     root = data_root()
     names = [name for name, _ in files]
+    dropped = seed.wipe(client, datasets.BY_NAME)
+    note(wiped=len(dropped), why="the stage establishes what Mongo holds, absences included")
     loaded = []
     for name, drops in seed.plan(names, datasets.BY_NAME):
         dataset = datasets.BY_NAME[name]

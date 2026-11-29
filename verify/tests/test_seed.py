@@ -184,3 +184,30 @@ def test_the_plan_keeps_the_order_it_was_given() -> None:
     # price survives for a compound two catalogs both list.
     names = list(datasets.PROFILES["bkms"])
     assert [name for name, _ in seed.plan(names, datasets.BY_NAME)] == names
+
+
+def test_wiping_clears_collections_the_profile_does_not_load() -> None:
+    """The fault run 25 hid: a profile that names no catalogues, on a volume
+    that already held 739,719 of them, produced a search that stopped on
+    prices under a key claiming three files. What a stage establishes has to
+    include what is absent."""
+    client = FakeMongo()
+    # Something a previous, larger profile left behind.
+    client["askcos"]["buyables"].insert_many([{"_id": "old", "ppg": 1.0}])
+    assert client.collections[("askcos", "buyables")].documents
+
+    dropped = seed.wipe(client, datasets.BY_NAME)
+    assert "askcos.buyables" in dropped
+    assert not client.collections[("askcos", "buyables")].documents
+    # Every collection the manifest knows, each dropped once however many
+    # files feed it: the four buyables catalogs share one.
+    assert len(set(dropped)) == len(dropped)
+    expected = {f"{d.database}.{d.collection}" for d in datasets.MANIFEST}
+    assert set(dropped) == expected
+
+
+def test_wiping_then_loading_leaves_only_what_was_loaded() -> None:
+    client = FakeMongo()
+    client["askcos"]["buyables"].insert_many([{"_id": "old"}])
+    seed.wipe(client, datasets.BY_NAME)
+    assert client.collections[("askcos", "buyables")].count_documents({}) == 0

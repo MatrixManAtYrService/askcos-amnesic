@@ -211,6 +211,33 @@ def _flush(target: Collection, pending: list[Any], mode: str) -> None:
         target.bulk_write(pending)
 
 
+def wipe(client: Client, manifest: dict[str, Any]) -> list[str]:
+    """Drop every collection the manifest knows about, loaded or not.
+
+    Because `seeded` is supposed to *establish* a state, not add to one. It
+    drops the collections it loads, which makes a reload repeatable but says
+    nothing about collections it does not load — and the volume it starts from
+    is whatever the stack's checkpoint held, which on this fermenter was a
+    fully seeded Mongo. Run 25 asked for a profile with no catalogues and got
+    a search that stopped on prices anyway: 739,719 buyables were still there,
+    from a run two commits earlier, and the stage's key said the state was the
+    three files it had loaded.
+
+    That is the same fault as the `export_refdata` one (FERMENT.md): a name
+    that claims a data state while the data comes from somewhere else. A key
+    is only worth having if the same key means the same Mongo, so what is
+    *absent* has to be part of what the stage establishes.
+    """
+    dropped = []
+    for dataset in manifest.values():
+        target = client[dataset.database][dataset.collection]
+        name = f"{dataset.database}.{dataset.collection}"
+        if name not in dropped:
+            target.drop()
+            dropped.append(name)
+    return dropped
+
+
 def plan(names: list[str], manifest: dict[str, Any]) -> list[tuple[str, bool]]:
     """Which files to load, and which of them drops its collection first.
 
