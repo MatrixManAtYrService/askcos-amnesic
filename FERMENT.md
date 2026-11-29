@@ -408,8 +408,20 @@ Six things the box taught that a Mac could not:
   `checkpoint_first: false` puts it back, which is what was done; the clock
   now reads `offset_seconds: -1`. Two things to carry: a duration that spans a
   restore is not a measurement, and a guest left far enough behind will start
-  failing TLS on the next fetch. Worth asking ferment for a restore that keeps
-  real time, since nothing in this working set reads the date.
+  failing TLS on the next fetch.
+
+  **Fixed upstream, in ferment.** The clock now follows a restore only on a
+  fermenter whose date is being driven — one where somebody has set a fake
+  date (`TimeController.restores_clock`, `?restore_clock=` to decide it
+  outright). The faked clock is a feature this working set has already
+  declined (see the decision table), and nothing here calls `POST /time`, so
+  restores leave the guest on real time and the drift above cannot
+  accumulate. The clock the lab client prints after a restore is now
+  conditional on what the server actually did, which is the other half of the
+  `seconds: -127` report: it claimed a time the guest wasn't at.
+  **This repo won't see it until `verify/flake.lock`'s ferment pin moves**,
+  which waits on the change being pushed to
+  [ferment](https://github.com/MatrixManAtYrService/ferment).
 
 ## The reference data: the shelf works, the data isn't there
 

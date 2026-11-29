@@ -107,6 +107,13 @@ def build_app():
         # the per-module working copies and Mongo's data (askcos_verify.agent).
         versioned=[VolumeSnapshots(agent)],
         provenance="upstream",
+        # Restores put the data back, not the clock. Nothing here reads the
+        # date (FERMENT.md's decision table), and a stage restored ten minutes
+        # after it was taken would leave the guest ten minutes behind — which
+        # is how a run came to report `seconds: -127`. Said here rather than
+        # left to the default, because correcting a drifted clock goes through
+        # `POST /time` as well, and that would otherwise turn this back on.
+        restore_clock=False,
     )
     app = create_app(controller, title="askcos fermenter", services=workload.services)
 
