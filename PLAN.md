@@ -827,14 +827,55 @@ historian's counts.
 ### 4. The leaf models of `retro_minimal`
 
 Every model in the target set is a feed-forward network over fingerprints or
-descriptors, which is why this phase is tractable and why the sequence
-models are not here.
+descriptors, which is why this phase is tractable and why the sequence models
+are not here.
 
-- `retro_template_relevance` (the one-step model), `fast_filter`, `scscore`,
-  `value_network`, `molecular_complexity`, `atom_map_rxnmapper`.
-- ONNX conversion derivations for each: unpack the `.mar` archives and export
-  the underlying network; `tf2onnx` for the TensorFlow 2.7 model; pin an
-  older opset where operator coverage is uncertain.
+**Read first, 2026-11-29, and it shrank the phase from six models to two.**
+The list below was written from upstream's module config. Reading each
+module's own repository, and what actually gets called on the path a tree
+search takes, gives this:
+
+| Model | Weights | Format | Needed for `retro_minimal`? |
+|---|---|---|---|
+| `retro_template_relevance` | `.mar`, Dropbox, pinned | PyTorch | **yes** — done in phase 1, ONNX opset 13 |
+| `fast_filter` | **in its repo**, 56 MB | TF/Keras SavedModel, *two* inputs | **yes** — `expand_one` calls it whenever `use_fast_filter`, which defaults true |
+| `scscore` | **in its repo**, 2.7 MB | **pickle of numpy arrays** | **yes** — `expand_one` calls it unconditionally, for every precursor of every expansion |
+| `value_network` | not a flake input | — | no — Retro\* only, and Retro\* is not the near-term target |
+| `molecular_complexity` | not a flake input | — | no — only reached through `complexity_distance_guidance`, which defaults false |
+| `atom_map_rxnmapper` | HuggingFace, via `rxnmapper==0.3.0` | ALBERT transformer | no — the searches of increments 5 run without it up at all. Defer it to phase 8 with the other transformers |
+
+So two models to port, and both are easier than the phase assumed:
+
+- **Their weights are already pinned**, in the module repositories the flake
+  already has as inputs. No new Dropbox URLs, no unconfirmed hashes, no
+  `.mar` unpacking. `nix/weights` stays for template relevance alone.
+- **`scscore` needs no ONNX at all.** The pickle is pairs of weight and bias
+  arrays; `apply` is a matmul, a ReLU between layers, and a scaled sigmoid —
+  about fifteen lines. The build step reads the pickle once and writes the
+  arrays out; the port is arithmetic.
+- **`fast_filter` is the one real conversion**: `tf2onnx` over a Keras
+  SavedModel whose call signature takes two 2048-bit fingerprints, the product
+  and the difference `pfp - rfp`.
+
+**Three quirks found while reading, each of which an equivalent port has to
+reproduce** — they are the whole reason the comparison runs at the service
+boundary rather than on the networks alone:
+
+- `scscore`'s sigmoid is **clamped**: exactly `0` below −10 and exactly `1`
+  above 10, not the real function. A true sigmoid differs by about 4.5e-5 at
+  the edges, which is larger than the tolerance the template-relevance
+  comparison uses.
+- a molecule whose fingerprint is **all zeros scores 0.0**, not the sigmoid's
+  floor of 1.0 — so an unparseable SMILES is a special case, not a number the
+  network produced. Both the single and the batch path do this, which is worth
+  knowing because they are otherwise written twice.
+- a **multi-component SMILES takes the maximum** over its components.
+
+And the fingerprints differ per model, which a shared helper would quietly get
+wrong: template relevance uses 2048 bits, radius 2, **with** chirality;
+`scscore` 1024 bits, radius 2, with chirality; `fast_filter` 2048 bits,
+radius 2, **without** chirality and without features.
+
 - Template relevance ships five template sets and no USPTO-trained variant,
   so which one a build defaults to is a licensing decision, not a technical
   one: `bkms_metabolic` (free use, enzymatic only) or `pistachio` (free use,
@@ -937,6 +978,11 @@ and each gets its comparison before it gets its checkbox.
    turns a route into something a chemist can run.
 3. **Graph networks**: `atom_map_wln`, `forward_wldn5`, `site_selectivity`,
    `general_selectivity`, `qm_descriptors`, and the chemprop-based modules.
+   `atom_map_rxnmapper` joins them here, handed over by phase 4's read: it is
+   an ALBERT transformer behind a pip package that fetches its own weights,
+   and nothing on the near-term search path calls it — increment 5's searches
+   run with it not started at all. Atom mapping is what makes a route
+   displayable rather than findable, so it is wanted eventually and not now.
    Whether chemprop's message passing exports to a browser-runnable ONNX
    graph is unverified, and is the gate on this group.
 4. **Similarity retrieval**: `retro_retrosim`, which needs the reaction
