@@ -61,6 +61,21 @@ TABLE: dict[str, list[list[str]]] = {
 SCORES = (0.9, 0.45, 0.2, 0.1)  # by rank, so a rank's score never depends on the molecule
 
 
+def leaves(table: dict[str, list[list[str]]] | None = None) -> tuple[str, ...]:
+    """The table's leaves: precursors it cannot expand further.
+
+    Computed rather than written down, because writing it down is how run 26
+    came to enumerate no routes at all. A `custom_buyables` list naming three
+    of these five left acetic acid and acetic anhydride non-terminal and
+    unexpandable — dead ends — so every route through them was dropped, and
+    the `routes` claim compared two empty lists and confirmed. An input that
+    has to agree with the table is one the table should produce.
+    """
+    table = TABLE if table is None else table
+    reachable = {p for routes in table.values() for route in routes for p in route}
+    return tuple(sorted(p for p in reachable if not table.get(p)))
+
+
 @dataclasses.dataclass(frozen=True)
 class Call:
     """One expansion the search asked for, in the order it asked."""

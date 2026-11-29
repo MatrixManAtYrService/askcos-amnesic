@@ -109,10 +109,13 @@ class Params:
     # whole point of comparing implementations, so the deep case names the
     # table's leaves here and lets the search run down to them:
     #
-    #     --param buyables=c1ccccc1,Clc1ccccc1,O=C=O
+    #     --param buyables=leaves
     #
-    # It must stay a *subset* of the table's leaves. Naming an intermediate
-    # would stop the search above it and quietly shrink what is compared.
+    # `leaves` means the table's own leaves, computed by
+    # `expander.leaves()`. Naming them by hand is what made run 26 enumerate
+    # nothing: three of the five, so the routes through the other two ended at
+    # dead ends and the `routes` claim compared two empty lists. A list of
+    # SMILES is still accepted, for a deliberately partial one.
     buyables: str = ""
     tolerance: float = trees.SCORE_TOLERANCE
 
@@ -140,7 +143,11 @@ def _options(p: Params) -> trees.Options:
         expansion_time=p.expansion_time,
         max_depth=p.max_depth,
         max_branching=p.max_branching,
-        custom_buyables=[s.strip() for s in p.buyables.split(",") if s.strip()],
+        custom_buyables=(
+            list(expander.leaves())
+            if p.buyables.strip() == "leaves"
+            else [s.strip() for s in p.buyables.split(",") if s.strip()]
+        ),
     )
 
 

@@ -46,9 +46,18 @@ class FakeCollection:
 class FakeMongo:
     def __init__(self):
         self.collections: dict[tuple[str, str], FakeCollection] = {}
+        self.dropped_databases: list[str] = []
 
     def __getitem__(self, database):
         return _Database(self, database)
+
+    def list_database_names(self):
+        return sorted({database for database, _ in self.collections})
+
+    def drop_database(self, name):
+        self.dropped_databases.append(name)
+        for key in [k for k in self.collections if k[0] == name]:
+            del self.collections[key]
 
 
 class _Database:
@@ -211,3 +220,27 @@ def test_wiping_then_loading_leaves_only_what_was_loaded() -> None:
     client["askcos"]["buyables"].insert_many([{"_id": "old"}])
     seed.wipe(client, datasets.BY_NAME)
     assert client.collections[("askcos", "buyables")].count_documents({}) == 0
+
+
+def test_wiping_drops_whole_databases_when_the_server_can_be_asked() -> None:
+    """The stronger version, and why it is the one the stage uses.
+
+    A manifest-driven wipe only clears collections this code knows the names
+    of. One seeded by another route, or by a profile edited since, survives it
+    — invisible, and therefore exactly the kind of leftover that made run 25
+    confirm a search against data nobody asked for. Asking Mongo what it holds
+    removes that blind spot.
+    """
+    client = FakeMongo()
+    client["askcos"]["buyables"].insert_many([{"_id": "old"}])
+    client["somethingelse"]["leftovers"].insert_many([{"_id": "x"}])
+    for keep in ("admin", "config", "local"):
+        client[keep]["system"].insert_many([{"_id": "mongo's own"}])
+
+    dropped = seed.wipe(client, datasets.BY_NAME, databases=client.list_database_names())
+
+    assert set(dropped) == {"askcos", "somethingelse"}
+    assert not client.collections.get(("askcos", "buyables"))
+    assert not client.collections.get(("somethingelse", "leftovers"))
+    # Dropping Mongo's own databases would break the server.
+    assert all(client.collections.get((keep, "system")) for keep in ("admin", "config", "local"))

@@ -68,6 +68,8 @@ class Database(Protocol):
 
 class Client(Protocol):
     def __getitem__(self, name: str) -> Database: ...
+    def list_database_names(self) -> list[str]: ...
+    def drop_database(self, name: str, /) -> Any: ...
 
 
 class SeedError(RuntimeError):
@@ -211,8 +213,25 @@ def _flush(target: Collection, pending: list[Any], mode: str) -> None:
         target.bulk_write(pending)
 
 
-def wipe(client: Client, manifest: dict[str, Any]) -> list[str]:
-    """Drop every collection the manifest knows about, loaded or not.
+# Mongo's own databases, and the two the gateway writes while it runs: its
+# memo of module answers and its saved searches. Dropping `admin`, `config` or
+# `local` would break the server; dropping the gateway's two is harmless (it
+# drops `cache` at start anyway) but they are not reference data, so they are
+# not this stage's business either. Same taxonomy as `refdata.SKIP_DATABASES`,
+# for the same reason.
+KEEP_DATABASES = frozenset({"admin", "config", "local"})
+
+
+def wipe(client: Client, manifest: dict[str, Any], databases: list[str] | None = None) -> list[str]:
+    """Drop everything that is not Mongo's own, so the load decides the state.
+
+    `databases` is what the server reports it holds, when the caller can ask;
+    without it this falls back to the collections the manifest names, which is
+    all that can be known offline. Asking the server is the stronger version
+    and the one the stage uses: a collection seeded by some other route, or by
+    a profile that has since been edited, is invisible to the manifest and
+    would survive a manifest-driven wipe — which is the fault this function
+    exists for, one layer down.
 
     Because `seeded` is supposed to *establish* a state, not add to one. It
     drops the collections it loads, which makes a reload repeatable but says
@@ -229,6 +248,13 @@ def wipe(client: Client, manifest: dict[str, Any]) -> list[str]:
     *absent* has to be part of what the stage establishes.
     """
     dropped = []
+    if databases is not None:
+        for database in sorted(databases):
+            if database in KEEP_DATABASES:
+                continue
+            client.drop_database(database)
+            dropped.append(database)
+        return dropped
     for dataset in manifest.values():
         target = client[dataset.database][dataset.collection]
         name = f"{dataset.database}.{dataset.collection}"

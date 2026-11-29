@@ -338,8 +338,8 @@ def seeded(
 
     root = data_root()
     names = [name for name, _ in files]
-    dropped = seed.wipe(client, datasets.BY_NAME)
-    note(wiped=len(dropped), why="the stage establishes what Mongo holds, absences included")
+    dropped = seed.wipe(client, datasets.BY_NAME, databases=client.list_database_names())
+    note(wiped=", ".join(dropped) or "nothing", why="the load decides the state, absences included")
     loaded = []
     for name, drops in seed.plan(names, datasets.BY_NAME):
         dataset = datasets.BY_NAME[name]
