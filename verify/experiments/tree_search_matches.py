@@ -102,6 +102,7 @@ class Searched(BaseModel):
     reactions: int
     paths: int
     expansions: int
+    target_done: bool
 
 
 def _options(p: Params) -> trees.Options:
@@ -157,8 +158,9 @@ def comparison_works(commit: str) -> dict[str, str]:
     """Establish that the tree comparison can refute, before anything is built.
 
     Two recordings made from one response must confirm; a copy with one edge
-    moved must refute. The committed fixture is small on purpose — what is
-    being checked is the comparison, not the chemistry.
+    moved must refute. The fixture is a real recording from this flow, not a
+    hand-made one, so a change that makes the comparison unable to read what
+    the box actually produces fails here rather than after a stack comes up.
     """
     fixture = REPO / "verify/golden/tree_fixed_expander.json"
     if not fixture.exists():
@@ -219,6 +221,7 @@ def searched(start: Deployed, commit: str, arm: str, p: Params) -> Searched:
         reactions=recording.stats.reactions,
         paths=recording.stats.paths,
         expansions=len(asked),
+        target_done=recording.target_done,
         recording=str(out),
     )
     return Searched(
@@ -230,6 +233,7 @@ def searched(start: Deployed, commit: str, arm: str, p: Params) -> Searched:
         reactions=recording.stats.reactions,
         paths=recording.stats.paths,
         expansions=len(asked),
+        target_done=recording.target_done,
     )
 
 

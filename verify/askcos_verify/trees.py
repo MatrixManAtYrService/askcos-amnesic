@@ -47,6 +47,11 @@ from pydantic import BaseModel
 # arithmetic, which is worth seeing.
 SCORE_TOLERANCE = 1e-9
 
+# How close to `expansion_time` counts as having spent it. The loop checks the
+# clock between iterations and `build_time` covers a little more than the loop,
+# so the two never match exactly.
+CLOCK_MARGIN = 1.0
+
 
 class Options(BaseModel):
     """The knobs a recording was made with: part of the recording, because two
@@ -94,21 +99,31 @@ class Recording(BaseModel):
 
     @property
     def stopped_by_the_clock(self) -> bool:
-        """Did wall-clock time end this search rather than the bound?
+        """Did wall-clock time end this search rather than something about the tree?
 
-        The loop checks the clock *and* `done`, so a run that reached its
-        iteration bound is a run the bound stopped. One short of it, with the
-        tree not otherwise finished, is a run the clock stopped — and `done`
-        can also be true because the target was solved or the tree ran out,
-        which is a fine, reproducible reason to stop.
+        Measured, not inferred: MCTS reports how long `build_tree` took, and
+        its loop runs `while elapsed < expansion_time`, so a search that spent
+        its whole allowance is one the clock ended. Using a duration this way
+        is not the same as comparing durations between arms, which this module
+        refuses to do — the question here is only whether *this* arm reached
+        *its own* limit.
+
+        The first version of this guessed instead, from whether every chemical
+        had been expanded, and called a search that finished in 0.07 seconds
+        "stopped by the clock" because the table had run out before the depth
+        limit did. A search can end for several reproducible reasons — the
+        target is done, selection backtracks to the root, the depth bound
+        bites — and none of them is visible in that test.
         """
-        return self.stats.iterations < self.options.max_iterations and not self.finished_the_tree
+        if self.stats.build_seconds is None:
+            return False
+        return self.stats.build_seconds >= self.options.expansion_time - CLOCK_MARGIN
 
     @property
     def bound(self) -> str:
         """What ended this search, in a word: the clock, the iteration bound,
-        or the tree itself running out — the last being the best ending, and
-        the only one that says the table was explored to exhaustion."""
+        or the tree itself running out — the last being the best ending for a
+        comparison, because it means the whole table was explored."""
         if self.stopped_by_the_clock:
             return "clock"
         if self.stats.iterations >= self.options.max_iterations:
@@ -116,14 +131,15 @@ class Recording(BaseModel):
         return "tree"
 
     @property
-    def finished_the_tree(self) -> bool:
-        """Did the search run out of tree before it ran out of either bound?
-
-        With a fixed table that is the usual ending: every chemical reachable
-        from the target is expanded, so `_select` backtracks to the root and
-        the loop breaks. Reproducible, and the best outcome for a comparison.
-        """
-        return all(node.expanded or node.terminal for node in self.nodes if _is_chemical(node.smiles))
+    def target_done(self) -> bool:
+        """Did the search finish the target: MCTS's own first stopping
+        condition (`tree.nodes[target]["done"]`), reported because it is the
+        difference between a tree that was explored out and one that was cut
+        short by a bound."""
+        for node in self.nodes:
+            if node.smiles == self.target:
+                return node.done
+        return False
 
 
 def _is_chemical(smiles: str) -> bool:

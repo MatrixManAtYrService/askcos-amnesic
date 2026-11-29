@@ -121,27 +121,39 @@ def test_scores_are_compared_by_how_far_they_moved() -> None:
     assert not far.within and far.where == f"{REACTION} model_score"
 
 
-def test_a_search_the_clock_stopped_says_so() -> None:
-    # Reaching the bound is a run the bound stopped.
-    assert not recording().stopped_by_the_clock
-    # One short of it, with a chemical left unexpanded and not terminal, is a
-    # run that still had work to do when something else ended it.
-    short = response(iterations=2)
-    short["uds"]["node_dict"][TARGET]["expanded"] = False
-    cut = trees.from_response(
-        short, arm="rushed", target=TARGET, options=OPTIONS, expansions=[TARGET]
-    )
-    assert cut.stopped_by_the_clock
+def test_a_search_that_spent_its_whole_allowance_says_the_clock_stopped_it() -> None:
+    # Measured from what upstream reports, not guessed: the loop runs
+    # `while elapsed < expansion_time`, so a build that lasted that long is a
+    # search the clock ended.
+    spent = recording(build_time=float(OPTIONS.expansion_time))
+    assert spent.stopped_by_the_clock and spent.bound == "clock"
 
 
-def test_a_search_that_ran_out_of_tree_is_not_blamed_on_the_clock() -> None:
-    # Every chemical expanded or terminal: `_select` backtracked to the root
-    # and the loop broke. Fewer iterations than the bound, reproducibly.
-    done = response(iterations=2)
-    recording_ = trees.from_response(
+def test_a_quick_search_is_not_blamed_on_the_clock() -> None:
+    # The first version of this inferred the bound from whether every chemical
+    # had been expanded, and called a search that finished in 0.07s on the box
+    # "stopped by the clock" because the table ran out before the depth limit
+    # did. A tree can end for several reproducible reasons; none of them is
+    # visible in that test.
+    quick = recording(iterations=3, build_time=0.07)
+    assert not quick.stopped_by_the_clock
+    assert quick.bound == "tree"
+
+
+def test_reaching_the_iteration_bound_is_the_iteration_bound() -> None:
+    assert recording(iterations=OPTIONS.max_iterations, build_time=2.0).bound == "iterations"
+
+
+def test_whether_the_target_was_finished_is_reported() -> None:
+    # MCTS's own first stopping condition, and the difference between a tree
+    # explored out and one a bound cut short.
+    assert not recording().target_done
+    done = response()
+    done["uds"]["node_dict"][TARGET]["done"] = True
+    finished = trees.from_response(
         done, arm="finished", target=TARGET, options=OPTIONS, expansions=[TARGET]
     )
-    assert recording_.finished_the_tree and not recording_.stopped_by_the_clock
+    assert finished.target_done
 
 
 def test_two_recordings_of_different_targets_are_not_comparable() -> None:
