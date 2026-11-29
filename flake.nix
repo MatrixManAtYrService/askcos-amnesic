@@ -42,11 +42,15 @@
             inherit pkgs lib chem weights;
             modulesWasm = modules.wasm;
           };
+          scscoreRun = import ./nix/scscore {
+            inherit pkgs lib chem weights;
+            modulesWasm = modules.wasm;
+          };
         in
-        f { inherit system pkgs upstream weights chem modules harness browser; });
+        f { inherit system pkgs upstream weights chem modules harness browser scscoreRun; });
     in
     {
-      packages = forAllSystems ({ upstream, weights, chem, modules, browser, ... }:
+      packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, ... }:
         upstream.packages // {
           default = upstream.packages.upstream-stack;
 
@@ -67,6 +71,7 @@
           # Weights converted for the browser, by model name.
           template-relevance-bkms = weights.templateRelevance.bkms_metabolic.onnx;
           scscore-weights = weights.scscore.weights;
+          scscore-run = scscoreRun;
         } // browser.packages);
 
       apps = forAllSystems ({ system, harness, browser, ... }:

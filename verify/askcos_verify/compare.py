@@ -38,8 +38,8 @@ from typing import Any, Protocol
 from ferment.flow.predict import Judgement, Verdict, overall
 from ferment.lab.lens import Changed, Delta, Lens, OnlyIn, as_json, diff, observe
 
+from askcos_verify import complexity, lenses, trees
 from askcos_verify import cut as cut_mod
-from askcos_verify import lenses, trees
 from askcos_verify.lenses import SCORE_TOLERANCE, Recording
 
 # Differences listed in a report. The whole count is always reported; this
@@ -179,8 +179,8 @@ def judge(
 
 def _deltas(
     lens: type[Lens[Any, Any]],
-    a: Recording | trees.Recording,
-    b: Recording | trees.Recording,
+    a: Recording | trees.Recording | complexity.Recording,
+    b: Recording | trees.Recording | complexity.Recording,
 ) -> list[Delta[Any, Any]]:
     """Every difference two recordings show through one lens, in key order.
 
@@ -442,6 +442,157 @@ def _undecided_scores(arms: tuple[str, str], why: str) -> Judgement:
     return Judgement(
         prediction=f"scores: within tolerance in {arms[0]} and {arms[1]}",
         lens="tree-scores",
+        arms=list(arms),
+        verdict="undecided",
+        why=why,
+    )
+
+
+# -- synthetic complexity -----------------------------------------------------
+#
+# The simplest comparison here, and the first where the two arms are genuinely
+# two implementations rather than upstream twice: upstream's scscore service
+# against the Rust port in wasm. Three refusals come before any claim — a
+# corpus the arms do not share, fingerprint parameters they do not share, and
+# a port whose arithmetic does not match the probes the weights were checked
+# against — because each of them would otherwise turn into a page of score
+# differences with one cause.
+
+
+@dataclasses.dataclass(frozen=True)
+class ComplexityComparison:
+    arms: tuple[str, str]
+    molecules: int
+    judgements: list[Judgement]
+    stats: dict[str, Any]
+    scores: dict[str, Any] | None
+
+    @property
+    def verdict(self) -> Verdict:
+        return overall(self.judgements)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "arms": list(self.arms),
+            "molecules": self.molecules,
+            "verdict": self.verdict,
+            "stats": self.stats,
+            "scores": self.scores,
+            "claims": [j.model_dump() if hasattr(j, "model_dump") else j for j in self.judgements],
+        }
+
+
+# Only `Parsed`: the scores are judged by delta, like template relevance's and
+# the tree search's, because "how far off" is the useful answer and a lens
+# comparing floats for equality would refute on the last bit. `complexity.Scored`
+# exists for reading a recording, not for a claim.
+COMPLEXITY_LENSES: tuple[type[Lens[Any, Any]], ...] = (complexity.Parsed,)
+
+_COMPLEXITY_WHY = {
+    "parsed": (
+        "the same molecules were scored at all, so both RDKits accepted the same corpus",
+        "one arm scored a molecule the other could not parse, which is not a difference in complexity",
+    ),
+}
+
+
+def judge_complexity(
+    a: complexity.Recording,
+    b: complexity.Recording,
+    *,
+    tolerance: float = complexity.SCORE_TOLERANCE,
+) -> ComplexityComparison:
+    """Judge two scscore recordings against each other."""
+    names = (a.arm, b.arm)
+    molecules = complexity.covered(a, b)
+    stats = {
+        "molecules": {a.arm: len(a.cases), b.arm: len(b.cases)},
+        "unscored": {a.arm: a.unscored, b.arm: b.unscored},
+        "saturated": {a.arm: a.saturated, b.arm: b.saturated},
+        "probes": {a.arm: a.probes.model_dump(), b.arm: b.probes.model_dump()},
+        "fingerprint": {
+            arm.arm: {
+                "bits": arm.fp_len,
+                "radius": arm.fp_radius,
+                "chirality": arm.use_chirality,
+            }
+            for arm in (a, b)
+        },
+    }
+    count = len(molecules) if molecules else 0
+
+    def refuse(why: str) -> ComplexityComparison:
+        claims = [_undecided(lens, names, why) for lens in COMPLEXITY_LENSES]
+        claims.append(_undecided_complexity_scores(names, why))
+        return ComplexityComparison(names, count, claims, stats, None)
+
+    if molecules is None:
+        return refuse("the arms scored different corpora, so there is nothing they both cover")
+    wrong = [
+        reason
+        for arm in (a, b)
+        for reason in complexity.disagrees_with_upstream_constants(arm)
+    ]
+    if wrong:
+        # Checked against upstream's own constants rather than between the
+        # arms, so two arms wrong in the same way cannot confirm each other.
+        return refuse("an arm's fingerprint is not upstream's (" + "; ".join(wrong) + ")")
+    differing = complexity.inputs_differ(a, b)
+    if differing:
+        return refuse("the arms were given different inputs (" + "; ".join(differing) + ")")
+    for arm in (a, b):
+        if arm.probes.compared and arm.probes.worst > tolerance:
+            return refuse(
+                f"{arm.arm}'s arithmetic is {arm.probes.worst:.3g} from the probes the weights "
+                f"were checked against, which is past the {tolerance} this comparison allows: "
+                "a score difference here would say nothing about the port's chemistry"
+            )
+
+    judgements = []
+    for lens in COMPLEXITY_LENSES:
+        deltas = _deltas(lens, a, b)
+        confirmed, refuted = _COMPLEXITY_WHY[lens.name]
+        judgements.append(_same(lens, names, deltas, confirmed=confirmed, refuted=refuted))
+        if deltas:
+            # Which molecules were scored at all decides what a score
+            # difference would even be about, so the numbers are not compared
+            # once that has moved.
+            judgements.append(
+                _undecided_complexity_scores(
+                    names, "the arms scored different molecules: see `parsed`"
+                )
+            )
+            return ComplexityComparison(names, count, judgements, stats, None)
+
+    by_molecule = {case.smiles: case.score for case in b.cases}
+    worst, where = 0.0, ""
+    for case in a.cases:
+        gap = abs(case.score - by_molecule[case.smiles])
+        if gap > worst:
+            worst, where = gap, case.smiles
+    within = worst <= tolerance
+    scores = {"compared": len(a.cases), "worst": worst, "where": where, "tolerance": tolerance}
+    judgements.append(
+        Judgement(
+            prediction=f"scores: within {tolerance} in {names[0]} and {names[1]}",
+            lens="complexity-scores",
+            arms=list(names),
+            verdict="confirmed" if within else "refuted",
+            why=(
+                f"{len(a.cases)} compared, worst {worst:.3g}"
+                if within
+                else f"{where} moved by {worst:.3g}"
+            ),
+            differences=0 if within else 1,
+        )
+    )
+    return ComplexityComparison(names, count, judgements, stats, scores)
+
+
+def _undecided_complexity_scores(arms: tuple[str, str], why: str) -> Judgement:
+    return Judgement(
+        prediction=f"scores: within tolerance in {arms[0]} and {arms[1]}",
+        lens="complexity-scores",
         arms=list(arms),
         verdict="undecided",
         why=why,
