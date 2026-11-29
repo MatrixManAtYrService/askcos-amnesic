@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from ferment.lab.lens import diff, observe
 
-from askcos_verify import trees
+from askcos_verify import compare, trees
 
 TARGET = "CC(=O)Oc1ccccc1C(=O)O"
 REACTION = "CC(=O)O.O=C(O)c1ccccc1O>>CC(=O)Oc1ccccc1C(=O)O"
@@ -204,3 +204,37 @@ def test_the_price_is_read_under_the_name_upstream_answers_with() -> None:
         copied, arm="either", target=TARGET, options=OPTIONS, expansions=[TARGET]
     )
     assert [n.ppg for n in either.nodes if n.smiles == "CC(=O)O"] == [15.0]
+
+
+def test_arms_given_different_inputs_are_not_compared() -> None:
+    """The point of the framework, as a refusal.
+
+    "Same inputs, same outputs" is only a claim about implementations when the
+    inputs really were the same. Two arms that agree under different bounds
+    have demonstrated nothing, and the arm this will matter for is the one
+    that does not exist yet: a port run with another depth bound, or another
+    buyability list, must not be able to pass.
+    """
+    deeper = trees.Options(**{**dict(OPTIONS), "max_depth": OPTIONS.max_depth + 1})
+    other = trees.from_response(
+        response(), arm="deeper", target=TARGET, options=deeper, expansions=[TARGET]
+    )
+    reasons = trees.inputs_differ(recording(), other)
+    assert len(reasons) == 1 and reasons[0].startswith("max_depth:")
+    judged = compare.judge_trees(recording(), other)
+    assert judged.verdict == "undecided"
+    assert all("different inputs" in j.why for j in judged.judgements)
+    # Identical options, as the real flow builds them, say nothing differs.
+    assert trees.inputs_differ(recording(), recording("other")) == []
+
+
+def test_which_input_stopped_the_search_is_recorded() -> None:
+    # The depth of the tree follows from this, so a reader never has to work
+    # out why one recording is shallower than another.
+    # OPTIONS carries a list, as run 15's searches did.
+    assert recording().terminated_by == "list"
+    seeded = trees.Options(**{**dict(OPTIONS), "custom_buyables": []})
+    from_data = trees.from_response(
+        response(), arm="from-data", target=TARGET, options=seeded, expansions=[TARGET]
+    )
+    assert from_data.terminated_by == "catalogue"

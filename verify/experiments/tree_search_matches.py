@@ -96,10 +96,23 @@ class Params:
     # pricer answers "is this purchasable" the way it would for a user, and
     # the search stops where a real one would.
     profile: str = "bkms"
-    # A stop list for a fermenter whose Mongo is empty. Left blank by
-    # default now that it need not be: before the seed existed, every
-    # terminal node in these searches was one this list named, which made
-    # termination a property of the instrument rather than of the chemistry.
+    # Buyability, supplied as an explicit input instead of from the catalogue.
+    #
+    # Both are real inputs and the recording says which one it used
+    # (`terminated_by`). The difference is what each is good for. The
+    # catalogue is the input a user has, and it ends this table's search after
+    # one expansion, because aspirin's precursors are all purchasable; a list
+    # is small enough to sit inside the recording, so it can be handed to two
+    # implementations character for character, and it chooses the depth of the
+    # tree rather than discovering it. A deeper tree exercises more of the
+    # search — selection, the branch that rejoins, the dead end — which is the
+    # whole point of comparing implementations, so the deep case names the
+    # table's leaves here and lets the search run down to them:
+    #
+    #     --param buyables=c1ccccc1,Clc1ccccc1,O=C=O
+    #
+    # It must stay a *subset* of the table's leaves. Naming an intermediate
+    # would stop the search above it and quietly shrink what is compared.
     buyables: str = ""
     tolerance: float = trees.SCORE_TOLERANCE
 
@@ -116,6 +129,9 @@ class Searched(BaseModel):
     # How many leaves the pricer priced: the catalogue's fingerprint on this
     # search. See `trees.Recording.priced`.
     priced: int
+    # Which input decided where the search stopped, so a reader never has to
+    # guess why one recording is deeper than another.
+    terminated_by: str
 
 
 def _options(p: Params) -> trees.Options:
@@ -241,6 +257,7 @@ def searched(start: Seeded, commit: str, arm: str, p: Params) -> Searched:
         paths=recording.stats.paths,
         expansions=len(asked),
         priced=recording.priced,
+        terminated_by=recording.terminated_by,
         recording=str(out),
     )
     return Searched(
@@ -253,6 +270,7 @@ def searched(start: Seeded, commit: str, arm: str, p: Params) -> Searched:
         paths=recording.stats.paths,
         expansions=len(asked),
         priced=recording.priced,
+        terminated_by=recording.terminated_by,
     )
 
 

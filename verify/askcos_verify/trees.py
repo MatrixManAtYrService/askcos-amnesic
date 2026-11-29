@@ -152,6 +152,24 @@ class Recording(BaseModel):
         return "tree"
 
     @property
+    def terminated_by(self) -> str:
+        """Which input decided where this search stopped: `"list"` or `"catalogue"`.
+
+        Buyability is an input to the search, and there are two ways to supply
+        it. A `custom_buyables` list is small, explicit, and sits inside the
+        recording, so two implementations can be handed character-for-character
+        the same one and the depth of the tree is chosen rather than
+        discovered. A seeded catalogue is the input a user actually has, and it
+        is 739,719 rows whose only fingerprint here is the seed digest.
+
+        Both are worth comparing over, and neither is more honest than the
+        other — what would be dishonest is not saying which one a recording
+        used, since the trees differ in depth and a reader would otherwise
+        read the difference as the search's.
+        """
+        return "list" if self.options.custom_buyables else "catalogue"
+
+    @property
     def priced(self) -> int:
         """How many of the search's leaves the pricer put a price on.
 
@@ -389,3 +407,21 @@ def covered(*recordings: Recording) -> str | None:
     """The target all the recordings are about, or None if they disagree."""
     targets = {recording.target for recording in recordings}
     return targets.pop() if len(targets) == 1 else None
+
+
+def inputs_differ(a: Recording, b: Recording) -> list[str]:
+    """Which of the search's inputs the two recordings were not given alike.
+
+    Everything in `Options`, field by field, reported as readable phrases. The
+    comparison is a claim about implementations — the same inputs giving the
+    same outputs — so it is only well posed when the inputs really were the
+    same, and two arms that agree under different bounds have demonstrated
+    nothing. Both the target and the expander's table are checked elsewhere
+    (`covered`, and the `asked` lens); this is the rest of it.
+    """
+    out = []
+    for field in type(a.options).model_fields:
+        left, right = getattr(a.options, field), getattr(b.options, field)
+        if left != right:
+            out.append(f"{field}: {left!r} in {a.arm}, {right!r} in {b.arm}")
+    return out

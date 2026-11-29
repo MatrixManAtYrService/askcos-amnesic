@@ -375,6 +375,16 @@ def judge_trees(
     if target is None:
         why = f"the arms searched different targets ({a.target!r} and {b.target!r})"
         return TreeComparison(names, None, [_undecided(lens, names, why) for lens in TREE_LENSES], stats, None)
+    differing = trees.inputs_differ(a, b)
+    if differing:
+        # The whole claim this framework makes is "same inputs, same outputs".
+        # Two arms given different inputs can agree or disagree and neither
+        # means anything, so the comparison is not well posed and says so
+        # rather than reporting luck. This matters most for the arm that does
+        # not exist yet: a port run with another depth bound, or another
+        # buyability list, must not be able to pass.
+        why = "the arms were given different inputs (" + "; ".join(differing) + ")"
+        return TreeComparison(names, target, [_undecided(lens, names, why) for lens in TREE_LENSES], stats, None)
     rushed = [r.arm for r in (a, b) if r.stopped_by_the_clock]
     if rushed:
         why = (
