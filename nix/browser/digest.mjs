@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { makeCandidate, digestInput, parseCorpus } from "./pipeline.mjs";
+import { makeCandidate, digestCase, digestInput, parseCorpus } from "./pipeline.mjs";
 
 const [chemDir, moduleDir, onnxDir, corpusPath, logitsPath, outPath] =
   process.argv.slice(2);
@@ -51,15 +51,7 @@ const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const cases = [];
 for (const smiles of parseCorpus(readFileSync(corpusPath, "utf8"))) {
   const result = await candidate.run(smiles);
-  cases.push({
-    smiles,
-    canonical: result.canonical,
-    bits: result.bits ?? 0,
-    templates: result.templates?.length ?? 0,
-    precursors: result.precursors ?? 0,
-    ranks: (result.ranks ?? []).join(","),
-    sha: sha256(digestInput(result)),
-  });
+  cases.push(digestCase(smiles, result, sha256(digestInput(result))));
 }
 
 const digest = {

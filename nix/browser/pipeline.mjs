@@ -68,6 +68,9 @@ export function makeCandidate({ chem, templRel, templatesText, logitsFor, meta }
         smiles,
         canonical,
         bits: (bits ?? []).length,
+        // The bits themselves, not just how many: two arms that disagree here
+        // are not answering the same question, and a count cannot show that.
+        fp: [...(bits ?? [])],
         templates,
         ranks,
         precursors: response.reactants.length,
@@ -96,6 +99,30 @@ export function digestInput(result) {
     error: result.error ?? null,
     templates: result.templates ?? null,
   });
+}
+
+// One case of a digest, written the same way by the page and by the node-side
+// command so the two files can be compared field for field.
+//
+// It carries both a summary and the detail: `sha` says at a glance whether two
+// runs of the candidate agree (which is all `diff_digest.py` needs), while
+// `fp` and `answers` are the entries a lens reads to say *how* two arms
+// differ. `sha` is still taken over `digestInput`, unchanged, so digests
+// recorded before the detail existed remain comparable with ones recorded
+// after.
+export function digestCase(smiles, result, sha) {
+  return {
+    smiles,
+    canonical: result.canonical,
+    bits: result.bits ?? 0,
+    fp: result.fp ?? [],
+    templates: result.templates?.length ?? 0,
+    answers: result.templates ?? [],
+    precursors: result.precursors ?? 0,
+    ranks: (result.ranks ?? []).join(","),
+    error: result.error ?? null,
+    sha,
+  };
 }
 
 export function parseCorpus(text) {

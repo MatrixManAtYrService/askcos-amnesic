@@ -5,7 +5,7 @@
 import * as ort from "./ort/ort.wasm.min.mjs";
 import createChemModule from "./chem/chem.mjs";
 import * as templRel from "./module/template_relevance/template_relevance.js";
-import { makeCandidate, digestInput, parseCorpus } from "./pipeline.mjs";
+import { makeCandidate, digestCase, digestInput, parseCorpus } from "./pipeline.mjs";
 
 const out = document.getElementById("log");
 const results = document.getElementById("results");
@@ -129,15 +129,7 @@ async function runCorpus() {
   for (const smiles of corpus) {
     const result = await candidate.run(smiles);
     times.push(result.ms?.total ?? 0);
-    cases.push({
-      smiles,
-      canonical: result.canonical,
-      bits: result.bits ?? 0,
-      templates: result.templates?.length ?? 0,
-      precursors: result.precursors ?? 0,
-      ranks: (result.ranks ?? []).join(","),
-      sha: await sha256(digestInput(result)),
-    });
+    cases.push(digestCase(smiles, result, await sha256(digestInput(result))));
   }
   const sorted = [...times].sort((a, b) => a - b);
   const digest = {
