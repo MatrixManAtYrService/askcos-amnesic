@@ -159,6 +159,22 @@ def test_scores_are_claimed_only_when_both_arms_have_them(tmp_path) -> None:
     assert next(j for j in beyond.judgements if j.lens == "scores").differences == 1
 
 
+def test_a_molecule_with_no_answers_does_not_drop_the_score_claim(tmp_path) -> None:
+    # Two molecules of the real corpus (water and hydrogen) apply no templates
+    # and so carry no scores. Requiring scores on every molecule made the
+    # claim disappear on the full corpus while keeping it on a short one,
+    # which is the worst of both: no claim, and nothing saying so.
+    with_water = json.loads(json.dumps(UPSTREAM))
+    with_water["upstream_inputs"]["cases"]["O"] = {"canonical": "O", "bits": [1]}
+    with_water["cases"].append({"smiles": "O", "response": {"templates": [], "reactants": []}})
+    a = read_upstream(write(tmp_path, "a.json", with_water), arm="x86_64")
+    b = read_upstream(write(tmp_path, "b.json", with_water), arm="aarch64")
+    got = compare.judge(a, b)
+    assert got.compared == 2
+    assert verdicts(got)["scores"] == "confirmed"
+    assert got.scores["compared"] == 2  # the two scored templates of CCO
+
+
 @pytest.mark.skipif(not GOLDEN.exists(), reason="the recordings are not checked out")
 def test_the_recorded_arms_still_differ_in_exactly_one_answer() -> None:
     """The measured result, as a regression test.

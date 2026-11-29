@@ -142,11 +142,13 @@ def judge(
                           refuted=_why_answers(answers, boundary_only)))  # fmt: skip
 
     scores = None
-    if (
-        left.cases
-        and all(case.scores for case in left.cases)
-        and all(case.scores for case in right.cases)
-    ):
+    # "Does this arm record scores at all", not "does every molecule have
+    # one". Two molecules of the corpus — water and hydrogen — apply no
+    # templates, so they carry no scores, and asking for all of them dropped
+    # the whole claim on the full corpus while keeping it on a five-molecule
+    # one. `score_deltas` already compares the keys the two sides share and
+    # counts what only one of them has.
+    if any(case.scores for case in left.cases) and any(case.scores for case in right.cases):
         drift = lenses.score_deltas(left, right, tolerance)
         scores = {**dataclasses.asdict(drift), "tolerance": tolerance, "within": drift.within}
         judgements.append(

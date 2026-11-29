@@ -46,6 +46,7 @@ costs is the fail-closed default, which this flow does not use.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import sys
 import tempfile
@@ -145,6 +146,14 @@ def comparison_works(commit: str, reference: str) -> dict[str, str]:
     return {"confirmed_on": "itself", "refuted_on": "one moved precursor set"}
 
 
+def _corpus_tag(corpus: Path) -> str:
+    """A short digest of a corpus's contents, for naming what was run over it.
+
+    Contents, not the path: two paths holding the same molecules are the same
+    corpus, and one path whose contents changed is not."""
+    return hashlib.sha256(corpus.read_bytes()).hexdigest()[:8]
+
+
 @stage("upstream-answers-{commit}-{model}", checkpoint=True, uses_stack=False, reads=True)
 def upstream_answers(start: Deployed, commit: str, model: str, corpus: str) -> Recorded:
     """Record what upstream answers, and what it was asked.
@@ -174,15 +183,19 @@ def upstream_answers(start: Deployed, commit: str, model: str, corpus: str) -> R
     # `ConnectionRefused` on the first molecule, after the board had already
     # said "ready" a minute earlier for a process that was then restarted.
     wait_until_up(start.modules)
-    out = work_path(f"upstream-{arch()}", model, commit)
+    # The corpus is in the name because it is in the stage's fingerprint: two
+    # runs at one commit over different corpora are different stages, and
+    # letting them share a filename leaves the first one's checkpoint pointing
+    # at the second one's answers. A five-molecule run did exactly that to a
+    # seventy-six-molecule one.
+    out = work_path(f"upstream-{arch()}", f"{model}-{_corpus_tag(REPO / corpus)}", commit)
     responses, inputs = out.with_suffix(".responses.json"), out.with_suffix(".inputs.json")
     if covers_corpus(responses, REPO / corpus):
         # One request per molecule is twenty-five minutes of this stage's life,
         # and a stage that fails after it would otherwise spend them again on
-        # the next attempt. The file is named by the commit and the model — the
-        # same things the stage is keyed on — and it is reused only when it
-        # answers exactly this corpus, so reusing it says no more than the
-        # fingerprint already does.
+        # the next attempt. The file is named by everything the stage is keyed
+        # on, and it is reused only when it answers exactly this corpus, so
+        # reusing it says no more than the fingerprint already does.
         note(reusing=str(responses), why="it already answers this corpus")
     else:
         run(
@@ -216,7 +229,10 @@ def cut_logits(upstream: Recorded, commit: str, model: str) -> Logits:
     is worth and what it rests on. Without it the comparison still runs, and a
     template whose inclusion rounding decides is reported as a difference.
     """
-    out = work_path("logits", model, commit)
+    # Named after the inputs it was computed from, rather than independently:
+    # these logits mean nothing apart from that file, and a name of their own
+    # would be one more thing that two corpora could collide on.
+    out = Path(upstream.inputs).with_suffix(".logits.json")
     run_fetching(
         f"nix run .#logits-templ-rel -- {out} {upstream.inputs}",
         what="recomputing the corpus logits, for the cumulative-probability cut",
