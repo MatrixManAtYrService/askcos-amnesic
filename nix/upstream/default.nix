@@ -161,6 +161,7 @@ let
     runtimeInputs = [ pkgs.micromamba pkgs.coreutils ] ++ fixupTools ++ (spec.runtimeInputs or [ ]);
     text = ''
       ${prelude name spec}
+      ${spec.preLaunch or ""}
     '' + (
       if spec ? stopCmd
       then

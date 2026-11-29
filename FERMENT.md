@@ -235,12 +235,13 @@ the same request identically (7 templates, rank 1 at 0.6821570992469788) — so
 the expensive stage really is cached, and a flow can stop and start arms
 without paying for it again.
 
-Two caveats to carry into increment 3. The box serves **`bkms_metabolic`, not
-`reaxys`**, because that is what `nix/weights` fetches — the reference arm and
-the goldens have to agree on which model they mean. And only three of the eight
-processes have been exercised; the other five modules will each want their own
-first run, with the attach held, and probably their own additions to
-`outbound`.
+One caveat to carry into increment 3: only three of the eight processes have
+been exercised. The other five modules will each want their own first run with
+the attach held, and probably their own additions to `outbound`. The model,
+though, already lines up — the box serves `bkms_metabolic`, which is the
+template set the committed golden (`golden/templ_rel_bkms_metabolic.json`,
+7,195 entries, all `template_set: "bkms"`) was recorded against, so the
+reference arm and the goldens agree without anything being refetched.
 
 Getting 1b working cost **eight** distinct faults, none of which reproduce on a
 Mac, all of them now in the gap list above (items 6 to 11) with the fix beside
@@ -250,6 +251,40 @@ Only 1a and 2 can be built away from the box — the consumer's own plumbing, an
 the candidate, which runs anywhere. Everything that stands upstream up needs
 x86_64, so it needs skillet parked. Developing 1a on a Mac fermenter first is
 still worth it: it separates "my CLI is wrong" from "askcos won't start here".
+
+## The reference, recorded where it means something
+
+Done, 2026-11-29. The attribution gap PLAN.md defers is closed, and the answer
+is reassuring. With upstream up on the box, `nix/golden/upstream_inputs.py` ran
+inside the module's own environment (`upstream-python-template_relevance`) and
+`record_templ_rel.py` against the live service, merged into
+`golden/templ_rel_bkms_metabolic.x86_64-linux.json` — 76 cases whose answers
+come from upstream's real `rdchiral_cpp` and whose model inputs come from
+upstream's own RDKit 2021.03.5, both on x86_64. Comparing it with the
+recording made on the arm64 Mac:
+
+| | |
+|---|---|
+| canonical SMILES | identical, 76/76 |
+| fingerprint bits | **identical, 76/76** |
+| templates applied | identical |
+| ranks | identical |
+| precursors per template | identical |
+| scores | differ on 74/76, largest 7.0e-07 |
+
+So the Mac's recording was trustworthy all along for everything except
+float-level scores, and the fingerprint — the input the whole RDKit-version
+worry was about — does not depend on the architecture. What the box adds is
+provenance: the answers now come from the `rdchiral_cpp` pin this Mac cannot
+install, which is what made the local recording "not the reference for template
+application".
+
+The committed file is named for the platform rather than replacing
+`golden/templ_rel_bkms_metabolic.json`, because `nix/checks` names that one
+exactly: swapping it would quietly change what every check compares against,
+and the 1e-7 score differences are exactly the kind that move a tie-sensitive
+rank number. It becomes the Upstream arm's data in increment 3, and the blob on
+the shelf in increment 4.
 
 ## The machines
 
@@ -496,7 +531,15 @@ experiment for this repo:
     `--foreground`, so `stack down` used to return with the port still held
     and the next launch refusing, which showed up as a module that "completed"
     while the previous instance quietly served.
-12. **Architecture isn't checked per arm.** Have the reference stack's
+12. **A destructive hook in a shared code path.** `preStart` prepares a
+    module's work tree and is shared by the service launcher and by
+    `upstream-python-<module>`, which asks that module's own RDKit a question
+    *while the service is running*. Putting torchserve's "stop a stale
+    instance" there meant the recorder killed the service it was about to
+    query, and the only symptom was `Connection refused` from the recording
+    script. Destructive hooks are `preLaunch` now, which only the service
+    runs. My own fault, an hour after writing the hook.
+13. **Architecture isn't checked per arm.** Have the reference stack's
    `deploy()` refuse a non-x86_64 fermenter with
    `ferment.lab.outcome.NeedsChange` (`docs/wiki/needs-and-requirements.md`).
 

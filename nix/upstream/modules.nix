@@ -123,7 +123,13 @@ in
     # on the board as a module that ran and completed, while the previous
     # instance is still quietly serving the port. Clearing it first makes a
     # relaunch mean what it says.
-    preStart = ''
+    #
+    # `preLaunch`, not `preStart`: preStart prepares the work tree and is
+    # shared with `upstream-python-<module>`, which asks this module's own
+    # RDKit a question while the service is running. Stopping torchserve
+    # there would kill the service the caller is about to query — which is
+    # exactly what it did, the first time this was a preStart.
+    preLaunch = ''
       torchserve --stop >/dev/null 2>&1 || true
     '';
     stopCmd = "torchserve --stop";
