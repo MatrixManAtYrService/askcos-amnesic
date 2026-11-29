@@ -221,6 +221,19 @@ PROFILES: dict[str, tuple[str, ...]] = {
         "buyables/chemspace_buyables_2026Oct.json.gz",
         "buyables/buyables.json.gz",
     ),
+    # The same, without the catalogues, for a comparison that supplies
+    # buyability as an explicit input instead. `custom_buyables` is additive —
+    # upstream's `is_terminal` reads `bool(ppg) or smiles in custom_buyables` —
+    # so naming the leaves while the catalogues are seeded changes nothing:
+    # the precursors above them are purchasable anyway and the search still
+    # stops one step in. Taking the catalogues out is what makes the explicit
+    # list the only answer to "is this purchasable", and so the only thing
+    # that decides the shape of the tree.
+    "bkms_unpriced": (
+        "templates/retro.templates.bkms_metabolic.json.gz",
+        "historian/historian.bkms_metabolic.json.gz",
+        "historian/reactions.bkms_metabolic.json.gz",
+    ),
     "open": tuple(d.name for d in MANIFEST if d.tier == "open"),
     "all": tuple(d.name for d in MANIFEST if d.url),
 }

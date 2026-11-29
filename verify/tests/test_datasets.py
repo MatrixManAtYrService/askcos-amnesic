@@ -162,3 +162,19 @@ def test_wanted_resolves_names_and_profiles_and_refuses_the_rest() -> None:
         datasets.wanted(["templates/nope.json.gz"], None)
     with pytest.raises(datasets.StashError, match="no such profile"):
         datasets.wanted(None, "everything")
+
+
+def test_the_unpriced_profile_is_the_priced_one_without_the_catalogues() -> None:
+    """Why it exists: `custom_buyables` cannot un-buy anything.
+
+    Upstream's `is_terminal` reads `bool(ppg) or smiles in custom_buyables`,
+    so the list is additive. Naming a table's leaves while the catalogues are
+    seeded leaves the precursors above them purchasable, and the search still
+    stops one step in — measured, as a confirmed run that went no deeper than
+    the catalogue-only one. Removing the catalogues is what makes the explicit
+    list the only answer to "is this purchasable".
+    """
+    priced, unpriced = datasets.PROFILES["bkms"], datasets.PROFILES["bkms_unpriced"]
+    assert set(unpriced) < set(priced)
+    assert not any(n.startswith("buyables/") for n in unpriced)
+    assert set(priced) - set(unpriced) == {n for n in priced if n.startswith("buyables/")}
