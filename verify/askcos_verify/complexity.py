@@ -7,13 +7,22 @@ infrastructure.
 
 The decisions:
 
-- **Scores are compared by difference, not equality.** Upstream sums its
-  hidden layers in f32 through `np.dot`, which is BLAS, which blocks and
-  vectorises as it sees fit — so upstream's own answer moves with its BLAS
-  build and its CPU, and bit-equality is not available from either side. The
-  measured gap between the port and upstream's arithmetic is 6.3e-7 on a score
-  that runs 1 to 5. The tolerance is a judgement about what a ranking could
-  notice, and it is stated rather than discovered.
+- **Scores are compared by difference, not equality**, and run 29 settled how
+  much difference by measuring the same quantity three ways:
+
+  | | worst, on 76 molecules or 204 fingerprints |
+  |---|---|
+  | upstream's `/scscore` against its own `/scscore_batch` | **4.29e-7** |
+  | upstream against the port in wasm | 5.2e-7 |
+  | the port against that machine's numpy, on fixed fingerprints | 5.77e-7 on x86_64, 6.32e-7 on aarch64 |
+
+  **Upstream disagrees with itself by the same order as the port disagrees
+  with upstream.** Its single route sums a vector through `np.dot(W.T, x)`
+  and its batch route a stack through `np.matmul(x, W)` — two BLAS paths, and
+  BLAS blocks and vectorises as it sees fit. So exact equality was never on
+  offer from either side, and a comparison demanding it would have refuted
+  upstream against upstream. The tolerance is a judgement about what a
+  ranking could notice, stated rather than discovered.
 - **The fingerprint parameters are inputs**, so two arms that disagree about
   them are not compared at all. Upstream's are constants in its source (1024
   bits, radius 2, chirality on); the port's come from the weights it loaded.

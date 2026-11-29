@@ -10,6 +10,14 @@ Writes:
                and the digest of weights.bin.
   probes.json  fingerprints and the scores upstream's arithmetic gives them,
                so the port is checked by something that is not the port.
+               **Architecture-dependent on purpose**: these numbers come from
+               this machine's numpy, hence its BLAS, so the file's digest
+               differs between x86_64 and aarch64 (measured: 1de73c98… and
+               689677db…) while weights.bin is identical on both (50c2cb9f…).
+               That is what it should be — the question it answers is whether
+               the port matches upstream's arithmetic *on the machine the
+               comparison runs on* — but it means this output is not a fixed
+               artifact, and only weights.bin can be bundled as one.
 
 There is no ONNX here, and that is the finding rather than a shortcut:
 upstream's scscore has no framework. `scscore.py` loads a list of numpy
