@@ -211,10 +211,23 @@ Each one ends somewhere useful, and only the third needs the amd64 box.
 | 0 ✅ | Prerequisites: a host entry of my own, the drive mounted, upstream mirrored | `fermenter create` has somewhere to put a VM, and `outbound` lists what nix asks for. Done except the drive, which isn't attached yet |
 | 1a ✅ | The thin consumer, without askcos in it: settings, server (ferment's app + experiments + blobs), `vm/bootstrap.sh`, a CLI with create/deploy/attach/rm/experiment | `create` gives a VM whose board the CLI shows, and an experiment that does nothing runs on it and reports. Exercisable on any Lima host, including a Mac |
 | 1b ✅ | askcos on it: recipes for mongo, the gateway and the six modules, the `provisioned`/`seeded`/`warm` stages, a `/gateway` proxy | the board shows the stack up and one retro request answers through the proxy. This is "setup and teardown of askcos, automated" on its own. Needs x86_64, so it needs the box |
-| 2 | The candidate on the same fermenter: the page's server, a headless Chromium runner, the digest as a lens | the `Tab` arm answers the whole corpus with nobody attached |
-| 3 | The first experiment: `templ_rel_matches`, arms `upstream`/`tab`/`node` plus one negative, predicting `Same(ModelInput)` and `Same(Answers)` | the attribution gap PLAN.md defers is closed: the reference is upstream's own `rdchiral_cpp`, not pure-Python rdchiral |
-| 4 | `export_refdata`, and the blob on the shelf | both arms start from one blob, and phase 3 has a reproducible input |
+| 2 ✅ | The candidate on the same fermenter: the page's server, a headless Chromium runner, the digest as a lens | the `Tab` arm answers the whole corpus with nobody attached |
+| 3 ✅ | The first experiment: `templ_rel_matches`, arms `upstream` and `tab`, claiming `Same(ModelInput)` and `Same(Answers)` with the cumulative-probability cut applied first. The `node` arm and the seven negative arms are not built: the negative is a self-check over the committed recording, which costs milliseconds and runs first | the attribution gap PLAN.md defers is closed: the reference is upstream's own `rdchiral_cpp`, not pure-Python rdchiral |
+| 4 ◑ | `export_refdata`, and the blob on the shelf | both arms start from one blob, and phase 3 has a reproducible input. **The mechanism is built and verified; the data to put in it is not there yet** — see below. The `seeded` stage that loads a blob back belongs to the first flow that needs it |
 | 5 | `flows/tree.py` with the fake expander | phase 5's exit criterion is an experiment, not a judgement call |
+
+**Increment 5 waits on a decision about memory, not on code.** It needs
+`expand_one` and `tree_search` — two of the five upstream modules nobody has
+started yet — and each wants its own conda environment and, for the torchserve
+ones, a JVM with a model loaded. The askcos fermenter is allotted 56 GiB, and
+the box itself (checked 2026-11-29) is at 85 of 125 GiB used with 40
+available, with skillet's two VMs holding most of the rest for another
+project. Growing this VM's working set toward its allotment is exactly the
+pressure that would show up in skillet's work, so the first run of those
+modules should happen when someone can watch the box, not unattended. The
+harness is ready for them: `askcos_verify/stages.py` already stands upstream
+up by module list, so `--param modules=mongo,gateway,expand_one,tree_search`
+is the whole difference.
 
 Where it stands, 2026-11-28: **1a and 1b are done.** On the `askcos`
 fermenter, `stack up` builds upstream's launchers from a recorded commit and
@@ -285,6 +298,149 @@ exactly: swapping it would quietly change what every check compares against,
 and the 1e-7 score differences are exactly the kind that move a tie-sensitive
 rank number. It becomes the Upstream arm's data in increment 3, and the blob on
 the shelf in increment 4.
+
+## The comparison as an experiment, and the one difference it found
+
+Done, 2026-11-29. `verify/experiments/templ_rel_matches.py` runs both arms on
+the fermenter, in a systemd unit of its own, and judges claims it states before
+it starts. Submitting it is one command and nothing has to stay connected:
+
+    askcos-verify experiment run askcos verify/experiments/templ_rel_matches.py
+
+**Not ferment's `ExperimentStructure`.** The structured form gives named arms,
+trails, arm reuse by fingerprint and a `predict()` hook, but it needs a
+`StackSpec`, and a `StackSpec.build()` must return at least one git service
+pinned to a commit and built by a recipe. This repo arrives on the fermenter by
+`push_dir` and is built by its own flake; its only remote is a local bare repo
+on matrixtwin. Rather than invent a fetchable remote to satisfy the shape, the
+arms are `@stage`s keyed on the pushed commit — which is what actually
+identifies the code under test — and the claims are judged into the same
+`ferment.flow.predict.Judgement` records a structured run would produce, by
+`askcos_verify/compare.py`. If a published remote ever exists, the structure
+becomes available without the claims changing.
+
+**Cheapest stage first, and the cheapest one is the negative.** The first stage
+compares the committed recording with itself (must confirm) and then with a
+copy whose precursors have moved (must refute). It costs milliseconds and no VM
+work, and it fails the run *before* anything is built. A harness whose checks
+cannot fail reports every run as agreement, including the runs where the port is
+wrong, so that is established rather than assumed. Then: upstream up
+(checkpointed), upstream's answers, the logits, the WASM build, the headless
+run, the comparison.
+
+**The one difference is at the cumulative-probability cut, measured.** Upstream
+on x86_64 against the tab arm on the same box: identical fingerprints 76/76,
+and the answers differed in exactly one place — upstream's last kept template
+for one molecule, which the tab arm's cut did not keep. The lens now applies
+the rule `nix/checks/compare_templ_rel.mjs` has used since phase 2
+(`askcos_verify/cut.py`): narrow each arm to the answers the cut cannot have
+removed, and count what was set aside. **1 answer set aside, after which all 76
+molecules agree exactly** — the same figure the flake check reports for the same
+recording.
+
+**The whole thing, on the box, judged.** Run 7 of `templ_rel_matches` on the
+`askcos` fermenter: 76 molecules, **774 seconds**, every claim confirmed.
+
+| pair | molecules | answers | ranks | set aside | scores |
+|---|---|---|---|---|---|
+| committed reference vs a fresh upstream recording | 76 | identical | identical | 1 each | — |
+| upstream x86_64 vs the tab arm | 76 | identical | identical | 1 upstream, 0 tab | not recorded by the tab |
+| upstream x86_64 vs upstream arm64 (the two committed recordings) | 76 | identical | identical | 1 each | 3,376 compared, worst **7e-07**, inside 1e-06 |
+
+So the port's answers and upstream's own are the same answer, with one
+template at the cut accounted for rather than argued about; and upstream on
+the two architectures differs only in float-level scores, which is now a
+judged claim instead of a note in a commit message.
+
+Deciding the cut needs the whole distribution, because it counts templates
+that produced nothing, so a recording cannot carry it. `nix run
+.#logits-templ-rel` recomputes the logits from the converted ONNX graph over
+the fingerprints upstream recorded. That is a recomputation, not a reading of
+upstream's own network, and the code says so: it is sound because the
+conversion derivation checks the graph against PyTorch and because the two
+arms' fingerprints are measured identical — an argument from two other checks,
+not a measurement of upstream's cut.
+
+Six things the box taught that a Mac could not:
+
+- ferment's runner lints and type-checks an experiment script with ruff and
+  `ty` taken from *beside the VM's Python*, and that environment had neither,
+  so the first run failed with "needs a change" before doing any work. Both are
+  in `serverEnv` now — and `ty` immediately found two real type errors in the
+  script. Worth keeping rather than routing around: it is the "fails in
+  seconds, not after a WASM compile" property, enforced by the framework. It
+  earned its place twice the same night: the second time it refused a script
+  that had been edited while a submit was in flight, so what arrived called a
+  function that did not exist yet (`F821`, in about two seconds, instead of
+  twenty-five minutes of recording followed by a `NameError`).
+- the experiment's unit did not inherit the server's `$ASKCOS_AMNESIC_STATE`,
+  so `nix run .#upstream-python-template_relevance` resolved a **second** copy
+  of a multi-gigabyte conda environment under the default XDG path, where no
+  checkpoint can capture it. Fixed in `askcos_verify/server.py`; the stray
+  796 MB was removed.
+- a module's own launcher puts the module's pinned source in the working
+  directory, so every path handed to it must be absolute. A relative one is
+  resolved against that source tree, and the only sign of it is `can't open
+  file 'nix/golden/upstream_inputs.py'` — *after* the first half of the stage
+  has spent twenty-five minutes asking upstream about 76 molecules.
+  `nix/checks`'s own record runner passes `realpath` for this reason, which is
+  the kind of detail that reads as noise until it costs an hour. The stage now
+  also reuses a set of recorded answers that already covers the corpus, so a
+  failure further down does not buy those twenty-five minutes twice.
+- taking a `Handoff` from a stage puts the workload's *data* back; it does
+  not promise that anything is listening. Snapshotting the volume stops and
+  restarts the stack, so the stage that followed the checkpointed deploy met
+  `ConnectionRefused` on its first molecule — a minute after the board had
+  said "ready" about a process that was then restarted underneath it. Any
+  stage that talks to the services now waits for them first, which costs one
+  board read when they are already up.
+- a `--follow` flag that defaulted to on had no `--no-follow`, which only
+  matters when something other than a person drives the CLI.
+- **restoring a checkpoint rewinds the VM's clock**, and the rewind
+  accumulates. After a night of runs the guest was 5 minutes 10 seconds behind
+  real time (`fake_offset: -316 s` on the board), and one report came back
+  with `seconds: -127` — a run that finished before it started, because the
+  restore moved the clock back between the two readings. That is the
+  checkpoint doing what it says (data *and* clock go back together), but it
+  means this fermenter is not "on real time" in the way the decision above
+  assumed: it is on real time until the first restore. `POST /time` with
+  `checkpoint_first: false` puts it back, which is what was done; the clock
+  now reads `offset_seconds: -1`. Two things to carry: a duration that spans a
+  restore is not a measurement, and a guest left far enough behind will start
+  failing TLS on the next fetch. Worth asking ferment for a restore that keeps
+  real time, since nothing in this working set reads the date.
+
+## The reference data: the shelf works, the data isn't there
+
+Done as far as it can be, 2026-11-29. `verify/experiments/export_refdata.py`
+stands Mongo up, reads what it holds, and puts it on the shelf as one
+content-addressed blob, with a claim keyed on the collections and their counts
+so a second run — here or on another fermenter — finds the ref instead of
+dumping again. Run 8 did exactly that in 44 seconds.
+
+**And the blob was 943 bytes.** Three collections, 18 documents:
+`askcos.configs` (3), `askcos.users` (1) and `logs.api_calls` (14). This
+fermenter's Mongo has never held upstream's reference data — the README has
+said all along that Mongo starts empty and that everything except buyable
+lookups works without seeding, and template relevance in particular takes its
+templates from the weights, not from Mongo. So the comparison above is
+unaffected, and increment 4's purpose is not yet served: a blob of the
+gateway's own configuration is not something both arms start from.
+
+Two things follow, one fixed and one for a waking decision.
+
+- **Fixed.** Fourteen of those eighteen documents were `logs.api_calls`, the
+  gateway's record of requests the comparison itself had made. Exporting them
+  would have made the same data key differently after every run, so `logs`
+  joins Mongo's own `admin`, `config` and `local` in the skip list. Reference
+  data cannot include a record of who read it.
+- **For a decision.** Seeding Mongo means fetching upstream's data archive
+  (buyables, the retro template sets, the historian) through the attach's
+  proxy — gigabytes, and a choice about which of it this comparison actually
+  needs. That belongs to someone who can watch the download and say what is
+  worth keeping on the shelf. Once it is there, `export_refdata` already turns
+  it into a ref, and the mechanism has been exercised end to end on real data,
+  small as that data was.
 
 ## The machines
 

@@ -17,9 +17,11 @@ The design, the machines, and the decisions behind both are in
 
 ## What it does today
 
-Increment 1 of the ladder in FERMENT.md: setup and teardown, automated. A
-*fermenter* is a VM that holds ferment's server, a btrfs volume that checkpoints
-are snapshots of, and upstream's stack as process-compose processes.
+Increments 1 to 3 of the ladder in FERMENT.md: setup and teardown, the
+candidate's page driven with nobody attached, and the comparison as an
+experiment the fermenter runs by itself. A *fermenter* is a VM that holds
+ferment's server, a btrfs volume that checkpoints are snapshots of, and
+upstream's stack as process-compose processes.
 
 ```
 nix run ./verify# -- fermenter create askcos --host amd64-askcos
@@ -40,6 +42,79 @@ gigabytes). After that the VM works detached.
 Teardown has three grains, coarsest last: restore a checkpoint, `stack down`,
 `fermenter rm`. The second keeps the volume, so the next `stack up` starts warm.
 
+## The experiment
+
+One command runs both arms over the same corpus and judges the result:
+
+```
+nix run ./verify# -- experiment run askcos verify/experiments/templ_rel_matches.py
+nix run ./verify# -- experiment ls askcos          # the runs, newest first
+nix run ./verify# -- experiment log askcos 3 --follow
+nix run ./verify# -- experiment show askcos 3      # its claims, then its report
+```
+
+The run belongs to the fermenter, not to the terminal that started it: the
+script is posted to the server, which runs it in a systemd unit of its own, so
+Ctrl-C stops watching and nothing else. That matters because the expensive half
+is a WASM compile and six conda environments.
+
+The script's stages are ordered by cost, cheapest first, and the cheapest one
+is a check that the comparison can still *refute*: it compares the recording in
+`golden/` with itself (which must be confirmed) and then with a copy whose
+precursors have moved (which must be refuted). A flow whose checks cannot fail
+would report every run as agreement. Each stage is checkpointed, so a second
+run restores what the first made instead of making it again, and a stage is
+keyed on the pushed commit — new code re-runs it, unchanged code does not.
+
+Before any of that, the server lints and type-checks the script with ruff and
+`ty` and refuses to start a run that fails either. It is the same idea one
+level up: a misspelt field should cost two seconds, not twenty-five minutes of
+recording followed by a `NameError`.
+
+What the run claims is in `askcos_verify/compare.py`, in the order that makes a
+refutation informative: that both arms asked the model the same question
+(canonical SMILES and Morgan bits), then that they gave the same answer
+(applied templates in rank order, with their precursor sets), then — only
+between two recordings that both carry scores — that no score moved by more
+than 1e-6. Rank *numbers* are reported and never claimed: a template's rank
+counts the unapplied templates above it, so a rank can move while every answer
+stays put. `askcos_verify/lenses.py` holds those decisions, with the measured
+evidence for each.
+
+Before the answers are compared, each arm is narrowed to the answers the
+cumulative-probability cut cannot have removed (`askcos_verify/cut.py`). The
+service keeps templates until their probabilities sum to 0.999, so two arms
+whose probabilities differ in the seventh decimal keep a different number of
+them, and the difference is always the last one. That is float arithmetic
+deciding a boundary, not the port disagreeing, and `nix/checks/compare_templ_rel.mjs`
+has set those aside and counted them since phase 2. Deciding it needs the whole
+distribution — the cut counts templates that produced nothing — so the run
+recomputes the logits (`nix run .#logits-templ-rel`) over the fingerprints
+upstream recorded. Measured on the two committed recordings: **1** answer set
+aside, after which all 76 molecules agree exactly.
+
+## The reference data as a blob
+
+```
+nix run ./verify# -- experiment run askcos verify/experiments/export_refdata.py
+```
+
+A chore, not a comparison. It stands Mongo up, reads what it holds, and puts it
+on the shelf as one content-addressed blob, with a claim under a key derived
+from the collections and their counts — so a second run, on this fermenter or
+another, finds the ref instead of dumping again. That blob is the `data: Ref`
+both arms can be required to start from, which is what makes "they started from
+the same data" a checkable statement rather than a hope about two fetches.
+
+**What it exports today is almost nothing**, and that is a fact about the
+fermenter rather than about the chore: Mongo starts empty, template relevance
+takes its templates from the weights, and the first real export came to 943
+bytes of the gateway's own configuration. Seeding Mongo with upstream's data
+archive is a fetch of gigabytes through the attach and a decision about which
+of it this comparison needs; FERMENT.md says where that stands. The mechanism
+is exercised and the key is stable — the gateway's call log is deliberately
+left out, because reference data cannot include a record of who read it.
+
 ## How the stack gets built
 
 Upstream's processes are the launchers this repo's *own* flake already builds
@@ -59,16 +134,25 @@ consistent pair.
 flake.nix            ferment (pinned) + nixpkgs; the client CLI, the VM's envs
 askcos_verify/
   settings.py        config defaults, ports, where things live on the VM
-  cli.py             create, attach, stack up/down, board, gateway, checkpoint
+  cli.py             create, attach, stack up/down, tab, experiment, board
   server.py          the VM's server: ferment's app, /askcos/stack, /gateway
   agent.py           the workload agent: the volume, process-compose
   stack.py           what runs: the launchers, from the flake's own data
+  lenses.py          what "the same answer" means, and why, with the evidence
+  cut.py             the cumulative-probability cut, and what deciding it rests on
+  compare.py         the claims a run makes, judged into verdicts
+  refdata.py         Mongo's contents as one blob, and what it is keyed on
+  stages.py          the stages the experiments share, so checkpoints are reused
+experiments/
+  templ_rel_matches.py   both arms over one corpus, cheapest stage first
+  export_refdata.py      the chore: the reference data onto the shelf
 vm/bootstrap.sh      runs on the VM after a push: build, then start two units
 ```
 
-Still to come, in this order: the candidate (the page plus a headless browser)
-as a second stack; the first experiment, with upstream and the port as arms of
-one flow; the reference-data export; tree search against a stubbed expander.
+Still to come, in this order: the cumulative probability per answer, so the
+comparison can apply the truncation rule `nix/checks/compare_templ_rel.mjs`
+already uses instead of reporting a difference the repo has judged not to be
+one; the reference-data export; tree search against a stubbed expander.
 FERMENT.md's increment table is the running list.
 
 ## Working on it

@@ -36,8 +36,9 @@ stack runs but is **not** the reference for equivalence; phase 2 builds that on
 x86_64-linux.
 
 That x86_64 reference is the one piece that needs a machine other than a
-laptop, and [FERMENT.md](FERMENT.md) is the plan for it: the upstream stack and
-this one stood up side by side on a Linux box under
+laptop, and [FERMENT.md](FERMENT.md) is the plan for it and the record of how
+far it has got: the upstream stack and this one stood up side by side on a
+Linux box under
 [ferment](https://github.com/MatrixManAtYrService/ferment), walked through the
 same trial, and compared. It is the **verification flow** — what to run when an
 upstream version moves — and it lives apart, in `verify/`, with a flake of its
