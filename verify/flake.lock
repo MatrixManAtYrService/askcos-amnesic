@@ -1,0 +1,44 @@
+{
+  "nodes": {
+    "ferment": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795889381,
+        "narHash": "sha256-ewtM06iIP+cFJ8yV9C4Ve/Kpq9n5RgQ2kc97GMSz9vg=",
+        "owner": "MatrixManAtYrService",
+        "repo": "ferment",
+        "rev": "6533dc9218a1f6742eb253016e4a2e54baffea27",
+        "type": "github"
+      },
+      "original": {
+        "owner": "MatrixManAtYrService",
+        "repo": "ferment",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1795502373,
+        "narHash": "sha256-CiSQ3/bsP5gXG2SQzOgwhqwl9MkBRhQQqJd3YmpaYL4=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "5b31ff946309736077f0c4ee23bb85d0a0a1c181",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.05",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "ferment": "ferment",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

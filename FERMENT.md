@@ -4,6 +4,13 @@ A note for whoever picks up the x86_64 side of this repo's equivalence work.
 Written 2026-11-28 from the ferment side. Facts about machines were checked on
 that date; recheck anything that matters before acting on it.
 
+Everything here concerns the **verification flow**, which exists to tell
+whether the port still agrees with upstream when an upstream version moves.
+It is not needed to build or run askcos in a tab, and it lives apart from the
+rest of the repo for that reason (see "Where the consumer lives" below).
+[ferment](https://github.com/MatrixManAtYrService/ferment) is a separate,
+public project.
+
 ## Why
 
 PLAN.md has the amd64 box serve as a Nix remote builder, which makes the golden
@@ -26,7 +33,8 @@ reference on the amd64 box, the candidate anywhere.
 
 ## Read first
 
-All of these are on this machine.
+All of these are on this machine, in a checkout of
+[ferment](https://github.com/MatrixManAtYrService/ferment) at `~/src/ferment`.
 
 | What | Where |
 |---|---|
@@ -35,6 +43,7 @@ All of these are on this machine.
 | What a consumer of ferment supplies | `~/src/ferment/docs/wiki/your-project.md`, `~/src/ferment/docs/lab-and-flow.md` |
 | Creating, attaching to and removing fermenters (today's CLI) | `~/src/skills-ebb-ferment/skills/fermenter/SKILL.md` |
 | Fermenters' VM split (control VM on real time, workload VM on the fake clock) | `~/src/ferment/docs/split-vms.md` |
+| A worked consumer, for shapes to borrow | `~/src/skills-ebb-ferment` (`ebb_ferment/server.py`, `ebb_ferment/cli.py`, `vm/bootstrap.sh`, `stacks/billing.py`). It belongs to the day job; most of it is billing-shaped. |
 
 The wiki's running example is this kind of work, a rewrite checked against the
 system it replaces, so most of it applies directly:
@@ -48,12 +57,206 @@ system it replaces, so most of it applies directly:
 | tree search tested by properties | `Predicate` per arm. For sameness, a `FixedExpander` fake plus an expansion-count bound instead of wall-clock time (`outside.md`) |
 | `diff-golden` across an upstream bump | two reference arms that differ only in the upstream pin |
 
+## The fermenter askcos wants
+
+ferment's signature features each cost something, and askcos needs only some
+of them. Decide this first, because it decides how much there is to build.
+
+| Feature | For askcos |
+|---|---|
+| The faked clock | **Off: real time.** Nothing in the retro working set reads the date, and a search bounded by wall-clock time isn't made comparable by moving the clock — a stubbed expander and a bound on expansions is what makes it comparable (`outside.md`). Real time keeps TLS, conda, nix and the weight downloads working wherever they run. |
+| Split VMs (control on real time, workload faked) | **One VM.** The split exists to keep builds and TLS away from the fake clock. With a real clock there's nothing to keep apart, and one VM is where the mounted caches are, so the conda environments can be resolved in the place that runs them. That's gap 3 below, gone. |
+| Checkpoints | **The main prize.** Standing askcos up is slow in two places — resolving six conda environments, and seeding Mongo — and both are checkpointable, so every later arm starts warm. |
+| Egress that fails closed | **Yes**, and already this repo's habit: every input is hash-pinned, and `nix flake check` runs in a sandbox with no network. |
+| Flows, lenses, predictions | **Yes.** This is what replaces the hand-rolled comparator, and the reason to do any of it. |
+
+If orchestration later wants a clock after all, a split faked fermenter is a
+config change, not a rewrite: `fermenter create --split`.
+
+## Two stacks, one pin
+
+Everything both sides run is built by this repo's flake, and every upstream
+repo is pinned in `flake.lock`. So a stack here is one repo at one commit plus
+a list of build targets and run commands — none of ferment's multi-repo,
+multi-index `Template` machinery is needed.
+
+| Stack spec | Services | Built from |
+|---|---|---|
+| `Upstream` | mongo, gateway, and one process per module | `nix/upstream/modules.nix`, as `nix run .#upstream-stack` already arranges them |
+| `Tab` | the page's static server, and a headless Chromium that drives it | `.#browser-page`, plus the headless runner PLAN.md 2c says is missing |
+| `Node` | the candidate under node, as the harness runs it today | `.#chem`, `.#modules-wasm`, `.#template-relevance-bkms` |
+
+`Node` earns its place: browser-against-node is a comparison this repo already
+makes (`diff-digest`), it is the arm that can run on a laptop fermenter, and it
+isolates "the tab is wrong" from "the port is wrong".
+
+`Upstream.requires()` returns `NeedsChange` on a fermenter that isn't x86_64,
+which is the machine-readable form of the warning README.md gives in prose.
+
+The repo travels as git: ferment pins commits and an attached client mirrors
+and bundles them, so the arms pin `askcos_amnesic` at a commit through the
+`local` remote (`matt.rixman@192.168.90.110:…/git/askcos_amnesic`). Upstream's
+own repos never go through ferment — nix fetches them from `flake.lock`, through
+the attach's outbound allowlist.
+
+## What is a build, and what is a stage
+
+ferment builds on real time, cached per (repo, commit, command). Stages are
+checkpointed and keyed by their arguments. The slow parts of askcos belong on
+the stage side:
+
+| Work | Where | Why |
+|---|---|---|
+| The page, the WASM module, the ONNX graphs | a build | pure, and cached twice over — by nix, and by ferment per commit |
+| Resolving the six conda environments into `$ASKCOS_AMNESIC_STATE` | a stage, `provisioned`, `checkpoint=True`, keyed by the module pins and not by the arm's stack | minutes and gigabytes, identical for every arm, and it needs egress: do it once, while someone is attached |
+| Seeding Mongo | a stage, `seeded`, `checkpoint=True`, from a blob (`data: Ref`) | so both arms demonstrably start from the same reference data (`across-fermenters.md`) |
+| Loading models (TorchServe, the ONNX sessions) | a stage, `warm`, `checkpoint=True` | it's where "a service reports a different model" shows, and it's slow |
+
+One consequence to get right early: **the volume's `dirs` must hold Mongo's
+dbpath *and* `$ASKCOS_AMNESIC_STATE`**, or a checkpoint captures neither the
+reference data nor the environments (gap 2 below).
+
+## Flows
+
+| Flow | Milestones | What it answers |
+|---|---|---|
+| `flows/module.py` — one module, both implementations | `provisioned`, `seeded`, `warm`, `answered`, `fed` | The comparison phase 2 does today, with upstream's *own* `rdchiral_cpp` on the reference side. `fed` observes what the model was actually given, which is the stage the current comparator calls stage 2 |
+| `flows/retro.py` — one retro step through the gateway | `warm`, `answered` | What a per-module recording can't see: the gateway's own defaults, such as `maxCumProb` 0.995 against the handler's 0.999 |
+| `flows/tree.py` — expand-one and MCTS | `warm`, `expanded`, `searched` | Orchestration, against a deterministic stubbed expander: `Same` over the deterministic part, `Predicate` over route properties |
+| `experiments/export_refdata.py` — a chore, no arms | — | Seed Mongo on the reference stack once, export each collection as a blob, keep it on the shelf. That blob is the `data: Ref` both arms start from, and the input phase 3 turns into Parquet |
+
+## Lenses: the harness that exists, mapped
+
+Most of the comparison is already written; it moves rather than being invented.
+
+| Today | Becomes |
+|---|---|
+| `golden/templ_rel_bkms_metabolic.json`, recorded by `nix run .#golden-templ-rel` | the reference arm's trail, with its readings as blobs. The committed recording **stays** (below) |
+| `compare_templ_rel.mjs` stage 1, provenance | not a lens: an invariant of the candidate stack, which keeps it as one of its own tests |
+| stage 2, the model input | a `ModelInput` lens, with `Same(ModelInput)` predicted |
+| stage 3, the output | an `Answers` lens, with the tolerance, the tie order and the cut-off rule inside the lens, per `lenses.md` |
+| the one allowed difference, a template at the cumulative-probability cut | the lens keeps the items above the cut and how many there were, which is the row `lenses.md` gives for exactly this |
+| template rank numbers, which are float-tie sensitive | a `Ranks` lens of its own, so a shifted rank refutes nothing about the answers |
+| `negative_templ_rel.py`'s seven perturbations | seven negative arms: a candidate stack with a `fault=` field, each predicted `Differs` |
+| `diff_digest.py`, browser against node | two arms, `Tab` and `Node`, with `Same(Answers)` between them |
+| `schema_check.py` | stays a flake check: it reads source, and needs no stack |
+| `bench_templ_rel` | stays local, or becomes a `Trend`; it isn't equivalence |
+
+Two rules carry over from what phase 2 learned, and both already match
+ferment's advice: the tolerance goes in the lens, not the prediction; and a
+lens must not change the workload, so the corpus is sent in a *stage* that
+keeps the responses and the lens reads those.
+
+**The committed goldens stay.** `nix flake check` has to keep working on a
+laptop with no fermenter and no network. ferment adds the reference that cannot
+be recorded here — upstream's real `rdchiral_cpp` pin on x86_64 — it doesn't
+replace the recording.
+
+## Setup and teardown
+
+| Want | Command |
+|---|---|
+| A fermenter, with askcos on it | `askcos-ferment fermenter create --host amd64-askcos` |
+| Push this checkout and restart the server | `askcos-ferment fermenter deploy NAME` |
+| Watch it, and serve what it can't fetch | `askcos-ferment attach NAME` |
+| Stand the upstream stack up | the `provisioned`/`seeded`/`warm` stages of any flow — or `experiment run` on the chore that stops at `warm` |
+| Rewind to a known state | restore the checkpoint: seconds, and the data goes back with it |
+| Stop the stack | through the server, which stops process-compose through the agent |
+| Teardown | `askcos-ferment fermenter rm NAME` |
+
+Teardown has three grains — restore, stop, delete — and the coarsest is
+absolute. The mess this project hit locally, where process-compose survived
+SIGTERM and TorchServe's java and the `expand_one` workers outlived the stack,
+cannot outlive a VM. That alone is a reason to stop doing this on the laptop.
+
+## Where the consumer lives, and why it stays out of the way
+
+In **this** repo, because an arm pins this repo and the fermenter runs the
+experiment scripts out of the checkout it was pushed. But off to one side,
+under `verify/`, with a flake of its own:
+
+```
+verify/
+  flake.nix           inputs: ferment (github:MatrixManAtYrService/ferment), nixpkgs
+  flake.lock          where ferment is pinned
+  askcos_verify/      settings, server, recipes, cli
+  stacks/             Upstream, Tab, Node (StackSpec each)
+  flows/              module.py, retro.py, tree.py
+  lenses/             answers.py, modelinput.py, versions.py, mongo.py
+  experiments/        templ_rel_matches.py, export_refdata.py, ...
+  vm/bootstrap.sh     runs on the VM after a push: build the runtime, start the units
+```
+
+**Nobody needs ferment to run askcos in a tab.** It belongs to the
+verification flow — the thing that answers "does the port still agree with
+upstream?" when an upstream version moves — and most people will never run it.
+So the top-level flake does not take ferment as an input and `nix flake check`
+never evaluates it: the verification flow is its own flake, entered on purpose
+(`nix run ./verify#askcos-verify -- ...`), and the top-level README says in one
+line that it exists and points here.
+
+Packaged with **nix, not uv**: this repo builds everything else that way, the
+VM gets its closure from the drive's `cache/nix` instead of PyPI, and ferment
+comes from `github:MatrixManAtYrService/ferment`, pinned in
+`verify/flake.lock`. That drops most of what makes the worked consumer's
+`vm/bootstrap.sh` long (Maven, a corp index, relays, monitoring): what's left
+is a profile, two systemd units, and a health check.
+
+## Increments
+
+Each one ends somewhere useful, and only the third needs the amd64 box.
+
+| # | What | Done when |
+|---|---|---|
+| 0 ✅ | Prerequisites: a host entry of my own, the drive mounted, upstream mirrored | `fermenter create` has somewhere to put a VM, and `outbound` lists what nix asks for. Done except the drive, which isn't attached yet |
+| 1a ✅ | The thin consumer, without askcos in it: settings, server (ferment's app + experiments + blobs), `vm/bootstrap.sh`, a CLI with create/deploy/attach/rm/experiment | `create` gives a VM whose board the CLI shows, and an experiment that does nothing runs on it and reports. Exercisable on any Lima host, including a Mac |
+| 1b ✅ | askcos on it: recipes for mongo, the gateway and the six modules, the `provisioned`/`seeded`/`warm` stages, a `/gateway` proxy | the board shows the stack up and one retro request answers through the proxy. This is "setup and teardown of askcos, automated" on its own. Needs x86_64, so it needs the box |
+| 2 | The candidate on the same fermenter: the page's server, a headless Chromium runner, the digest as a lens | the `Tab` arm answers the whole corpus with nobody attached |
+| 3 | The first experiment: `templ_rel_matches`, arms `upstream`/`tab`/`node` plus one negative, predicting `Same(ModelInput)` and `Same(Answers)` | the attribution gap PLAN.md defers is closed: the reference is upstream's own `rdchiral_cpp`, not pure-Python rdchiral |
+| 4 | `export_refdata`, and the blob on the shelf | both arms start from one blob, and phase 3 has a reproducible input |
+| 5 | `flows/tree.py` with the fake expander | phase 5's exit criterion is an experiment, not a judgement call |
+
+Where it stands, 2026-11-28: **1a and 1b are done.** On the `askcos`
+fermenter, `stack up` builds upstream's launchers from a recorded commit and
+runs mongo, the gateway and `template_relevance`; all three report ready, and
+
+    POST /gateway/api/retro/template-relevance/call-sync
+    {"model_name": "bkms_metabolic", "smiles": ["CC(=O)Nc1ccc(O)cc1"], ...}
+
+answers **HTTP 200** with paracetamol's deacetylation at `template_rank` 1,
+`template_score` 0.682, from `template_set` "bkms" — a real retrosynthesis
+answer, out of upstream's own code, through the server's proxy, on the box.
+`stack down` then leaves no process and no listening port, torchserve's JVM
+included, and `checkpoint` captures the volume (`volume:data: ckpt-2`) with the
+conda environments and Mongo's data in it, which is the part that costs an hour
+of proxy-bound downloading to rebuild. With that volume in place a full
+`stack down` + `stack up` reaches all three ready in **32 seconds** and answers
+the same request identically (7 templates, rank 1 at 0.6821570992469788) — so
+the expensive stage really is cached, and a flow can stop and start arms
+without paying for it again.
+
+Two caveats to carry into increment 3. The box serves **`bkms_metabolic`, not
+`reaxys`**, because that is what `nix/weights` fetches — the reference arm and
+the goldens have to agree on which model they mean. And only three of the eight
+processes have been exercised; the other five modules will each want their own
+first run, with the attach held, and probably their own additions to
+`outbound`.
+
+Getting 1b working cost **eight** distinct faults, none of which reproduce on a
+Mac, all of them now in the gap list above (items 6 to 11) with the fix beside
+them.
+
+Only 1a and 2 can be built away from the box — the consumer's own plumbing, and
+the candidate, which runs anywhere. Everything that stands upstream up needs
+x86_64, so it needs skillet parked. Developing 1a on a Mac fermenter first is
+still worth it: it separates "my CLI is wrong" from "askcos won't start here".
+
 ## The machines
 
 | Machine | What it is | Reach it |
 |---|---|---|
 | matrixtwin (this one, 192.168.90.110) | the workstation; agents run here. Little free disk | you're on it |
-| **the amd64 box (192.168.90.13)** | Debian 13, x86_64, 32 CPUs, 125 GiB RAM, KVM. Lima runs fermenter VMs under qemu as the `ferment` user | `ssh ferment@192.168.90.13`, which works from here with `~/.ssh/id_ed25519` |
+| **the amd64 box (192.168.90.13, `choedankal`)** | Debian 13, x86_64, 32 CPUs, 125 GiB RAM, KVM. Lima runs fermenter VMs under qemu as the `ferment` user. Checked 2026-11-28: 478 GiB free on `/`, host-side pieces already at ferment's current pins (Lima 2.1.3, QEMU 10.2.4, the `nixos-lima-v0.2.2-x86_64` image), so `ferment bootstrap` has nothing to do. **Memory is what's full**, not disk: 114 of 125 GiB are in the two running fermenters | `ssh ferment@192.168.90.13`, which works from here with `~/.ssh/id_ed25519` |
 | matrixtoaster (192.168.90.120) | Mac mini, another Lima host (`toaster` in the config) | not needed here |
 | matrixbook | the billing agent's VPN laptop | not needed here: nothing this repo uses is behind a VPN |
 
@@ -105,8 +308,13 @@ Rules:
 - **Don't touch `/srv/ferment-a-shelf` (skillet's shelf) or `/srv/ferment-b`.**
   Both are separate NVMe drives holding the billing project's long-term data.
 - **Don't edit the `[fermenter]` table, `[hosts.skillet]` or
-  `[hosts.skillet-b]`** in `~/.config/ferment/config.toml`. The billing agent
-  creates fermenters from them. Adding a new `[hosts.NAME]` table is fine.
+  `[hosts.skillet-b]`** in the billing agent's `~/.config/ferment/config.toml`.
+  It creates fermenters from them. As it turns out this is moot from here: that
+  config belongs to the `matt.rixman` account on this workstation, and the
+  `matt` account (where these agents run) has no ferment config at all, so the
+  one written for this work is its own file and nothing in it can disturb
+  theirs. What *is* shared is the remote `ferment` account's Lima homes, which
+  is why this work gets a `lima_home` of its own.
 - Restoring other checkpoints, applying other stacks, or stopping and
   starting the VMs don't harm what's kept: the billing experiments restore
   their own entry and apply their own stack first.
@@ -116,6 +324,15 @@ Rules:
 **The host is full.** skillet (72 GiB) and skillet-b (52 GiB) together hold
 ~114 of its 125 GiB, so a third fermenter won't fit while both run. Of the two
 ways to get capacity, the first is recommended:
+
+**Done, 2026-11-28**: skillet is parked and a fermenter host entry
+(`amd64-askcos`) is in `~/.config/ferment/config.toml` on the `matt` account,
+with `lima_home = /home/ferment/lima-askcos` and 16 CPUs / 48 GiB / 300 GiB.
+`cache_root` is on the internal NVMe (`~/.local/share/ferment/cache-askcos`),
+not the USB drive, because no USB disk is attached to the box yet; move it when
+one is. Stopping `skillet-workload` took a forced kill after QEMU ignored the
+power button for three minutes — expected with a 64 GiB guest, and its disks and
+checkpoints are intact, but worth knowing before restarting it.
 
 ### Recommended: park skillet, make your own fermenter in its place
 
@@ -140,29 +357,31 @@ ways to get capacity, the first is recommended:
    limactl = "/home/ferment/.local/share/ferment/lima/bin/limactl"
    lima_home = "/home/ferment/lima-askcos"          # VM disks: the internal NVMe (~478 GiB free on /)
    cache_root = "/srv/ferment-askcos/cache"          # caches: the USB drive (below)
-   cpus = 20
+   cpus = 20          # one VM: real clock, no split (see the decisions above)
    memory_gib = 56
    disk_gib = 300
-   control_cpus = 6
-   control_memory_gib = 12
-   control_disk_gib = 120
    vm_type = "qemu"
    image = "/home/ferment/.local/share/ferment/images/nixos-lima-v0.2.2-x86_64.qcow2"
    qemu = "/home/ferment/.local/share/ferment/qemu-wrap/bin/qemu-system-x86_64"
-   outbound = ["cache.nixos.org", "channels.nixos.org", "releases.nixos.org", "github.com",
-               "api.github.com", "codeload.github.com", "gitlab.com", "conda.anaconda.org",
-               "repo.anaconda.com", "pypi.org", "files.pythonhosted.org", "www.dropbox.com",
-               "dl.dropboxusercontent.com", "registry.npmjs.org"]
+   outbound = ["cache.nixos.org", "tarballs.nixos.org", "channels.nixos.org", "releases.nixos.org",
+               "github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com",
+               "raw.githubusercontent.com", "gitlab.com", "conda.anaconda.org", "repo.anaconda.com",
+               "fastdl.mongodb.org", "download.pytorch.org", "huggingface.co", "cdn-lfs.huggingface.co",
+               "pypi.org", "files.pythonhosted.org", "www.dropbox.com", "dl.dropboxusercontent.com",
+               "uc*.dl.dropboxusercontent.com", "registry.npmjs.org"]
 
    [hosts.amd64-askcos.cache_locations]
    shelf = "/srv/ferment-askcos/shelf"
    ```
 
-   The sizes are suggestions within what parking skillet frees. The
-   `outbound` list is a starting point from the URLs in `nix/`. Expect to add
-   the hosts conda, pip and the weight downloads redirect to; a host that
-   isn't on the list is refused by the attach's proxy, so a download that
-   hangs or fails during a build usually means one is missing.
+   The sizes are suggestions within what parking skillet frees. Grow the
+   `outbound` list by watching what gets refused: an attach prints every host
+   it turned away as it closes, and a build that fails with `curl: (22) ...
+   403` was refused rather than broken. `tarballs.nixos.org` and
+   `fastdl.mongodb.org` (mongodb-ce's own download) were found exactly that
+   way; conda, PyPI, PyTorch and Hugging Face are in the list above for the
+   module environments, but expect to add more as each module is first
+   started.
 
 4. Switching back is the same in reverse: stop your VMs
    (`LIMA_HOME=/home/ferment/lima-askcos limactl stop ...`), then
@@ -196,28 +415,88 @@ experiment for this repo:
      `proxy_router("/gateway", ...)` so lenses reach the gateway), recipes for
      the modules, and a CLI that sends scripts.
 
-   Using skills-ebb-ferment's `fermenter create` as-is to get VMs up is
-   reasonable for a first look. It creates fermenters with the caches listed
-   in the shared `[fermenter]` table (`maven`, `nix`, `data`, `shelf`), which
-   you must not edit, so live inside those names (see the drive layout).
+   **Decided**: the thin consumer, under `verify/` (above). The parts of
+   ferment it needs are all library calls — `ferment.vm` for create and
+   delete, `ferment.ssh` for the push, `create_app` + `experiments_router` +
+   `proxy_router` for the server, `ferment.attachments` and `ferment.hub` for
+   the attach.
 2. **Checkpoints cover only the volume's `dirs`.** The volume is built for
    MySQL's data dir but snapshots any directories configured as its `dirs`, in
-   one instant (`ferment/volume.py`). Put Mongo's `dbpath` there, or a
-   checkpoint won't include the reference data.
-3. **Caches mount into the control VM only, never the workload VM.**
-   Software reaches the workload VM by `nix copy` from the control VM, and
-   build artifacts are pushed to its agent by content hash. The conda
-   environments `nix/upstream` resolves at first run into
-   `$ASKCOS_AMNESIC_STATE` would be resolved on the control VM. They're of no
-   use to the workload VM unless they're built as Nix store paths, or shipped
-   across. Decide that early: it decides what the drive holds.
+   one instant (`ferment/volume.py`). Mongo's `dbpath` **and**
+   `$ASKCOS_AMNESIC_STATE` go there, or a checkpoint holds neither the
+   reference data nor the conda environments.
+3. ~~**Caches mount into the control VM only, never the workload VM.**~~ Moot
+   on a one-VM fermenter, which is what the clock decision buys: the caches
+   mount where the environments are resolved and where they run. It comes back
+   if anything ever needs `--split`.
 4. **Long steps need the control VM's Airflow, which ferment doesn't
-   install** (`docs/wiki/your-project.md`). Loading Mongo or converting
-   weights at upstream's pins may need it. Short work doesn't.
+   install** (`docs/wiki/your-project.md`). Mostly avoidable here: an
+   experiment already runs in a systemd unit that survives the client
+   detaching, so resolving the conda environments or seeding Mongo can be an
+   ordinary (slow) stage inside one. Reach for Airflow only if something wants
+   retries and a UI per step.
 5. **The reference trail is reusable only while its fermenter (or a shared
    shelf) is reachable.** The hub pins blobs but not claims yet
    (`docs/wiki/across-fermenters.md`).
-6. **Architecture isn't checked per arm.** Have the reference stack's
+6. **Two things that bit on the first run** (2026-11-28), both worth knowing
+   before writing a consumer: the key a `VMSpec` authorizes must be
+   `ferment.identity.client_key()`, because that is the identity every
+   `ssh_target` offers — authorizing a personal `~/.ssh` key gives a VM that
+   refuses the client that made it. And every byte the VM downloads goes
+   through the attached client's proxy, so a first build is bounded by the
+   laptop's link to the box, not by the box: that is what the drive's `nix`
+   cache is for, and why the bootstrap copies its closure there.
+7. **`ferment.procompose.Process` has no restart cap.** Its `restart`
+   defaults to `on_failure` and renders no `max_restarts`, so a process that
+   cannot start at all is restarted forever: the gateway span **1971 times in
+   an hour** on the first `stack up`, and the restarts buried the first error
+   under identical copies of itself. The consumer therefore sets
+   `restart="no"` for everything but mongo (`verify/askcos_verify/stack.py`) —
+   a module that exits is a verdict, and only mongo has a transient failure
+   worth retrying (a port its previous run hasn't released). Upstream's own
+   `process-compose.yaml` caps at 3 and 5; ferment's `Process` should carry
+   `max_restarts` too, which is a small change to ferment when the user wants
+   it.
+8. **Deriving the push root from `__file__` sends the Nix store.** The second
+   push failed with a bare `tar ... exit status 2` and a 1.9 GB log: installed
+   by Nix, `askcos_verify` lives in the store, so `Path(__file__).parents[2]`
+   was `/nix/store`, and `ssh.push_dir` set about tarring all of it — 2.7 GB
+   of it reached the guest before the extraction broke. A pushed root has to
+   be found from the working directory (or named in `ASKCOS_AMNESIC_REPO`) and
+   confirmed by markers in the tree, which is what `cli._repo_root` now does,
+   with a test. Anything else that learns its own location this way has the
+   same bug waiting in it.
+9. **An FHS root hides the host's `/etc`, and with it the proxy's CA.** Every
+   `*_CA_BUNDLE` and `SSL_CERT_FILE` on a fermenter names
+   `/etc/ferment/outbound-ca.pem`, which the outbound proxy signs with. Inside
+   `buildFHSEnv` that path is gone, and the failure is lopsided: conda
+   resolves and links an entire environment (it trusts its own bundle) and
+   then pip dies with "Could not find a suitable TLS CA certificate bundle".
+   The root binds it back with
+   `extraBwrapArgs = [ "--ro-bind-try /etc/ferment /etc/ferment" ]` — `-try`,
+   so a machine without a proxy still builds.
+10. **`0.0.0.0` is loopback to the kernel and a proxied host to `requests`.**
+    Upstream's `module_config` addresses its own services as
+    `http://0.0.0.0:<port>/predictions`. A fermenter exports `HTTP_PROXY` and
+    a `NO_PROXY` that lists `localhost,127.0.0.1,::1` — not `0.0.0.0` — so the
+    gateway's hop to a module leaves the machine, the allowlisting proxy
+    refuses it, and the only symptom upstream reports is `response.json()`
+    raising on the refusal page. It reads exactly like a broken module, and
+    the module is fine. `verify/askcos_verify/stack.py` adds `0.0.0.0` to
+    `NO_PROXY` for every process, with a test.
+11. **An open port is not readiness, and the stack now says so per module.**
+    torchserve binds 9410 before forking the worker that loads the model, so
+    a TCP probe passed while the worker crash-looped, the board showed Ready,
+    and the first real request returned a 500. A spec in
+    `nix/upstream/modules.nix` can now carry `readyExec` — for
+    `template_relevance`, the management API agreeing that every model has a
+    worker in `READY` — and it is published in `#upstream-specs`, so the
+    local process-compose stack and the fermenter use the same one. The same
+    spec can carry `stopCmd`: torchserve's JVM outlives its launcher even with
+    `--foreground`, so `stack down` used to return with the port still held
+    and the next launch refusing, which showed up as a module that "completed"
+    while the previous instance quietly served.
+12. **Architecture isn't checked per arm.** Have the reference stack's
    `deploy()` refuse a non-x86_64 fermenter with
    `ferment.lab.outcome.NeedsChange` (`docs/wiki/needs-and-requirements.md`).
 
@@ -287,10 +566,23 @@ the same host entry with `outbound = []`, and reach the reference arm's
 `warm` milestone with nobody online. Whatever it fails to fetch is what's
 still missing from the drive.
 
-## Open decisions for the user
+## Decisions, with recommendations
 
-- Park skillet (recommended above), or squeeze in alongside it?
-- For the fermenter layer: lift a generic create, deploy and attach into
-  ferment, or build a thin consumer in this repo?
-- Build the upstream module environments as Nix store paths (offline, and
-  copyable to the workload VM) instead of conda-at-first-run?
+Taken on 2026-11-28, for the design above. Each says what it costs to reverse.
+
+| Decision | Taken | Why, and the way back |
+|---|---|---|
+| The clock | real time, one VM | Nothing here reads the date, and a wall-clock-bounded search isn't fixed by moving the clock. `fermenter create --split` is the way back, and it only matters if something needs a faked date |
+| The fermenter layer | **a thin consumer in this repo**, borrowing the worked consumer's shapes | ferment is a public library someone else is actively using; lifting a generic create/deploy/attach into it is right only once two consumers show the same seam, and this one is a few hundred lines. If the seam does show, lift it then — the consumer is where the duplication will be visible |
+| The module environments | **conda at first run, in a checkpointed stage, inside an FHS root** | Nix-ifying six conda environments is days of work whose only payoff is a split fermenter, which the clock decision already says isn't wanted. One VM means the caches mount where the environments run, and the checkpoint makes the cost one-time per pin. The catch, found on the first run: a fermenter's guest is **NixOS**, which cannot run conda's generic dynamically linked binaries at all — its `/lib64/ld-linux-x86-64.so.2` is a stub that only explains why. `nix/upstream/default.nix` now runs each launcher inside `buildFHSEnv` on Linux, which covers both the pip steps (they run the environment's own python) and the service. On a Mac nothing changed |
+| Where ferment comes from | `github:MatrixManAtYrService/ferment`, pinned in `verify/flake.lock` | Keeps the top-level flake, and everyone who only wants askcos in a tab, from ever evaluating it |
+
+Still the user's to say:
+
+- **Park skillet?** A third fermenter doesn't fit while both of theirs run:
+  114 of the box's 125 GiB are in skillet (72) and skillet-b (52). Stopping
+  skillet's two VMs keeps their disks and so their checkpoints, and it has no
+  delete-me date. It's needed from increment 1b, which is the first step that
+  actually starts upstream's modules; 1a and 2 can be built elsewhere first.
+- **Which host for the candidate arms meanwhile**: matrixtoaster (the Mac
+  mini, a Lima host already) or this workstation, which has little free disk.

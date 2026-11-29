@@ -1,0 +1,15 @@
+# Tooling only. The package is built by verify/flake.nix (a store copy on
+# PYTHONPATH), not by a Python build backend, so there is no [project] table
+# here on purpose — adding one invites `pip install .` into a flow that is
+# meant to be entered through nix.
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+extend-select = ["B", "I", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Without an installed package, the tests import askcos_verify from here.
+pythonpath = ["."]

@@ -117,6 +117,24 @@ in
     src = inputs.template-relevance;
     port = 9410;
     runtimeInputs = [ pkgs.jdk11 ];
+    # Even with --foreground, the JVM torchserve starts can outlive the
+    # process that launched it, and the next launch then refuses with
+    # "TorchServe is already running" and exits straight away — which reads
+    # on the board as a module that ran and completed, while the previous
+    # instance is still quietly serving the port. Clearing it first makes a
+    # relaunch mean what it says.
+    preStart = ''
+      torchserve --stop >/dev/null 2>&1 || true
+    '';
+    stopCmd = "torchserve --stop";
+    # An open port is not readiness here. torchserve binds 9410 immediately
+    # and only then forks a worker to load the model, so a worker that dies
+    # on import leaves a module that answers TCP, reports ready, and returns
+    # a non-JSON error to the first real request. Readiness is the management
+    # API agreeing that every model has a worker in READY.
+    readyExec = lib.concatMapStringsSep " && "
+      (name: "curl -sf http://127.0.0.1:9411/models/${name} | grep -q '\"status\": \"READY\"'")
+      templateSets;
     start = lib.concatStringsSep " " ([
       "torchserve --start --foreground --ncs"
       "--model-store=${modelStore}"

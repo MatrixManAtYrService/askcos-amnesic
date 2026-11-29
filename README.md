@@ -35,6 +35,14 @@ they get the substitutions the build spike found (`rdkit` 2021.03.5 for
 stack runs but is **not** the reference for equivalence; phase 2 builds that on
 x86_64-linux.
 
+That x86_64 reference is the one piece that needs a machine other than a
+laptop, and [FERMENT.md](FERMENT.md) is the plan for it: the upstream stack and
+this one stood up side by side on a Linux box under
+[ferment](https://github.com/MatrixManAtYrService/ferment), walked through the
+same trial, and compared. It is the **verification flow** — what to run when an
+upstream version moves — and it lives apart, in `verify/`, with a flake of its
+own. Nothing in this section or the next needs it.
+
 Mongo starts empty. Everything except buyable lookups works without seeding,
 so MCTS runs but finds no buyable route.
 
@@ -221,6 +229,7 @@ nix/modules/         Rust crates, native and wasm-bindgen
 nix/golden/          recording upstream's answers and inputs; merging; diffing
 nix/checks/          comparators, negative tests, schema check, benchmarks
 nix/browser/         the page, its static server, and the browser-vs-node digest
+verify/              the verification flow: both stacks on a Linux box, compared
 modules/             one Rust crate per ported module
 interfaces/          the written contract per module
 corpus/              test inputs

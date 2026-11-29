@@ -1,0 +1,161 @@
+"""The fermenter's server: runs ON THE VM. What a client talks to.
+
+ferment's own app (the clock, checkpoints, the board, logs), plus:
+
+- `/askcos/stack`, which builds this repo's upstream launchers and relaunches
+  the workload as exactly those processes (askcos_verify.stack);
+- `/gateway`, a proxy to upstream's gateway, so a lens or a curl reaches the
+  real API through the attach's tunnel;
+- `/experiments`, which runs an experiment script in a systemd unit of its own,
+  so it survives the client detaching.
+
+The clock is the VM's own, on real time: nothing in the retro working set reads
+the date, and the split-VM arrangement ferment offers for a faked clock is not
+used here (../FERMENT.md).
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+import uvicorn
+from fastapi import HTTPException
+from ferment.agent.client import AgentClient
+from ferment.experiments import experiments_router
+from ferment.server.app import create_app
+from ferment.server.proxy import proxy_router
+from ferment.server.time_control import TimeController
+from ferment.volume import VolumeSnapshots
+from pydantic import BaseModel
+
+from askcos_verify import stack as stack_mod
+from askcos_verify.settings import VM_AGENT_PORT, VM_REPO, VM_SERVER_PORT
+
+GATEWAY = "gateway"
+
+
+class Deploy(BaseModel):
+    """Which of upstream's processes to run. `modules` omitted: all of them."""
+
+    modules: list[str] | None = None
+
+
+def systemd_launch(repo: Path, python: str, server_url: str) -> tuple[Callable, Callable, Callable]:
+    """Start, check and stop an experiment runner as a transient systemd unit,
+    the way bootstrap.sh starts this server."""
+
+    def unit(run: Path) -> str:
+        return f"askcos-experiment-{run.name}"
+
+    def ids(flag: str) -> str:
+        return subprocess.run(
+            ["id", flag], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    def launch(run: Path) -> None:
+        subprocess.run(
+            ["sudo", "systemctl", "reset-failed", f"{unit(run)}.service"], capture_output=True
+        )
+        subprocess.run(
+            ["sudo", "systemd-run", "--quiet", "--collect", f"--unit={unit(run)}",
+             f"--uid={ids('-u')}", f"--gid={ids('-g')}", f"--working-directory={repo}",
+             f"--setenv=HOME={Path.home()}", "--setenv=PATH=/run/wrappers/bin:/run/current-system/sw/bin",
+             f"--setenv=PYTHONPATH={repo / 'verify'}", f"--setenv=FMNT_SERVER_URL={server_url}",
+             python, "-m", "ferment.lab.runner", str(run)],
+            check=True, capture_output=True, text=True,
+        )  # fmt: skip
+
+    def alive(run: Path) -> bool:
+        r = subprocess.run(
+            ["systemctl", "is-active", f"{unit(run)}.service"], capture_output=True, text=True
+        )
+        return r.stdout.strip() in ("active", "activating")
+
+    def stop(run: Path) -> None:
+        subprocess.run(["sudo", "systemctl", "stop", f"{unit(run)}.service"], capture_output=True)
+
+    return launch, alive, stop
+
+
+def build_app():
+    state = Path(os.environ.get("FERMENT_STATE", Path.home() / "ferment" / "state"))
+    repo = Path.home() / VM_REPO
+    agent = AgentClient(f"http://127.0.0.1:{VM_AGENT_PORT}")
+    askcos_state = Path(os.environ.get("ASKCOS_AMNESIC_STATE", Path.home() / "ferment" / "askcos"))
+    workload = stack_mod.AskcosStack(state, askcos_state)
+    controller = TimeController(
+        workload,
+        agent,
+        state,
+        # One checkpoint part: the volume that holds the conda environments,
+        # the per-module working copies and Mongo's data (askcos_verify.agent).
+        versioned=[VolumeSnapshots(agent)],
+        provenance="upstream",
+    )
+    app = create_app(controller, title="askcos fermenter", services=workload.services)
+
+    @app.get("/askcos/stack")
+    def current_stack():
+        deployment = workload.deployment()
+        return (
+            deployment.to_dict() if deployment else {"commit": None, "launchers": {}, "specs": {}}
+        )
+
+    @app.post("/askcos/stack")
+    def deploy_stack(req: Deploy):
+        """Build the launchers from the pushed checkout and run exactly those.
+        Slow the first time (nix fetches), and the modules then resolve their
+        conda environments on first start: `GET /board` shows the wait."""
+        try:
+            deployment = stack_mod.build(repo, req.modules)
+        except RuntimeError as e:
+            raise HTTPException(422, str(e)) from e
+        workload.record(deployment)
+        # Don't wait: a first start resolves six conda environments, which is
+        # far longer than any HTTP client should hold. The board, and each
+        # process's readiness, say how it's going.
+        controller.relaunch(wait_ready=False)
+        return deployment.to_dict()
+
+    @app.delete("/askcos/stack")
+    def teardown_stack():
+        """Stop the stack and forget it. The volume, and so the environments
+        and the data, stay: deploying again starts warm."""
+        workload.clear()
+        controller.stop()
+        return {"stopped": True}
+
+    # Upstream's gateway, as a lens or a person reaches it: through the server,
+    # which an attach already tunnels. The gateway routes by path itself.
+    app.include_router(proxy_router(f"/{GATEWAY}", f"http://127.0.0.1:{_gateway_port(workload)}"))
+
+    runner = systemd_launch(repo, _python(), f"http://127.0.0.1:{VM_SERVER_PORT}")
+    app.include_router(experiments_router(state, *runner, render_cwd=repo))
+    return app
+
+
+def _gateway_port(workload: stack_mod.AskcosStack) -> int:
+    """The gateway's port from the flake's own data, when a deployment has it;
+    upstream's default otherwise, so the route exists before the first deploy."""
+    deployment = workload.deployment()
+    if deployment and GATEWAY in deployment.specs:
+        return int(deployment.specs[GATEWAY]["port"])
+    return 9100
+
+
+def _python() -> str:
+    """This interpreter, for the runner's unit (which gets no PATH of ours)."""
+    import sys
+
+    return sys.executable
+
+
+def main() -> None:
+    uvicorn.run(build_app(), host="127.0.0.1", port=VM_SERVER_PORT)
+
+
+if __name__ == "__main__":
+    main()

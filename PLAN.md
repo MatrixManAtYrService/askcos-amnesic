@@ -124,7 +124,13 @@ corpus/              test inputs per module
 golden/              recorded upstream answers, committed
 interfaces/          the written contract per module, checked against upstream
 web/                 planned: API adapter, job runner, cache, session state, telemetry
+verify/              the verification flow, with a flake of its own: both stacks
+                     on a Linux box under ferment, compared (FERMENT.md)
 ```
+
+`verify/` is deliberately outside everything else: its own flake, its own lock,
+no mention in the top-level one, so nobody who wants askcos in a tab has to
+know what ferment is.
 
 ## Equivalence testing
 
@@ -132,6 +138,13 @@ Per module, three derivations compared at the module's JSON API:
 
 1. **Golden**: upstream source + weights + corpus → recorded responses. Built
    on the amd64 box as a Nix remote builder; cached until an input changes.
+   The amd64 box does more than build: [FERMENT.md](FERMENT.md) is the plan for
+   standing both stacks up there under
+   [ferment](https://github.com/MatrixManAtYrService/ferment) and comparing
+   them as arms of one experiment, which is also where the gateway's own
+   behaviour and tree search become testable. That work is the *verification
+   flow*, kept apart under `verify/` with its own flake, and nothing else in
+   this repo depends on it.
 2. **Candidate**: WASM module + same corpus → responses.
 3. **Compare**: a flake check using a per-module comparator (absolute and
    relative score tolerance, canonical-SMILES equality, top-k rank agreement
