@@ -515,12 +515,26 @@ somewhere to plug in.
 bounded by wall clock: `while elapsed < expansion_time and not done`. Two runs
 the clock interrupted that happen to agree are luck reported as evidence, so
 every recording says which bound stopped it and `compare.judge_trees` reports
-`undecided` rather than comparing one the clock ended. Termination itself
-comes from `custom_buyables` in the request, because the pricer looks in Mongo
-and this fermenter's Mongo holds nothing — a property of the instrument, not
-of upstream. A seeded Mongo would end these searches on real buyability.
+`undecided` rather than comparing one the clock ended.
 
-Four faults, found in this order, each by something cheaper than the last:
+**Termination now comes from the catalogue.** Until increment 4 landed, it
+came from `custom_buyables` in the request: the pricer looks in Mongo, Mongo
+was empty, so the instrument had to say where to stop. Run 20 is the first
+search with that list empty and all 739,719 purchasable compounds seeded, and
+it stops on real prices — acetic acid at $15/g from Sigma-Aldrich, salicylic
+acid at $0.23 from mcule, acetic anhydride at $1.00 from LabNetwork. Both arms
+confirmed all six claims again.
+
+It also stops *sooner*: one expansion, 4 chemicals, 2 reactions, 2 routes,
+against run 15's three expansions and 13 nodes. That is not a weaker search,
+it is the honest one — aspirin's precursors really are things you buy, so a
+real catalogue ends the search there, and the only way to get a deeper tree out
+of a real catalogue is a table whose intermediates are not purchasable. Worth
+building, and not by guessing: `POST /api/buyables/lookup` through the
+gateway answers for a list of SMILES in one call, so candidate molecules can
+be checked against the seeded catalogues before they go in the table.
+
+Six faults, found in this order, each by something cheaper than the last:
 
 - **ruff and `ty` caught two in seconds**, as in increment 3. Then run 12
   failed on an error my own tree had already fixed: `experiment run` posts
@@ -544,6 +558,28 @@ Four faults, found in this order, each by something cheaper than the last:
   one the clock cut short, and run 14 reported `undecided` on six claims that
   were all true. Upstream reports how long `build_tree` took, so the question
   answers itself. Run 15 is the same searches, measured instead of guessed.
+- **two of the three fields the `explored` lens compared were constants.**
+  Run 20 reported `target_done=False` for both arms of a search that had
+  explored its whole table, which read like a finding and was not. Upstream's
+  `get_graph_from_tree` copies the tree, collapses it, and then deletes every
+  node attribute outside its `PATH_KEY_DICT` (mcts `utils.py:184`);
+  `expanded` and `done` are not in that dict, so they never leave the module.
+  Both had read `False` on every node of every run, run 14's golden fixture
+  included — agreeing for free, inside a claim that said "the same decision
+  about each". What the answer *does* carry is `ppg`, and with Mongo seeded
+  that is the stopping decision itself, so the lens now compares
+  `(terminal, ppg)` and `target_done` became `priced`: how many leaves the
+  pricer put a price on. A search that terminates with nothing priced
+  terminated on the instrument.
+- **the stack's checkpoint was keyed on this repository's commit**, so every
+  commit — a docstring, a test, a lens — renamed the stage, which renamed
+  `seeded` downstream of it, which re-seeded 780,269 documents. Runs 20 and
+  21 each paid about twenty minutes for changes that cannot touch what
+  upstream runs. It is keyed on `stack.stack_key` now: the launchers'
+  derivation paths, from one `nix eval` and no build. A derivation path is the
+  hash of everything that goes into the launcher, so it moves when a pin, a
+  conda spec or the gateway's generated config moves, and sits still for
+  everything else — checked by hand both ways.
 
 Reading upstream for all this also turned up two Mongo databases the gateway
 writes *while it runs*: `cache` (its memo of module answers) and `results`
@@ -861,7 +897,10 @@ The buyables are in the default profile for a reason found by increment 5:
 with an empty Mongo nothing is purchasable, so a tree search has to be *told*
 what to stop at (`custom_buyables` in the request). That is a property of the
 instrument, not of upstream. Seeded buyables let a search terminate the way a
-user's would.
+user's would — and as of run 20 they do: `custom_buyables` is empty, and all
+739,719 purchasable compounds are in Mongo. Aspirin and every precursor in the
+fake expander's table turn out to be in them, at prices from four vendors,
+which is why that search ends one expansion in.
 
 ### Licence tiers are recorded, and nothing is gated yet
 

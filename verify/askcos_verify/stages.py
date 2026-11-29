@@ -50,10 +50,16 @@ class Broken(outcome.NeedsChange):
 
 
 class Deployed(Handoff):
-    """Upstream's processes are running, from this commit. A workload state: a
-    later stage that starts from it gets the checkpoint restored."""
+    """Upstream's processes are running. A workload state: a later stage that
+    starts from it gets the checkpoint restored.
 
-    commit: str
+    Named by the stack's key (`stack.stack_key`) rather than by the commit
+    that built it, because a restored deployment was built by whichever run
+    reached this state first — the launchers are identical, so the commit
+    would be a true fact about a different run and read as a fact about this
+    one."""
+
+    key: str
     modules: tuple[str, ...]
     ports: dict[str, int]
 
@@ -175,19 +181,25 @@ def covers_corpus(responses: Path, corpus: Path) -> bool:
     return recorded == wanted
 
 
-@stage("upstream-up-{commit}", checkpoint=True, uses_stack=False, reads=True)
-def upstream_up(commit: str, modules: tuple[str, ...], expand_one_url: str = "") -> Deployed:
+@stage("upstream-stack-{key}", checkpoint=True, uses_stack=False, reads=True)
+def upstream_up(key: str, modules: tuple[str, ...], expand_one_url: str = "") -> Deployed:
     """Build upstream's launchers from the pushed checkout and run exactly those.
 
     Checkpointed because this is the expensive state on the fermenter: six
     conda environments and a seeded Mongo. A later run restores it instead of
     resolving them again.
 
+    Keyed on `stack.stack_key` — the launchers' derivation paths — and not on
+    this repository's commit, which is what it used to be. The commit made
+    every stage downstream of this one new on every commit, so a docstring
+    cost a stack rebuild and a twenty-minute re-seed; the derivation paths
+    change exactly when what upstream runs changes.
+
     `expand_one_url` is an argument rather than something the caller arranges
     afterwards, so it lands in the stage's fingerprint: a stack whose expander
     is a table is not the stack whose expander is upstream's model, and
     restoring one for the other would compare two different things while
-    reporting one name.
+    reporting one name. It is in `key` as well, for the same reason.
     """
     body: dict[str, object] = {"modules": list(modules)}
     if expand_one_url:
@@ -195,7 +207,7 @@ def upstream_up(commit: str, modules: tuple[str, ...], expand_one_url: str = "")
     deployed = server("POST", "/askcos/stack", body, timeout=3600)
     ports = {name: int(spec["port"]) for name, spec in (deployed.get("specs") or {}).items()}
     wait_until_up(modules)
-    return Deployed(commit=commit, modules=modules, ports=ports)
+    return Deployed(key=key, modules=modules, ports=ports)
 
 
 def wait_until_up(modules: tuple[str, ...], timeout: float = 3600) -> None:

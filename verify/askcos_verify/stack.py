@@ -13,6 +13,7 @@ say what the workload's processes are.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
@@ -127,6 +128,47 @@ def build(repo: Path, modules: list[str] | None = None, expand_one_url: str | No
     return Deployment(
         commit=pushed_commit(repo), specs=specs, launchers=launchers, expand_one_url=expand_one_url
     )
+
+
+def launcher_derivations(repo: Path, modules: list[str]) -> dict[str, str]:
+    """The `.drv` path of each module's launcher, without building anything.
+
+    `nix eval` rather than `nix build`: a derivation path is the hash of
+    everything that goes into making the launcher — the pinned source of the
+    module, its conda spec, the scripts in `nix/upstream/` — so two checkouts
+    that would build the same stack have the same paths, and two that would
+    not, do not. That is the question a checkpoint key needs answered, and
+    answering it costs an evaluation rather than six conda environments.
+
+    Checked by hand on this repository, because the whole value of the key is
+    in where it draws the line: editing a test, or adding a comment to
+    `nix/upstream/modules.nix`, leaves the gateway's derivation path alone,
+    while adding one line to the gateway's generated config moves it.
+    """
+    flake = f"path:{repo}"
+    return {
+        name: _nix(["eval", "--raw", f"{flake}#upstream-{name}.drvPath"]) for name in sorted(modules)
+    }
+
+
+def stack_key(repo: Path, modules: list[str], expand_one_url: str = "") -> str:
+    """A short name for "this stack, built from this checkout".
+
+    Used instead of the pushed commit to key the stack's checkpoint. The
+    commit is the wrong key, and expensively so: every commit to this
+    repository — a docstring, a test, a lens — gave the stage a new name, so
+    the stack was rebuilt and Mongo re-seeded, about twenty minutes, for
+    changes that cannot touch what upstream runs. Runs 20 and 21 each paid it.
+
+    The expander's URL is in the key for the reason it is in `upstream_up`'s
+    arguments: a stack whose one-step model is a table is not the stack whose
+    one-step model is upstream's, and restoring one for the other would
+    compare two different things under one name.
+    """
+    drvs = launcher_derivations(repo, modules)
+    material = "\n".join(f"{name}={drv}" for name, drv in drvs.items())
+    material += f"\nexpand_one_url={expand_one_url}"
+    return hashlib.sha256(material.encode()).hexdigest()[:16]
 
 
 def pushed_commit(repo: Path) -> str:

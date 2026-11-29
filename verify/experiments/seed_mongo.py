@@ -65,7 +65,9 @@ def seed_mongo(x: FlowExperiment, p: Params) -> dict[str, object]:
     x.note(key=key, megabytes=round(sum(datasets.BY_NAME[n].bytes for n in names) / 1e6, 1))
 
     modules = tuple(m.strip() for m in p.modules.split(",") if m.strip())
-    deployed = upstream_up(commit, modules)
+    stack_key = stack.stack_key(REPO, list(modules))
+    x.note(stack=stack_key)
+    deployed = upstream_up(stack_key, modules)
     result = seeded(
         deployed, key, p.profile, tuple(found),
         mongo_url=p.mongo_url, forget_files=p.forget_files, batch=p.batch,

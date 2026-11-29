@@ -298,7 +298,8 @@ def templ_rel_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
 
     checked = comparison_works(commit, p.reference)
 
-    deployed = upstream_up(commit, tuple(m.strip() for m in p.modules.split(",") if m.strip()))
+    modules = tuple(m.strip() for m in p.modules.split(",") if m.strip())
+    deployed = upstream_up(stack.stack_key(REPO, list(modules)), modules)
     upstream = upstream_answers(deployed, commit, p.model, p.corpus)
     distribution = cut_logits(upstream, commit, p.model)
 

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from askcos_verify import stack
 from askcos_verify.stack import AskcosStack, Deployment, pushed_commit
 
 SPECS = {
@@ -141,3 +142,34 @@ def test_processes_exempt_0_0_0_0_from_the_proxy(tmp_path, monkeypatch):
     for p in stack.processes():
         assert "0.0.0.0" in p.env["NO_PROXY"].split(",")
         assert p.env["no_proxy"] == p.env["NO_PROXY"]
+
+
+def test_the_stack_key_is_the_launchers_and_not_the_commit(monkeypatch, tmp_path):
+    """What the key has to be: a name for the stack that would be built.
+
+    The commit was the key until runs 20 and 21 each paid twenty minutes to
+    re-seed Mongo for a change to a docstring and a lens. These are the three
+    properties that makes that cost go away without letting two different
+    stacks share a checkpoint.
+    """
+    drvs = {"gateway": "/nix/store/aaa.drv", "mongo": "/nix/store/bbb.drv"}
+    monkeypatch.setattr(stack, "launcher_derivations", lambda repo, modules: drvs)
+    key = stack.stack_key(tmp_path, ["mongo", "gateway"])
+    # Same launchers, asked twice, in another order: the same stack.
+    assert key == stack.stack_key(tmp_path, ["gateway", "mongo"])
+    # A different expander is a different stack, because the search it drives
+    # is a different search.
+    assert stack.stack_key(tmp_path, ["mongo"], "http://127.0.0.1:9399/get_outcomes") != key
+    assert len(key) == 16 and key.isalnum()
+
+
+def test_a_rebuilt_module_gets_a_new_stack_key(monkeypatch, tmp_path):
+    # The other half: a derivation path changes when the module's source, its
+    # conda spec or the launcher script changes, so a stack that would come up
+    # different never restores the old one's checkpoint.
+    first = {"mongo": "/nix/store/aaa.drv"}
+    monkeypatch.setattr(stack, "launcher_derivations", lambda repo, modules: first)
+    before = stack.stack_key(tmp_path, ["mongo"])
+    second = {"mongo": "/nix/store/ccc.drv"}
+    monkeypatch.setattr(stack, "launcher_derivations", lambda repo, modules: second)
+    assert stack.stack_key(tmp_path, ["mongo"]) != before

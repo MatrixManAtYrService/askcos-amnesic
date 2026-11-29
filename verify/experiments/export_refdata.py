@@ -138,7 +138,8 @@ def export_refdata(x: FlowExperiment, p: Params) -> dict[str, object]:
 
     commit = stack.pushed_commit(REPO)
     x.note(commit=commit, mongo=p.mongo_url, modules=p.modules, profile=p.profile)
-    deployed = upstream_up(commit, tuple(m.strip() for m in p.modules.split(",") if m.strip()))
+    modules = tuple(m.strip() for m in p.modules.split(",") if m.strip())
+    deployed = upstream_up(stack.stack_key(REPO, list(modules)), modules)
 
     # The seed stage, not a fresh load: its checkpoint is where the data is,
     # and naming it here is what keeps the volume from rolling back past it.

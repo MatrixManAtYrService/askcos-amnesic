@@ -48,7 +48,9 @@ def response(*, iterations: int = 5, score: float = 0.9, build_time: float = 12.
                     "smiles": "CC(=O)O",
                     "type": "chemical",
                     "terminal": True,
-                    "ppg": 15.0,
+                    # Under upstream's own name for it. `ppg` is a copy made
+                    # during path enumeration and is not in this answer.
+                    "purchase_price": 15.0,
                 },
                 REACTION: {
                     "smiles": REACTION,
@@ -156,7 +158,8 @@ def test_the_priced_leaves_are_counted() -> None:
     # before answering, and so was False on every run ever recorded.
     assert recording().priced == 1
     free = response()
-    del free["uds"]["node_dict"]["CC(=O)O"]["ppg"]
+    # 0.0 is how upstream says "the pricer found nothing", not a giveaway.
+    free["uds"]["node_dict"]["CC(=O)O"]["purchase_price"] = 0.0
     unpriced = trees.from_response(
         free, arm="unpriced", target=TARGET, options=OPTIONS, expansions=[TARGET]
     )
@@ -171,7 +174,7 @@ def test_a_price_that_moved_is_a_difference_in_what_was_explored() -> None:
     # searches that stop at the same chemical for different money read
     # different data.
     dearer = response()
-    dearer["uds"]["node_dict"]["CC(=O)O"]["ppg"] = 15.5
+    dearer["uds"]["node_dict"]["CC(=O)O"]["purchase_price"] = 15.5
     moved = trees.from_response(
         dearer, arm="dearer", target=TARGET, options=OPTIONS, expansions=[TARGET, "CC(=O)O"]
     )
@@ -182,3 +185,22 @@ def test_two_recordings_of_different_targets_are_not_comparable() -> None:
     assert trees.covered(recording(), recording()) == TARGET
     other = trees.from_response(response(), arm="x", target="CCO", options=OPTIONS, expansions=[])
     assert trees.covered(recording(), other) is None
+
+
+def test_the_price_is_read_under_the_name_upstream_answers_with() -> None:
+    """Run 21 recorded every price as null while Mongo held 739,719 of them.
+
+    MCTS stores the pricer's answer as `purchase_price`; `ppg` is a copy made
+    later, by `full_update` during path enumeration, and is not in the tree the
+    module answers with. Both names survive `PATH_KEY_DICT`, so both are read
+    — but the one that is actually there has to come first.
+    """
+    assert recording().nodes[0].ppg == 15.0  # from `purchase_price`
+    copied = response()
+    node = copied["uds"]["node_dict"]["CC(=O)O"]
+    del node["purchase_price"]
+    node["ppg"] = 15.0
+    either = trees.from_response(
+        copied, arm="either", target=TARGET, options=OPTIONS, expansions=[TARGET]
+    )
+    assert [n.ppg for n in either.nodes if n.smiles == "CC(=O)O"] == [15.0]

@@ -321,7 +321,9 @@ def tree_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     checked = comparison_works(commit)
 
     expander_url = f"http://127.0.0.1:{EXPANDER_PORT}{expander.PATH}"
-    deployed = upstream_up(commit, modules, expander_url)
+    deployed = upstream_up(
+        stack.stack_key(REPO, list(modules), expander_url), modules, expander_url
+    )
 
     # The seeded state, so the pricer can answer "is this purchasable" from
     # upstream's own catalogs instead of from a list in this file.

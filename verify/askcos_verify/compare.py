@@ -335,8 +335,8 @@ TREE_LENSES: tuple[type[Lens[Any, Any]], ...] = (
 
 _TREE_WHY = {
     "explored": (
-        "every chemical and reaction reached, with the same decision about each",
-        "the searches reached different nodes, or decided differently about one",
+        "every chemical and reaction reached, each stopped at or not, at the same price",
+        "the searches reached different nodes, or stopped differently, or at another price",
     ),
     "joins": (
         "the graph's edges are the same, so the searches took the same steps",

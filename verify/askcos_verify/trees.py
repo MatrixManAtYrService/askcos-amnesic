@@ -93,9 +93,13 @@ class Node(BaseModel):
     # Whether the search stopped here. With a real buyables catalogue this is
     # the catalogue's answer, and `ppg` is the price it gave.
     terminal: bool
-    # The price per gram the pricer found, for a chemical it called terminal:
-    # the evidence that termination came from the data rather than from a stop
-    # list. None on reactions, and on chemicals that are not terminal.
+    # What the pricer found, per gram, under the name upstream stores it by
+    # (`purchase_price`): the evidence that termination came from the data
+    # rather than from a stop list. **0.0 means not purchasable** — that is
+    # upstream's own convention (`is_terminal` reads `bool(ppg)`, and
+    # `full_update` comments "Price of 0 indicates that the chemical is not
+    # buyable"), not a price. None on reaction nodes, which have no price of
+    # their own until paths are enumerated.
     ppg: float | None = None
     # Reaction nodes carry these; chemical nodes do not.
     model_score: float | None = None
@@ -158,8 +162,11 @@ class Recording(BaseModel):
         answer is how many chemicals it stopped at with a price, which is the
         question that matters once a real catalogue is seeded — a search that
         terminates with nothing priced terminated on something else.
+
+        A price of zero is not a price: upstream stores 0.0 for a chemical the
+        pricer did not find, and reads it back as "not buyable".
         """
-        return sum(1 for node in self.nodes if node.terminal and node.ppg is not None)
+        return sum(1 for node in self.nodes if node.terminal and (node.ppg or 0) > 0)
 
 
 def _is_chemical(smiles: str) -> bool:
@@ -189,7 +196,11 @@ def from_response(
         Node(
             smiles=smiles,
             terminal=bool(node.get("terminal", False)),
-            ppg=_number(node.get("ppg")),
+            # `purchase_price` is the attribute MCTS sets; `ppg` is the copy
+            # `full_update` makes during path enumeration, and is absent from the
+            # tree the module answers with. Reading only `ppg` is how run 21
+            # reported every price as null.
+            ppg=_number(node.get("purchase_price", node.get("ppg"))),
             model_score=_number(node.get("rxn_score_from_model")),
             plausibility=_number(node.get("plausibility")),
         )
