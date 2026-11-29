@@ -16,6 +16,10 @@ exists.
 - One person can use ASKCOS retrosynthesis with no server-side compute.
 - A presenter can host it on one machine over a LAN with no internet.
 - A rehearsed demo replays instantly from cache.
+- One hosted page serves every audience: the freely usable data is on by
+  default, a non-commercial user enables upstream's default model themselves
+  after accepting its terms, and restricted data is self-hosted. We never
+  host bytes we may not host.
 - Upstream ASKCOS stays a pinned dependency, and every rewrite is checked
   against the upstream service it replaces.
 
@@ -31,6 +35,7 @@ exists.
 
 ```
 static host ──► browser tab (one origin, HTTPS, cross-origin isolated)
+                 ├─ view switcher: the askcos view, or the amnesic view (below)
                  ├─ UI: upstream Vue frontend, built from source with one patch
                  ├─ API adapter: answers the frontend's /api/* calls in-page
                  ├─ job runner: web workers, cancel, progress, concurrency cap
@@ -42,6 +47,8 @@ static host ──► browser tab (one origin, HTTPS, cross-origin isolated)
                  ├─ inference: ONNX Runtime Web (WASM + SIMD baseline, WebGPU if present)
                  ├─ reference data: DuckDB-WASM over static Parquet; hot sets in memory
                  ├─ session state: in-memory, tab lifetime, export/import as a file
+                 ├─ dataset registry: which sets are enabled, and on what terms
+                 ├─ debug recorder: module-to-module messages, off by default
                  └─ telemetry view: cache hits, live runs, module loads, queue
 ```
 
@@ -62,6 +69,91 @@ Decisions:
 | Upstream tracking | Upstream repos are flake inputs; equivalence is a flake check |
 | Licensing | Each model and data file carries a provenance tag; the default bundle contains only freely usable ones |
 | Dev orchestration | Native processes under process-compose (pattern from `~/src/cloverpatch`), no containers |
+
+## The two views: askcos, and amnesic
+
+The page shows one of two views at a time, switched by a thin bar at the top.
+
+- **The askcos view** is upstream's own frontend, as close to an exact clone
+  as the one-line API patch allows. Nothing this project adds appears in it.
+- **The amnesic view** is this project's control surface: session files, the
+  cache, debug recording, and which datasets are enabled.
+
+**Why one page with two views, and not two browser tabs.** The interesting
+state is per-document, not per-origin: the instantiated WASM modules, the
+loaded ONNX sessions, the job runner's workers and queue, and the in-memory
+hot sets all belong to the document that made them. A second browser tab is a
+second document with its own cold copy of all of it, so a "manage state" tab
+opened beside the app could not show what the app has loaded, could not clear
+it, and could not export a session without first loading gigabytes of its own.
+Cross-origin isolation and `SharedArrayBuffer` are per-document too. So the
+switcher is in the page, and both views talk to the same runtime objects.
+
+**Why a top bar rather than a side bar.** Upstream's frontend owns its left
+navigation, and the askcos view has to keep looking like upstream — a side bar
+would compete with it, and every pixel of disagreement is a pixel a user has
+to discount when comparing this to the real thing. A top bar is also the
+honest place for it: it is chrome *around* the clone, not a feature *of* it.
+Reversible if it proves wrong.
+
+**Why the name is the design.** The page is amnesic: by default it finishes a
+session holding nothing. Everything below is a way of choosing what to
+remember, and the amnesic view is where that choice is made.
+
+### Four kinds of state, with different lifetimes
+
+| State | What it is | Lives | Exported as |
+|---|---|---|---|
+| **Datasets** | the reference data a search can draw on: templates, buyables, the historian | OPFS, content-addressed, survives the tab | not exported; re-fetched by key from the host |
+| **Cache** | finished job results and leaf-call results, so a rehearsed demo replays without loading a model | OPFS, survives the tab | a cache file, which can also be served as a static asset beside the bundle |
+| **Session** | the current UI state: the tree being explored, settings, banned lists, what has been run | memory, tab lifetime | a session file |
+| **Debug recording** | every module-to-module message, for offline analysis | memory while recording, off by default | a recording file |
+
+Each has a control in the amnesic view: save or load a session, save or load a
+cache, clear all or part of the cached results, start or stop recording, and
+enable or disable a dataset.
+
+**Clearing is per-part, not all-or-nothing.** "Clear the cache" is the wrong
+granularity for the thing people actually hit: one module's answers look wrong
+after an upstream bump, and the rest of a rehearsed demo should survive
+dropping them. So the cache is clearable by module, by job, and entirely.
+
+**Debug recording is the verification flow's own instrument.** What it records
+is what `verify/askcos_verify/lenses.py` already compares: the question each
+module was asked and the answer it gave. A recording from a user's tab is
+therefore replayable through the same comparison that gates an upstream bump,
+which is the difference between "it looked wrong" and a refutable claim. Off
+by default because it holds everything the user typed.
+
+### Datasets: three states, and how a hosted page reaches each
+
+The licence tiers in "Licensing and provenance" are not a build-time choice.
+They are a switch in the amnesic view, because the same hosted page serves
+people under different terms:
+
+| In the UI | Which data | What the user does |
+|---|---|---|
+| **On, by default** | the `open` tier: MIT and "free use" sets | nothing; it is what the page ships with |
+| **Off, with a checkbox** | the `noncommercial` tier: the Reaxys sets, which are upstream's *default* model | reads the terms, accepts them, and the page fetches the set from the host it was served from |
+| **Greyed out, with a link** | the restricted tier: the CAS sets, and anything whose terms forbid us hosting it | follows the link, which explains how to self-host this page with that data alongside |
+
+So one deployment covers all three audiences: a commercial user gets the open
+tier and nothing else happens; a non-commercial user ticks a box and gets
+upstream's default model; someone entitled to restricted data hosts the page
+themselves and brings the data with them. Nobody has to build a different
+bundle, and we never ship bytes we may not ship.
+
+**The third state must be visibly different from the second.** A greyed
+checkbox with a link says "this exists, and here is why you cannot have it
+from us" — which is the truth. Hiding it would leave a user comparing route
+coverage against a published paper with no way to know what is missing.
+
+**This has a counterpart in the verification flow already.**
+`verify/askcos_verify/datasets.py` carries the same tiers as data, for the
+same reason: the thing that acts on them is this switch
+(`open`, `noncommercial`, `vendor`, `unverified`, and `byo` for what nobody
+hosts for us). A dataset that the fermenter can seed and the page cannot
+enable would be a comparison of two different systems.
 
 ## Settled decisions
 
@@ -223,21 +315,31 @@ leaves buyable).
 Reported by the review from the ASKCOS papers; verify file by file before any
 public hosting.
 
-| Item | Reported terms | Default bundle |
+How a user reaches each tier is a switch in the amnesic view, not a build
+flag: see "The two views". The last column is that switch's starting state.
+
+| Item | Reported terms | In the hosted page |
 |---|---|---|
-| ASKCOS code, frontend | MIT | yes |
-| Fast filter, SCScore weights | MIT | yes |
-| Template relevance: Pistachio, Pistachio ring-breaker, BKMS | Free use | yes |
-| Template relevance: Reaxys, Reaxys biocatalysis, and their template sets | CC BY-NC 4.0 | opt-in build flag, attributed, non-commercial only |
-| CAS-derived models and data | MLPDS members only | never |
+| ASKCOS code, frontend | MIT | on |
+| Fast filter, SCScore weights | MIT | on |
+| Template relevance: Pistachio, Pistachio ring-breaker, BKMS | Free use | on |
+| Template relevance: Reaxys, Reaxys biocatalysis, and their template sets | CC BY-NC 4.0 | off, with a checkbox: the terms, then the page fetches it |
+| CAS-derived models and data | MLPDS members only | greyed out, with a link saying how to self-host it |
 | RXNMapper weights | not checked | pending |
-| Seed data files (chemicals, reactions, templates, buyables) | not established per file | pending |
+| Seed data files (chemicals, reactions, templates, buyables) | partly established — see below | the `open` ones on; the rest follow their tier |
 
 The review says data derived from Reaxys, Pistachio or CAS must not be
-redistributed. Upstream does publish seed files with those names for
-download, so the terms of each file are unresolved rather than known to be
-prohibitive. Until checked: every Parquet row carries a provenance column,
-and the export step refuses untagged or disallowed sources.
+redistributed. **Measured 2026-11-29**, while building the fermenter's seed
+store (`verify/askcos_verify/datasets.py`): upstream's own
+`scripts/download_data.sh` fetches twenty files, 776 MB in all, with no
+credentials — and they *do* include Pistachio and Reaxys records, not only
+abstracted templates (`reactions.pistachio.json.gz` 36 MB,
+`historian.pistachio.json.gz` 12 MB, `retro.templates.reaxys.json.gz` 36 MB).
+So the question is not whether upstream publishes them but what may be done
+with them downstream, which is still unresolved. Those files are tiered
+`unverified` and `noncommercial` rather than `open` until it is. Meanwhile:
+every Parquet row carries a provenance column, and the export step refuses
+untagged or disallowed sources.
 
 The spike used the `reaxys` model. Phase 1 switches to `bkms_metabolic`
 (146 MB) or `pistachio_ringbreaker` (125 MB) so nothing built by default is
@@ -575,6 +677,12 @@ compares the two — so what is missing is the runner, not the method.
 
 ### 6. UI, cache, telemetry
 
+Two deliverables: the clone, and the control surface beside it ("The two
+views"). The clone first, because the amnesic view's job is to manage state
+that only exists once the clone can make some.
+
+**6a. The askcos view (the clone)**
+
 - Build the upstream frontend with one patch: its API client
   (`askcos_vue/src/common/api.js`) funnels every call through a single
   `fetch` in `API.request`; redirect that to the in-page adapter.
@@ -588,14 +696,45 @@ compares the two — so what is missing is the runner, not the method.
   `results/*`, `banlist/`, `buyables/*`, `template/*`, `rdkit/*`, `draw/`.
   Unported paths return a clear "not available" response.
 - Two-layer cache with lazy module instantiation, export and import.
-- Telemetry view.
 - Exit: a rehearsed search replays instantly after closing and reopening the
   tab, without loading any model.
+
+**6b. The amnesic view (the control surface)**
+
+- A top bar that switches views and nothing else, so the clone keeps looking
+  like upstream.
+- Session: save the current session to a file, load one back. This is also
+  the first thing to ask a user for when something looks wrong, so the file
+  has to be self-contained and say which datasets and which build it came
+  from.
+- Cache: save and load a cache file; clear by module, by job, or entirely.
+  Per-part because the case that matters is one module's answers going stale
+  after an upstream bump, with a rehearsed demo worth keeping around it.
+- Debug recording: start and stop; records every module-to-module message
+  and writes it out for offline analysis. Off by default — it holds
+  everything the user typed. The format is the one
+  `verify/askcos_verify/lenses.py` already reads, so a recording from a
+  user's tab is replayable through the comparison that gates upstream bumps.
+- Datasets: the enable/disable switch, in the three states that section
+  describes — on by default, off behind accepting terms, or greyed out with a
+  link about self-hosting. Enabling one fetches it by key from the host the
+  page came from; disabling one must also drop what it put in the cache,
+  because a cached answer computed from a dataset that is now off would
+  otherwise outlive it.
+- Telemetry view: cache hits, live runs, module loads, queue.
+- Exit: with the Reaxys set disabled, a search runs and says what it could
+  not use; after accepting the terms and enabling it, the same search returns
+  upstream's default model's answers; disabling it again drops those results
+  from the cache rather than leaving them to be served.
 
 ### 7. Conference packaging
 
 - One static bundle; TLS for a LAN hostname; isolation headers; cache file
   served alongside; installable as a PWA.
+- The dataset switch decides what the bundle carries and what it fetches: the
+  `open` tier ships beside the page so a LAN demo with the internet unplugged
+  works cold, and the tiers that need accepting terms are fetched from the
+  host, which a disconnected laptop simply will not offer.
 - Exit: a second laptop on the LAN, in Chrome, runs a cold search and a
   cached one with the internet unplugged.
 
@@ -675,8 +814,8 @@ cloned over https without credentials.
 | ~~RDKit reaction code plus `rdchiral_cpp` will not build or behave under Emscripten~~ | — | **Resolved in phase 1**: builds, and passes rdchiral's own tests |
 | ~~RDKit version mismatch with upstream's pins~~ | — | **Measured in phase 1**: one artefact, 11 precursors in 2,500, absorbed by the comparator |
 | ~~In-browser speed of template application~~ | — | **Measured in phase 1**: median 75 ms per molecule, 60x faster than the Python baseline |
-| Licences of individual seed files and RXNMapper weights | Decides what the default bundle may contain | File-by-file check before phase 3 export |
-| Weights hosted on Dropbox | Links can change or die, breaking hash-pinned fetches | Mirror fetched files locally |
+| Licences of individual seed files and RXNMapper weights | Decides what the hosted page may serve without a user accepting terms | Partly measured 2026-11-29 (see Licensing): upstream publishes Pistachio and Reaxys records freely, so what remains is downstream terms, file by file, before phase 3 export. The three-state dataset switch means an unresolved file can ship as off-with-a-checkbox rather than blocking a release |
+| Weights and seed data hosted on Dropbox | Links can change or die, breaking hash-pinned fetches | **Done for the seed data, 2026-11-29**: all twenty files are on the laptop's drive with recorded digests (`verify/askcos_verify/datasets.py`). Weights are already content-addressed through `nix/weights` |
 | Golden outputs need x86 Linux | An ARM-built reference is not quite upstream | The amd64 box as a Nix remote builder; needed only when golden outputs or weight conversions rebuild |
 | Range-request chattiness | Many small requests per lookup would be slow even on a LAN | Phase 3 measurement; batch, sort, hold hot sets in memory |
 | Similarity search without an index | Becomes a popcount scan over fingerprints written by hand | Phase 3; may stay remote |
