@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any
+from typing import Any, Protocol
 
 from ferment.flow.predict import Judgement, Verdict, overall
 from ferment.lab.lens import Changed, Delta, Lens, OnlyIn, as_json, diff, observe
@@ -267,7 +267,18 @@ def _why_scores(drift: lenses.ScoreDrift, tolerance: float) -> str:
     return f"{inside}; {len(drift.beyond)} beyond {tolerance:g}{missing}"
 
 
-def summarise(comparisons: Iterable[Comparison]) -> dict[str, Any]:
+class Judged(Protocol):
+    """What `summarise` needs of a comparison: its claims, and itself as JSON.
+
+    Stated as a protocol because there are two subjects now — one answer per
+    molecule, and one tree — and a report reads the same for both."""
+
+    judgements: list[Judgement]
+
+    def as_json(self) -> dict[str, Any]: ...
+
+
+def summarise(comparisons: Iterable[Judged]) -> dict[str, Any]:
     """One line per claim, for a report's reader, and the run's own verdict."""
     done = list(comparisons)
     return {

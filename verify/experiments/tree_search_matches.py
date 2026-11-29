@@ -156,16 +156,19 @@ def comparison_works(commit: str) -> dict[str, str]:
         raise Broken(f"no recorded tree at {fixture} to check the comparison against")
     raw = json.loads(fixture.read_text())
     same = compare.judge_trees(
-        trees.Recording(**{**raw, "arm": "fixture"}),
-        trees.Recording(**{**raw, "arm": "fixture-again"}),
+        trees.Recording.model_validate({**raw, "arm": "fixture"}),
+        trees.Recording.model_validate({**raw, "arm": "fixture-again"}),
     )
     if same.verdict != "confirmed":
         raise Broken(f"the comparison does not confirm a tree against itself: {same.verdict}")
-    moved = {**raw, "arm": "perturbed", "edges": [list(e) for e in raw["edges"]]}
-    if not moved["edges"]:
+    edges: list[list[str]] = [list(edge) for edge in raw["edges"]]
+    if not edges:
         raise Broken("the fixture has no edges: nothing to perturb")
-    moved["edges"][0] = [moved["edges"][0][0], "CCO"]  # a step the search did not take
-    refuted = compare.judge_trees(trees.Recording(**raw), trees.Recording(**moved))
+    edges[0] = [edges[0][0], "CCO"]  # a step the search did not take
+    moved = {**raw, "arm": "perturbed", "edges": edges}
+    refuted = compare.judge_trees(
+        trees.Recording.model_validate(raw), trees.Recording.model_validate(moved)
+    )
     if refuted.verdict != "refuted":
         raise Broken(f"the comparison does not refute a moved edge: {refuted.verdict}")
     note(comparison="can refute", confirmed=same.verdict, refuted=refuted.verdict)
