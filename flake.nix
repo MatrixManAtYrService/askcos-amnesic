@@ -31,9 +31,9 @@
           };
 
           upstream = import ./nix/upstream { inherit pkgs lib inputs; };
-          weights = import ./nix/weights { inherit pkgs; };
+          weights = import ./nix/weights { inherit pkgs inputs; };
           chem = import ./nix/chem { inherit pkgs lib; rdchiralSrc = inputs.rdchiral-cpp; };
-          modules = import ./nix/modules { inherit pkgs lib; };
+          modules = import ./nix/modules { inherit pkgs lib; scscoreWeights = weights.scscore.weights; };
           harness = import ./nix/checks {
             inherit pkgs lib inputs chem weights upstream;
             modulesWasm = modules.wasm;
@@ -66,6 +66,7 @@
 
           # Weights converted for the browser, by model name.
           template-relevance-bkms = weights.templateRelevance.bkms_metabolic.onnx;
+          scscore-weights = weights.scscore.weights;
         } // browser.packages);
 
       apps = forAllSystems ({ system, harness, browser, ... }:

@@ -7,7 +7,7 @@
 # them with pinned x86_64-linux derivations for golden outputs.
 { pkgs, lib, inputs }:
 let
-  weights = import ../weights { inherit pkgs; };
+  weights = import ../weights { inherit pkgs inputs; };
   specs = import ./modules.nix { inherit pkgs lib inputs weights; };
 
   stateDir = ''''${ASKCOS_AMNESIC_STATE:-''${XDG_STATE_HOME:-$HOME/.local/state}/askcos2_amnesic}'';

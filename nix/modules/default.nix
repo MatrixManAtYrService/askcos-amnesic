@@ -1,5 +1,5 @@
 # Rust module crates: native tests, and wasm-bindgen builds for the browser.
-{ pkgs, lib }:
+{ pkgs, lib, scscoreWeights }:
 let
   src = ../../modules;
   cargoLock.lockFile = ../../modules/Cargo.lock;
@@ -9,6 +9,11 @@ let
     pname = "askcos-modules";
     version = "0.1.0";
     inherit src cargoLock;
+    # So `the_real_weights_load_and_score` runs here rather than being skipped:
+    # it compares the port against the scores upstream's own arithmetic gives
+    # for 204 fingerprints, which is the only check in the crate that the
+    # binary format is read the way it was written.
+    SCSCORE_WEIGHTS = scscoreWeights;
     # Only the library crates matter here; there is nothing to install.
     postInstall = "mkdir -p $out";
   };

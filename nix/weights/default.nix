@@ -3,9 +3,11 @@
 # `bundle` says whether a file may go into the default static bundle; see
 # "Licensing and provenance" in PLAN.md. Files with `hash = null` have not been
 # fetched yet, so their terms and sizes are unconfirmed.
-{ pkgs }:
+{ pkgs, inputs }:
 let
   convertPython = pkgs.python3.withPackages (ps: [ ps.torch ps.onnx ps.onnxruntime ps.numpy ]);
+  # scscore has no framework to export from, so it needs numpy and nothing else.
+  numpyPython = pkgs.python3.withPackages (ps: [ ps.numpy ]);
 
   # .mar -> { model.onnx, templates.jsonl, meta.json }
   convert = name: file: pkgs.runCommand "template-relevance-${name}-onnx"
@@ -27,6 +29,19 @@ let
   };
 in
 {
+  # SCScore's weights ship inside its own module repository, so the flake
+  # input is the pin: no URL and no hash to keep here. See PLAN.md phase 4 —
+  # reading the modules is what turned that phase from six models into two.
+  scscore = {
+    name = "scscore";
+    licence = "MIT (the module's own LICENSE)";
+    bundle = true;
+    source = "${inputs.scscore}/data/model_1024bool.pickle";
+    weights = pkgs.runCommand "scscore-weights" { nativeBuildInputs = [ numpyPython ]; } ''
+      python ${./convert_scscore.py} ${inputs.scscore}/data/model_1024bool.pickle $out
+    '';
+  };
+
   templateRelevance = {
     bkms_metabolic = mar {
       name = "bkms_metabolic";
