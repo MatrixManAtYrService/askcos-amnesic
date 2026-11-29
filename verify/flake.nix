@@ -65,6 +65,15 @@
             ps.pyarrow
             ps.pydantic
             ps.pymongo
+            # The runner lints and type-checks an experiment script before it
+            # runs anything (ferment.lab.checks), and looks for both *beside
+            # this Python* rather than on PATH — so they have to be in this
+            # environment, not in vmRuntime. `ty` is a plain binary, which
+            # `toPythonModule` is enough to get linked into the env's bin.
+            # Worth the two: a misspelt field then fails in seconds instead of
+            # after a WASM compile.
+            ps.ruff
+            (ps.toPythonModule pkgs.ty)
           ]);
 
           # What the VM's units need on PATH: process-compose (the workload

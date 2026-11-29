@@ -1,0 +1,268 @@
+"""The claims a verification run makes, and how it judges them.
+
+`lenses` says what "the same answer" means; this says what is *predicted* and
+in what order, so that a refutation is informative rather than a pile of
+differences:
+
+1. **The arms were asked the same question** (`ModelInput`). If they were not,
+   nothing further is worth judging, so the answer claims come back
+   `undecided` with that as the reason instead of reporting consequences as
+   findings. This is `ferment.flow.predict.Same(..., on_refuted=Stop)`'s idea,
+   kept without the structure machinery that carries it.
+2. **The arms gave the same answer** (`Answers`): same applied templates in
+   rank order, each with the same precursor set. Each arm is first narrowed to
+   the answers the cumulative-probability cut cannot have removed (`cut`),
+   when the logits to decide that are to hand; how many were set aside is part
+   of the result, and a run without logits says the rule went unapplied rather
+   than quietly reporting a rounding difference as a finding.
+3. **No score moved further than the tolerance** (`score_deltas`), judged only
+   when both recordings carry scores. Upstream's does and the candidate's does
+   not, so between those two arms there is no claim to make — and a claim
+   nobody can decide reported as `undecided` on every run is noise, not rigour.
+
+Rank numbers are reported and never predicted: a template's rank counts the
+unapplied templates above it, so a rank that moves while every answer stays
+put is a fact about the backend's arithmetic (`lenses.Ranks`).
+
+Each claim becomes a `ferment.flow.predict.Judgement`, the same record the
+structured experiments produce, so a report reads the same whichever way the
+run was driven, and `overall` combines them the same way.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
+
+from ferment.flow.predict import Judgement, Verdict, overall
+from ferment.lab.lens import Changed, Delta, Lens, OnlyIn, as_json, diff, observe
+
+from askcos_verify import cut as cut_mod
+from askcos_verify import lenses
+from askcos_verify.lenses import SCORE_TOLERANCE, Recording
+
+# Differences listed in a report. The whole count is always reported; this
+# bounds what is quoted, because a run where the arms disagree about
+# everything would otherwise write a recording-sized report.
+SHOWN = 200
+
+
+@dataclasses.dataclass(frozen=True)
+class Comparison:
+    """What one comparison of two arms found: its claims, and the facts that
+    are reported without being claimed."""
+
+    arms: tuple[str, str]
+    compared: int  # Molecules both arms answered.
+    judgements: list[Judgement]
+    rank_differences: int
+    scores: dict[str, Any] | None  # score_deltas' summary, when both arms have scores.
+    boundary_only: bool  # Every answer difference is a trailing answer: see `_why_answers`.
+    cut: dict[str, Any] | None = None  # What the cumulative-probability cut set aside, per arm.
+
+    @property
+    def verdict(self) -> Verdict:
+        return overall(self.judgements)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "arms": list(self.arms),
+            "verdict": self.verdict,
+            "molecules_compared": self.compared,
+            "predictions": [j.model_dump() for j in self.judgements],
+            "rank_differences": self.rank_differences,
+            "scores": self.scores,
+            "answer_differences_all_at_the_boundary": self.boundary_only,
+            "cut": self.cut,
+        }
+
+
+def judge(
+    a: Recording,
+    b: Recording,
+    *,
+    tolerance: float = SCORE_TOLERANCE,
+    logits: Mapping[str, Sequence[float]] | None = None,
+) -> Comparison:
+    """Compare two arms' recordings and judge every claim this flow makes.
+
+    Only molecules both arms answered are compared, so a run where one arm
+    stopped early is not quietly judged on the molecules it happened to reach
+    (`lenses.covered`); how many were compared is part of the result.
+
+    `logits` (by corpus SMILES, from `nix run .#logits-templ-rel`) lets the
+    cumulative-probability cut be applied to each arm first. Without it the
+    comparison still runs, and a difference that the cut would have accounted
+    for is reported as a difference — which is the right way round: the rule
+    is only applied when the evidence for it is present.
+    """
+    names = (a.arm, b.arm)
+    shared = lenses.covered(a, b)
+    if not shared:
+        return Comparison(names, 0, [_undecided(lenses.Answers, names,
+                          "the arms share no molecule: nothing to compare")], 0, None, False)  # fmt: skip
+    left, right = a.only(shared), b.only(shared)
+
+    # The cut comes after narrowing, not before. An arm that answered more
+    # molecules than the other has answers nobody will compare, and listing
+    # them as "undecided" because no logits were computed for them describes a
+    # comparison that was never going to happen: one run against a five-molecule
+    # corpus reported seventy such molecules, twice.
+    cut_report = None
+    if logits is not None:
+        narrowed = [cut_mod.apply(recording, logits) for recording in (left, right)]
+        left, right = narrowed[0].recording, narrowed[1].recording
+        cut_report = {
+            "max_cum_prob": cut_mod.MAX_CUM_PROB,
+            "tolerance": cut_mod.BOUNDARY_TOLERANCE,
+            "set_aside": {n.recording.arm: n.set_aside for n in narrowed},
+            "undecided": {n.recording.arm: list(n.undecided) for n in narrowed if n.undecided},
+        }
+
+    inputs = _deltas(lenses.ModelInput, left, right)
+    judgements = [
+        _same(
+            lenses.ModelInput,
+            names,
+            inputs,
+            confirmed="both arms put the same canonical SMILES and the same Morgan bits to the model",
+            refuted="the arms asked the model different questions, so nothing after this is comparable",
+        )
+    ]
+
+    answers = _deltas(lenses.Answers, left, right)
+    boundary_only = bool(answers) and all(_trailing(d, left, right) for d in answers)
+    if inputs:
+        judgements.append(_undecided(lenses.Answers, names,
+                          "undecided: the arms were asked different questions (see model-input)"))  # fmt: skip
+    else:
+        judgements.append(_same(lenses.Answers, names, answers,
+                          confirmed="every applied template and precursor set agrees, in rank order",
+                          refuted=_why_answers(answers, boundary_only)))  # fmt: skip
+
+    scores = None
+    if (
+        left.cases
+        and all(case.scores for case in left.cases)
+        and all(case.scores for case in right.cases)
+    ):
+        drift = lenses.score_deltas(left, right, tolerance)
+        scores = {**dataclasses.asdict(drift), "tolerance": tolerance, "within": drift.within}
+        judgements.append(
+            Judgement(
+                prediction=f"scores: no score moved by more than {tolerance:g} between "
+                f"{names[0]} and {names[1]}",
+                lens=lenses.Scores.name,
+                arms=list(names),
+                verdict="confirmed" if drift.within else "refuted",
+                why=_why_scores(drift, tolerance),
+                differences=len(drift.beyond) + drift.only_in_a + drift.only_in_b,
+                deltas=[
+                    {"smiles": s, "template": t, "delta": d} for s, t, d in drift.beyond[:SHOWN]
+                ],
+            )
+        )
+
+    return Comparison(
+        arms=names,
+        compared=len(shared),
+        judgements=judgements,
+        rank_differences=len(_deltas(lenses.Ranks, left, right)),
+        scores=scores,
+        boundary_only=boundary_only,
+        cut=cut_report,
+    )
+
+
+def _deltas(lens: type[Lens[Any, Any]], a: Recording, b: Recording) -> list[Delta[Any, Any]]:
+    """Every difference two recordings show through one lens, in key order."""
+    left, right = observe(lens(a)), observe(lens(b))  # type: ignore[call-arg]
+    if left.sha256 == right.sha256:
+        return []  # The hashes are what make the common case free.
+    return list(diff(lens, left.entries(lens), right.entries(lens)))
+
+
+def _same(
+    lens: type[Lens[Any, Any]],
+    arms: tuple[str, str],
+    deltas: Sequence[Delta[Any, Any]],
+    *,
+    confirmed: str,
+    refuted: str,
+) -> Judgement:
+    return Judgement(
+        prediction=f"{lens.name}: the same in {arms[0]} and {arms[1]}",
+        lens=lens.name,
+        arms=list(arms),
+        verdict="confirmed" if not deltas else "refuted",
+        why=confirmed if not deltas else refuted,
+        differences=len(deltas),
+        deltas=[as_json(d, arms) for d in deltas[:SHOWN]],
+    )
+
+
+def _undecided(lens: type[Lens[Any, Any]], arms: tuple[str, str], why: str) -> Judgement:
+    return Judgement(
+        prediction=f"{lens.name}: the same in {arms[0]} and {arms[1]}",
+        lens=lens.name,
+        arms=list(arms),
+        verdict="undecided",
+        why=why,
+    )
+
+
+def _trailing(delta: Delta[Any, Any], a: Recording, b: Recording) -> bool:
+    """Is this difference an answer one arm has beyond where the other stopped?
+
+    The service keeps templates until their scores reach a cumulative
+    probability (`max_cum_prob` in modules/template_relevance), so two arms
+    whose last kept score differs in the seventh decimal keep a different
+    number of templates — and the difference is always the *last* one.
+    `nix/checks/compare_templ_rel.mjs` trims exactly this. Saying a difference
+    has that shape is not the same as proving it is one: the cumulative
+    probability counts unapplied templates too, so only a run that holds the
+    logits can decide it. So this labels; it does not excuse.
+    """
+    if not isinstance(delta, OnlyIn):
+        return False
+    side = a if delta.side == "a" else b
+    case = side.by_smiles().get(delta.key.smiles)
+    return case is not None and delta.key.position == len(case.answers) - 1
+
+
+def _why_answers(deltas: Sequence[Delta[Any, Any]], boundary_only: bool) -> str:
+    molecules = {getattr(d.key, "smiles", "?") for d in deltas}
+    changed = sum(1 for d in deltas if isinstance(d, Changed))
+    shape = (
+        "every one is an answer one arm kept beyond where the other stopped, which is the shape "
+        "the cumulative-probability cutoff makes (it takes the logits to confirm)"
+        if boundary_only
+        else f"{changed} of them are templates both arms applied and disagree about"
+    )
+    return f"{len(deltas)} differences across {len(molecules)} molecules; {shape}"
+
+
+def _why_scores(drift: lenses.ScoreDrift, tolerance: float) -> str:
+    where = (
+        f" (worst at {drift.worst_at[0]}, template {drift.worst_at[1]})" if drift.worst_at else ""
+    )
+    inside = f"{drift.compared:,} scores compared, worst {drift.worst:.3g}{where}"
+    if drift.within:
+        return f"{inside}: inside {tolerance:g}"
+    missing = (
+        f"; {drift.only_in_a} only in the first arm, {drift.only_in_b} only in the second"
+        if drift.only_in_a or drift.only_in_b
+        else ""
+    )
+    return f"{inside}; {len(drift.beyond)} beyond {tolerance:g}{missing}"
+
+
+def summarise(comparisons: Iterable[Comparison]) -> dict[str, Any]:
+    """One line per claim, for a report's reader, and the run's own verdict."""
+    done = list(comparisons)
+    return {
+        "verdict": overall([j for c in done for j in c.judgements]),
+        "claims": [f"{j.verdict}: {j.prediction} - {j.why}" for c in done for j in c.judgements],
+        "comparisons": [c.as_json() for c in done],
+    }

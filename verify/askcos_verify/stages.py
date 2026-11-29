@@ -1,0 +1,207 @@
+"""The stages the experiments share, and the few things they all need.
+
+Stages are found by name: `@stage("upstream-up-{commit}")` is the same stage
+whichever script calls it, and a checkpoint one script made is one another
+restores (`ferment.flow.stage`). That only works if the stage is written once,
+so standing upstream up lives here rather than in whichever experiment needed
+it first. `templ_rel_matches` and `export_refdata` both start from it, and the
+second one does not pay for it.
+
+Everything here runs **on the fermenter**, under the runner, with the pushed
+checkout as the working directory. The client side of the flow is
+`askcos_verify.cli`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+from ferment import outbound
+from ferment.flow import Handoff, note, stage
+from ferment.lab import outcome
+from pydantic import BaseModel
+
+from askcos_verify import settings
+
+REPO = Path(os.environ.get("ASKCOS_AMNESIC_REPO") or Path.home() / settings.VM_REPO)
+STATE = Path(os.environ.get("FERMENT_STATE") or Path.home() / settings.VM_STATE)
+SERVER = f"http://127.0.0.1:{settings.VM_SERVER_PORT}"
+# The module whose answers the comparison is about. Its own port, not the
+# gateway's: `record_templ_rel.py` speaks torchserve's `/predictions/<model>`,
+# and the gateway applies defaults of its own (FERMENT.md).
+MODULE = "template_relevance"
+
+
+class Broken(outcome.NeedsChange):
+    """Something no amount of waiting fixes: a bad parameter, a missing file,
+    or a check that has stopped being able to fail."""
+
+    what = "the experiment or what it was given"
+
+
+class Deployed(Handoff):
+    """Upstream's processes are running, from this commit. A workload state: a
+    later stage that starts from it gets the checkpoint restored."""
+
+    commit: str
+    modules: tuple[str, ...]
+    ports: dict[str, int]
+
+
+class Recorded(BaseModel):
+    """One arm's recording, left on the fermenter. The value is small on
+    purpose: it is what a checkpoint stores and what a reused stage returns."""
+
+    arm: str
+    path: str
+    cases: int
+    # The half of the recording that holds what the model was asked: canonical
+    # SMILES and fingerprint bits. The cut is computed over these rather than
+    # over fingerprints recomputed here, so it is taken from the distribution
+    # this arm was actually fed. Empty for an arm that keeps no such file.
+    inputs: str = ""
+
+
+def arch() -> str:
+    return os.uname().machine
+
+
+def server(method: str, path: str, body: object = None, timeout: float = 600.0) -> Any:
+    """Ask the fermenter's own server something. Returns `Any`: this is JSON
+    off the wire, and the stages that read it say what they expect of it."""
+    r = httpx.request(method, SERVER + path, json=body, timeout=timeout)
+    if r.status_code >= 400:
+        raise RuntimeError(f"{method} {path}: {r.status_code} {r.text[:800]}")
+    return r.json()
+
+
+def run(command: str, *, what: str) -> str:
+    """Run a shell command in the repo and keep everything it printed.
+
+    The runner has already pointed this process's output at the run's log, so
+    printing each line as it arrives is what makes a long build watchable
+    through `experiment log`. The whole output is kept and quoted on failure
+    for the same reason the client keeps its logs: the line that explains a
+    failure is usually a long way above the end.
+    """
+    note(running=what)
+    proc = subprocess.Popen(
+        ["bash", "-c", outbound.PRELUDE + command],
+        cwd=REPO,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    out = []
+    for line in proc.stdout:
+        out.append(line)
+        print(line, end="", flush=True)
+    code = proc.wait()
+    if code != 0:
+        raise subprocess.CalledProcessError(code, command, output="".join(out))
+    return "".join(out)
+
+
+def egress() -> bool:
+    """Is anyone carrying this VM's outbound connections right now?"""
+    with socket.socket() as probe:
+        probe.settimeout(1)
+        return probe.connect_ex(("127.0.0.1", outbound.VM_PORT)) == 0
+
+
+def run_fetching(command: str, *, what: str) -> str:
+    """Run something that may need to fetch, and wait for an attach if it does.
+
+    The VM has no route of its own, so anything that fetches needs someone
+    attached. It is tried first regardless, because a store that already has
+    everything needs nobody: waiting up front would hang every detached run
+    for the sake of the first one. If it fails and there is no egress, that is
+    a wait rather than a failure — the run says what it is waiting on and
+    carries on by itself when the attach arrives.
+    """
+    try:
+        return run(command, what=what)
+    except subprocess.CalledProcessError:
+        if egress():
+            raise  # Egress was there, so it failed for its own reasons.
+        with outcome.waiting(
+            f"someone attached to carry this VM's outbound connections ({what} has to fetch): "
+            "run `askcos-verify attach`"
+        ):
+            while not egress():
+                time.sleep(10)
+        return run(command, what=f"{what}, with egress this time")
+
+
+def work_path(kind: str, name: str, commit: str, suffix: str = ".json") -> Path:
+    """Where a run's own file goes: named by what it is, what it is of, and the
+    commit, so a run on other code cannot overwrite a file a checkpoint still
+    points at."""
+    out = STATE / "recordings"
+    out.mkdir(parents=True, exist_ok=True)
+    return out / f"{kind}-{name}-{commit[:12]}{suffix}"
+
+
+def covers_corpus(responses: Path, corpus: Path) -> bool:
+    """Does this file already hold an answer for every molecule of `corpus`?
+
+    Not "does it exist": a half-written file from an interrupted run exists
+    too, and reusing one would make a recording that silently answers less
+    than it claims. The SMILES have to match the corpus exactly, as a set.
+    """
+    if not responses.exists():
+        return False
+    try:
+        recorded = {case["smiles"] for case in json.loads(responses.read_text())["cases"]}
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return False
+    wanted = {
+        line.strip()
+        for line in corpus.read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+    return recorded == wanted
+
+
+@stage("upstream-up-{commit}", checkpoint=True, uses_stack=False, reads=True)
+def upstream_up(commit: str, modules: tuple[str, ...]) -> Deployed:
+    """Build upstream's launchers from the pushed checkout and run exactly those.
+
+    Checkpointed because this is the expensive state on the fermenter: six
+    conda environments and a seeded Mongo. A later run restores it instead of
+    resolving them again.
+    """
+    deployed = server("POST", "/askcos/stack", {"modules": list(modules)}, timeout=3600)
+    ports = {name: int(spec["port"]) for name, spec in (deployed.get("specs") or {}).items()}
+    wait_until_up(modules)
+    return Deployed(commit=commit, modules=modules, ports=ports)
+
+
+def wait_until_up(modules: tuple[str, ...], timeout: float = 3600) -> None:
+    """Wait for the deployed processes to say they are ready.
+
+    The deploy returns as soon as the launchers are recorded, because a first
+    start resolves conda environments and no HTTP client should hold that
+    open. Readiness is each process's own probe, on the board.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        board = server("GET", "/board", timeout=60)
+        states = {s["name"]: s.get("state") for s in board.get("services") or []}
+        waiting = [m for m in modules if states.get(m) != "up"]
+        if not waiting:
+            note(upstream="ready", services=", ".join(sorted(states)))
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"upstream did not come up within {timeout:.0f}s: {states}")
+        note(upstream_starting=", ".join(f"{m}={states.get(m)}" for m in waiting))
+        time.sleep(20)

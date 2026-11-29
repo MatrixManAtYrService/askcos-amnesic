@@ -43,9 +43,21 @@ class Deploy(BaseModel):
     modules: list[str] | None = None
 
 
-def systemd_launch(repo: Path, python: str, server_url: str) -> tuple[Callable, Callable, Callable]:
+def systemd_launch(
+    repo: Path, python: str, server_url: str, state: Path, askcos_state: Path
+) -> tuple[Callable, Callable, Callable]:
     """Start, check and stop an experiment runner as a transient systemd unit,
-    the way bootstrap.sh starts this server."""
+    the way bootstrap.sh starts this server.
+
+    The runner gets the same two state directories as this server, and that is
+    not housekeeping. `$ASKCOS_AMNESIC_STATE` is where upstream's launchers
+    keep their conda environments, and it is a symlink into the volume a
+    checkpoint snapshots. Without it in the unit's environment, an experiment
+    that runs one of those launchers — `upstream-python-template_relevance`,
+    say, to ask upstream's own RDKit about the corpus — resolves a *second*
+    copy of a multi-gigabyte environment under the default XDG path, where no
+    checkpoint can capture it and every later run pays for it again. Observed
+    doing exactly that on the first run of `templ_rel_matches`."""
 
     def unit(run: Path) -> str:
         return f"askcos-experiment-{run.name}"
@@ -64,6 +76,7 @@ def systemd_launch(repo: Path, python: str, server_url: str) -> tuple[Callable, 
              f"--uid={ids('-u')}", f"--gid={ids('-g')}", f"--working-directory={repo}",
              f"--setenv=HOME={Path.home()}", "--setenv=PATH=/run/wrappers/bin:/run/current-system/sw/bin",
              f"--setenv=PYTHONPATH={repo / 'verify'}", f"--setenv=FMNT_SERVER_URL={server_url}",
+             f"--setenv=FERMENT_STATE={state}", f"--setenv=ASKCOS_AMNESIC_STATE={askcos_state}",
              python, "-m", "ferment.lab.runner", str(run)],
             check=True, capture_output=True, text=True,
         )  # fmt: skip
@@ -132,7 +145,9 @@ def build_app():
     # which an attach already tunnels. The gateway routes by path itself.
     app.include_router(proxy_router(f"/{GATEWAY}", f"http://127.0.0.1:{_gateway_port(workload)}"))
 
-    runner = systemd_launch(repo, _python(), f"http://127.0.0.1:{VM_SERVER_PORT}")
+    runner = systemd_launch(
+        repo, _python(), f"http://127.0.0.1:{VM_SERVER_PORT}", state, askcos_state
+    )
     app.include_router(experiments_router(state, *runner, render_cwd=repo))
     return app
 

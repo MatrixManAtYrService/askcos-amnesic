@@ -29,6 +29,11 @@ comparison:
 - **The fingerprint is part of the input, not the answer.** If two arms
   disagree about the Morgan bits, nothing downstream is worth comparing, so
   `ModelInput` exists to fail first and say so.
+- **Where a list of answers *ends* is not always part of the answer either.**
+  The service stops at a cumulative probability, so the last template in is
+  decided by arithmetic the two arms do slightly differently. That rule needs
+  the whole distribution rather than a recording, so it lives next door in
+  `cut`, and `compare` applies it to each arm before reading these lenses.
 
 Two recording shapes feed these: upstream's (`golden/templ_rel_*.json`, from
 `nix/golden/record_templ_rel.py`) and the candidate's (the digest written by
@@ -123,6 +128,16 @@ class Recording:
 
     def by_smiles(self) -> dict[str, Case]:
         return {case.smiles: case for case in self.cases}
+
+    def only(self, smiles: Iterable[str]) -> Recording:
+        """This recording narrowed to `smiles`, in that order.
+
+        A lens reads a whole recording, so narrowing has to happen before the
+        reading rather than inside the comparison: two arms that answered
+        different corpora would otherwise be judged on whatever they happened
+        to share, with nothing in the result saying so (`covered`)."""
+        have = self.by_smiles()
+        return dataclasses.replace(self, cases=tuple(have[s] for s in smiles if s in have))
 
 
 def read_upstream(path: Path | str, *, arm: str = "upstream") -> Recording:

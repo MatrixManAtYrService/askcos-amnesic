@@ -4,13 +4,17 @@
     askcos-verify attach NAME                 # tunnel + outbound, hold it open
     askcos-verify stack up NAME               # build upstream's launchers, run them
     askcos-verify stack down NAME             # stop them; the volume stays
+    askcos-verify experiment run NAME verify/experiments/templ_rel_matches.py
+    askcos-verify experiment show NAME 3      # its claims, then its report
     askcos-verify board NAME                  # what's up, what's still starting
     askcos-verify gateway NAME /api/...       # one request, through the server
     askcos-verify fermenter rm NAME           # the VM, and everything on it
 
 The VM gets no egress of its own, so anything that fetches — the first `stack
 up`, which resolves six conda environments — has to run while `attach` holds
-the proxy. Everything else works detached.
+the proxy. Everything else works detached, experiments included: a run lives
+in a systemd unit on the VM, so Ctrl-C here stops watching and nothing else,
+and a run that does need to fetch waits for an attach instead of failing.
 """
 
 from __future__ import annotations
@@ -21,9 +25,10 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx
 import typer
@@ -39,9 +44,17 @@ stack_app = typer.Typer(
     no_args_is_help=True, help="Stand upstream's stack up on a fermenter, or stop it."
 )
 tab_app = typer.Typer(no_args_is_help=True, help="Run the candidate's page in a headless browser.")
+experiment_app = typer.Typer(
+    no_args_is_help=True,
+    help="Run a verification experiment on a fermenter, and read what it found.",
+)
 app.add_typer(fermenter_app, name="fermenter")
 app.add_typer(stack_app, name="stack")
 app.add_typer(tab_app, name="tab")
+app.add_typer(experiment_app, name="experiment")
+
+# Experiments live here, beside the package that they import.
+EXPERIMENTS = "verify/experiments"
 
 # Settings a host entry carries that aren't the provider's own.
 NOT_PROVIDER = {"provider", "outbound"}
@@ -330,7 +343,12 @@ def _server(cfg: dict, name: str) -> str:
 
 def _ask(
     cfg: dict, name: str, method: str, path: str, body: object = None, timeout: float = 120.0
-) -> object:
+) -> Any:
+    """One request to the fermenter's server, through the attach's tunnel.
+
+    Returns `Any` rather than `object`: this is JSON off the wire, and the
+    commands that read it say what they expect of it. Typing it as `object`
+    only moves the work to an `assert isinstance(...)` at every call."""
     url = _server(cfg, name) + path
     try:
         r = httpx.request(method, url, json=body, timeout=timeout)
@@ -614,6 +632,158 @@ def gateway(
         payload = json.loads(body) if body else None
         emit(_ask(cfg, name, "POST" if body else "GET", f"/gateway{path}", payload, timeout=600))
     except (ValueError, json.JSONDecodeError) as e:
+        _fail(e)
+
+
+# -- experiments --------------------------------------------------------------
+
+
+def _script(path: Path) -> tuple[str, str]:
+    """An experiment script to submit: its module-style name and its text.
+
+    The script is sent rather than read from the pushed checkout on purpose.
+    A run then records exactly the text it ran, so a report can be read
+    against the script that produced it even after the file has moved on —
+    while what the script *imports* is the deployed revision, which the run's
+    meta.json records separately.
+    """
+    found = path if path.exists() else _repo_root() / EXPERIMENTS / path.name
+    if not found.exists():
+        raise ValueError(f"no experiment script at {path} (nor in {EXPERIMENTS}/)")
+    return found.name, found.read_text()
+
+
+@experiment_app.command("run")
+def experiment_run(
+    name: Annotated[str, typer.Argument(help="Fermenter")],
+    script: Annotated[Path, typer.Argument(help="Experiment script, e.g. templ_rel_matches.py")],
+    param: Annotated[
+        list[str] | None, typer.Option("--param", help="name=value, repeatable")
+    ] = None,
+    follow: Annotated[
+        bool,
+        typer.Option(
+            "--follow/--no-follow",
+            help="Print its log until it finishes (--no-follow: submit and return)",
+        ),
+    ] = True,
+) -> None:
+    """Submit an experiment and watch it.
+
+    The run belongs to the fermenter, not to this terminal: it goes into a
+    systemd unit of its own, so Ctrl-C here stops watching and nothing else.
+    `experiment log` picks the watching back up."""
+    cfg = settings.load_config()
+    try:
+        module, text = _script(script)
+        started = _ask(
+            cfg,
+            name,
+            "POST",
+            "/experiments",
+            {"name": module, "script": text, "who": settings.owner(), "params": list(param or [])},
+        )
+        log(f"experiment {started['id']} ({module}) submitted; {started['unit']} is running it")
+        if follow:
+            _follow(cfg, name, int(started["id"]))
+    except (ProviderError, ValueError) as e:
+        _fail(e)
+
+
+def _follow(cfg: dict, name: str, exp_id: int) -> None:
+    """Print a run's log as it is written, and its verdict when it ends.
+
+    Ctrl-C detaches from the log; the run carries on. A run that is waiting on
+    someone says so instead of looking hung, because that is a state the
+    runner reports rather than a silence."""
+    offset, said = 0, None
+    try:
+        while True:
+            # The offset goes in the query string: the server reads it as one,
+            # and a GET body would be ignored, which would reprint the whole
+            # log every two seconds instead of only what is new.
+            page = _ask(cfg, name, "GET", f"/experiments/{exp_id}/log?offset={offset}")
+            if page["text"]:
+                sys.stderr.write(page["text"])
+            offset, state = page["offset"], page["state"]
+            if state != said:
+                log(f"experiment {exp_id}: {state}")
+                said = state
+            if state in ("succeeded", "failed", "died", "stopped"):
+                break
+            time.sleep(2)
+    except KeyboardInterrupt:
+        log(f"stopped watching; the run carries on (askcos-verify experiment log {name} {exp_id})")
+        return
+    experiment_show(name, exp_id)
+
+
+@experiment_app.command("ls")
+def experiment_ls(
+    name: Annotated[str, typer.Argument(help="Fermenter")],
+    limit: Annotated[int, typer.Option(help="How many of the newest to list")] = 20,
+) -> None:
+    """The runs on this fermenter, newest first."""
+    cfg = settings.load_config()
+    try:
+        emit(_ask(cfg, name, "GET", f"/experiments?limit={limit}"))
+    except ValueError as e:
+        _fail(e)
+
+
+@experiment_app.command("show")
+def experiment_show(
+    name: Annotated[str, typer.Argument(help="Fermenter")],
+    exp_id: Annotated[int, typer.Argument(help="Which run")],
+) -> None:
+    """One run: its state, and its report once it has one."""
+    cfg = settings.load_config()
+    try:
+        got = _ask(cfg, name, "GET", f"/experiments/{exp_id}")
+    except ValueError as e:
+        _fail(e)
+        return
+    report = got.get("report") or {}
+    # The claims are the answer; the rest of the report is the evidence for
+    # them, and printing all of it would bury them.
+    for claim in report.get("claims") or []:
+        log(claim)
+    if report.get("verdict"):
+        log(f"experiment {exp_id}: {report['verdict']}")
+    emit(got)
+
+
+@experiment_app.command("log")
+def experiment_log(
+    name: Annotated[str, typer.Argument(help="Fermenter")],
+    exp_id: Annotated[int, typer.Argument(help="Which run")],
+    follow: Annotated[
+        bool, typer.Option("--follow", help="Keep printing until it finishes")
+    ] = False,
+) -> None:
+    """What a run has printed."""
+    cfg = settings.load_config()
+    try:
+        if follow:
+            _follow(cfg, name, exp_id)
+            return
+        page = _ask(cfg, name, "GET", f"/experiments/{exp_id}/log")
+        sys.stderr.write(page["text"])
+        log(f"experiment {exp_id}: {page['state']}")
+    except ValueError as e:
+        _fail(e)
+
+
+@experiment_app.command("stop")
+def experiment_stop(
+    name: Annotated[str, typer.Argument(help="Fermenter")],
+    exp_id: Annotated[int, typer.Argument(help="Which run")],
+) -> None:
+    """Stop a run. Its checkpoints stay, so the next run reuses the stages that finished."""
+    cfg = settings.load_config()
+    try:
+        emit(_ask(cfg, name, "POST", f"/experiments/{exp_id}/stop"))
+    except ValueError as e:
         _fail(e)
 
 
