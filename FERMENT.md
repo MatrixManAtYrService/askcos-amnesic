@@ -338,19 +338,20 @@ removed, and count what was set aside. **1 answer set aside, after which all 76
 molecules agree exactly** — the same figure the flake check reports for the same
 recording.
 
-**The whole thing, on the box, judged.** Run 7 of `templ_rel_matches` on the
-`askcos` fermenter: 76 molecules, **774 seconds**, every claim confirmed.
+**The whole thing, on the box, judged.** Run 10 of `templ_rel_matches` on the
+`askcos` fermenter: 76 molecules, **773 seconds**, every claim confirmed.
 
 | pair | molecules | answers | ranks | set aside | scores |
 |---|---|---|---|---|---|
-| committed reference vs a fresh upstream recording | 76 | identical | identical | 1 each | — |
+| committed reference vs a fresh upstream recording | 76 | identical | identical | 1 each | 3,376 compared, worst **0** |
 | upstream x86_64 vs the tab arm | 76 | identical | identical | 1 upstream, 0 tab | not recorded by the tab |
 | upstream x86_64 vs upstream arm64 (the two committed recordings) | 76 | identical | identical | 1 each | 3,376 compared, worst **7e-07**, inside 1e-06 |
 
 So the port's answers and upstream's own are the same answer, with one
-template at the cut accounted for rather than argued about; and upstream on
-the two architectures differs only in float-level scores, which is now a
-judged claim instead of a note in a commit message.
+template at the cut accounted for rather than argued about; upstream answers
+today exactly what the committed reference recorded, to the last bit of every
+score; and upstream on the two architectures differs only in float-level
+scores, which is now a judged claim instead of a note in a commit message.
 
 Deciding the cut needs the whole distribution, because it counts templates
 that produced nothing, so a recording cannot carry it. `nix run
