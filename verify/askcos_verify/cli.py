@@ -36,8 +36,10 @@ fermenter_app = typer.Typer(no_args_is_help=True, help="Create, list and delete 
 stack_app = typer.Typer(
     no_args_is_help=True, help="Stand upstream's stack up on a fermenter, or stop it."
 )
+tab_app = typer.Typer(no_args_is_help=True, help="Run the candidate's page in a headless browser.")
 app.add_typer(fermenter_app, name="fermenter")
 app.add_typer(stack_app, name="stack")
+app.add_typer(tab_app, name="tab")
 
 # Settings a host entry carries that aren't the provider's own.
 NOT_PROVIDER = {"provider", "outbound"}
@@ -130,6 +132,32 @@ def _local_commit(root: Path) -> str:
     return f"{rev}-dirty" if dirty else rev
 
 
+def _git_through_proxy() -> str:
+    """Teach the nix daemon's git about the proxy's CA.
+
+    ferment's `install_script` puts http_proxy, SSL_CERT_FILE, NIX_SSL_CERT_FILE
+    and REQUESTS_CA_BUNDLE into systemd's environment and restarts the daemon,
+    which covers nix's own fetching and anything using python or openssl. It
+    does not set GIT_SSL_CAINFO or CURL_CA_BUNDLE, and a `git+https` flake
+    input is fetched by the daemon shelling out to git, which uses curl, which
+    honours neither of the names that are set. The failure is just "Failed to
+    fetch git repository", with no mention of a proxy or a certificate.
+
+    This repo meets it because `nix/chem` builds rdchiral_cpp from gitlab; the
+    upstream module sources never showed it, because they arrive from the
+    shared nix cache instead of being fetched. Idempotent, and the daemon is
+    restarted only when this changed something, since restarting it mid-build
+    would lose the build.
+    """
+    ca = "/etc/ferment/outbound-ca.pem"
+    return (
+        f'if [ -f {ca} ] && ! systemctl show-environment | grep -qxF "GIT_SSL_CAINFO={ca}"; then\n'
+        f"  sudo systemctl set-environment GIT_SSL_CAINFO={ca} CURL_CA_BUNDLE={ca}\n"
+        f"  sudo systemctl try-restart nix-daemon.service\n"
+        f"fi"
+    )
+
+
 def _allow(cfg: dict, host: dict) -> list[str]:
     """Hosts the VM may reach through this machine. The VM host's list wins:
     it is that network that denies its VMs egress."""
@@ -167,6 +195,7 @@ def _push_and_start(target, name: str, allow: list[str], ferment_src: Path | Non
         if proxy:
             log(f"carrying {name}'s outbound connections, to: {', '.join(allow)}")
             ssh.run(target, outbound.install_script())
+            ssh.run(target, _git_through_proxy())
         else:
             ssh.run(target, outbound.remove_script())
         log("building the VM's runtime and starting its units (first time: minutes)...")
@@ -354,6 +383,50 @@ def attach(
 
 
 # -- the stack ----------------------------------------------------------------
+
+
+@tab_app.command("digest")
+def tab_digest(
+    name: Annotated[str, typer.Argument(help="Fermenter")],
+    out: Annotated[Path, typer.Option(help="Where to write the digest locally")] = Path(
+        "tab-digest.json"
+    ),
+    port: Annotated[int, typer.Option(help="Port the page is served on, inside the VM")] = 8099,
+) -> None:
+    """Serve the page in the VM, drive it in headless chromium, bring the
+    digest back.
+
+    The Tab arm. Nothing leaves the VM while it runs and nothing needs to be
+    attached: the page is a store path and the browser talks to 127.0.0.1, so
+    this is the arm that can run while nobody is watching. The first build
+    compiles RDKit to WASM on the fermenter, which is long; after that the
+    store has it."""
+    cfg = settings.load_config()
+    try:
+        target, _, _ = _target(cfg, name)
+        remote = f"{settings.VM_STATE}/tab-digest.json"
+        log(f"building the page and the driver on {name} (first time: a long compile)...")
+        ssh.run(
+            target,
+            f"cd {settings.VM_REPO} && "
+            f"nix build --no-link --print-out-paths '.#browser-headless' > /dev/null",
+        )
+        log("driving the page...")
+        ssh.run(
+            target,
+            f"cd {settings.VM_REPO} && "
+            f"$(nix build --no-link --print-out-paths '.#browser-headless')/bin/browser-headless "
+            f"{shlex.quote(remote)} {port}",
+        )
+        got = ssh.run(target, f"cat {shlex.quote(remote)}", capture=True).stdout
+    except (ProviderError, ValueError, subprocess.CalledProcessError) as e:
+        _fail(e)
+    digest = json.loads(got)
+    out.write_text(json.dumps(digest, indent=1) + "\n")
+    log(
+        f"{len(digest['cases'])} cases, RDKit {digest['rdkit_version']}, "
+        f"ONNX Runtime Web {digest['ort_version']} -> {out}"
+    )
 
 
 @stack_app.command("up")

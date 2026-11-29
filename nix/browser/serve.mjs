@@ -14,6 +14,14 @@ import { createReadStream, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 
+// A log line must never be fatal. When a driver runs this as a child and then
+// exits, stdout closes under it mid-request, and an unhandled EPIPE would take
+// the server down — in the worst case after the page has posted its answers
+// but before they are written.
+process.stdout.on("error", (error) => {
+  if (error.code !== "EPIPE") throw error;
+});
+
 const root = resolve(process.argv[2] ?? ".");
 const port = Number(process.argv[3] ?? 8099);
 const digestPath = resolve(process.argv[4] ?? "browser-digest.json");

@@ -50,6 +50,26 @@ let
     cp ${./pipeline.mjs} $out/pipeline.mjs
   '';
 
+  # headless.mjs spawns serve.mjs from beside itself, for the same reason.
+  driver = pkgs.runCommand "askcos-browser-driver" { } ''
+    mkdir -p $out
+    cp ${./headless.mjs} $out/headless.mjs
+    cp ${./serve.mjs} $out/serve.mjs
+  '';
+
+  # The candidate's answers without a person clicking anything: a real
+  # browser, the page as a visitor gets it, the digest written out. chromium
+  # is Linux-only in nixpkgs, which is one more reason this arm belongs on the
+  # fermenter rather than on the Mac.
+  headless = pkgs.writeShellApplication {
+    name = "browser-headless";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = ''
+      exec node ${driver}/headless.mjs ${lib.getExe pkgs.chromium} ${page} \
+        "''${1:--}" "''${2:-8099}"
+    '';
+  };
+
   serve = pkgs.writeShellApplication {
     name = "browser-page";
     runtimeInputs = [ pkgs.nodejs ];
@@ -85,6 +105,8 @@ let
       exec python3 ${./diff_digest.py} "$1" "$2"
     '';
   };
+  # chromium is not packaged for darwin in nixpkgs.
+  runsBrowser = pkgs.stdenv.hostPlatform.isLinux;
 in
 {
   packages = {
@@ -92,10 +114,10 @@ in
     browser-serve = serve;
     digest-templ-rel = digest;
     diff-digest = diffDigest;
-  };
+  } // lib.optionalAttrs runsBrowser { browser-headless = headless; };
   apps = {
     browser-page = serve;
     digest-templ-rel = digest;
     diff-digest = diffDigest;
-  };
+  } // lib.optionalAttrs runsBrowser { browser-headless = headless; };
 }

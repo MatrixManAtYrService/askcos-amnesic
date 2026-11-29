@@ -164,10 +164,16 @@ async function runCorpus() {
   } catch (error) {
     say(`could not post the digest: ${error}`);
   }
+  return digest;
 }
 
 document.getElementById("one").addEventListener("click", runOne);
 document.getElementById("corpus").addEventListener("click", runCorpus);
+
+// The same corpus run the button does, callable by a machine. A headless
+// runner drives the page through this rather than synthesising a click and
+// guessing when it finished: the promise resolves with the digest itself.
+window.__runCorpus = runCorpus;
 
 boot().then(
   () => {
