@@ -170,6 +170,42 @@ let
     '';
   };
 
+  # The logits for a corpus, as a file, so something other than the
+  # comparator can use them. The cumulative-probability cut is a property of
+  # the whole distribution — it counts templates that produced nothing — so
+  # anything that has to decide whether a template sits at the cut needs
+  # these, and that now includes the verification flow's lenses.
+  #
+  # The argument is either a corpus (one SMILES per line) or an inputs file
+  # already holding canonical SMILES and fingerprint bits: a recording's own
+  # `upstream_inputs` half is such a file, which is how the cut can be
+  # computed over the fingerprint upstream actually used rather than over one
+  # recomputed here.
+  logitsRunner = name: module: pkgs.writeShellApplication {
+    name = "logits-${name}";
+    runtimeInputs = [ pkgs.nodejs pythonEnv pkgs.coreutils ];
+    text = ''
+      if [ $# -lt 1 ]; then
+        echo "usage: logits-${name} <out.json> [corpus or inputs.json]" >&2
+        exit 2
+      fi
+      out="$1"
+      given="''${2:-${toString module.corpus}}"
+      work=$(mktemp -d)
+      trap 'rm -rf "$work"' EXIT
+      # An inputs file starts with a JSON object; a corpus starts with a
+      # SMILES or a comment. Sniffed rather than taken from the extension,
+      # because the recording's halves are named by what made them.
+      if [ "$(head -c 1 "$given")" = "{" ]; then
+        inputs="$given"
+      else
+        inputs="$work/inputs.json"
+        node ${./wasm_inputs.mjs} ${chem} ${module.onnx} "$given" "$inputs" >/dev/null
+      fi
+      exec python ${module.logitsScript} ${module.onnx} "$inputs" "$out"
+    '';
+  };
+
   negativeRunner = name: module: pkgs.writeShellApplication {
     name = "negative-${name}";
     runtimeInputs = [ pkgs.python3 ];
@@ -220,6 +256,7 @@ in
     (perModule { prefix = "golden-"; make = recordRunner; })
     (perModule { prefix = "compare-"; make = compareRunner; })
     (perModule { prefix = "bench-"; make = benchRunner; })
+    (perModule { prefix = "logits-"; make = logitsRunner; })
     (perModule { prefix = "negative-"; make = negativeRunner; })
     (perModule { prefix = "schema-"; make = schemaRunner; })
     { diff-golden = diffRunner; }
