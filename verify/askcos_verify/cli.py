@@ -909,5 +909,77 @@ def data_fetch(
         raise typer.Exit(1)
 
 
+@data_app.command("push")
+def data_push(
+    name: Annotated[str, typer.Argument(help="Fermenter")],
+    datasets_: Annotated[list[str] | None, typer.Argument(help="Datasets; omitted, --profile decides")] = None,
+    profile: Annotated[str, typer.Option(help="bkms (default), open, or all")] = "bkms",
+    stash: Annotated[str | None, typer.Option(help="Where the stash is; $ASKCOS_STASH otherwise")] = None,
+    again: Annotated[bool, typer.Option("--again", help="Send even what the fermenter already holds")] = False,
+) -> None:
+    """Copy seed data from the drive into a fermenter, verifying what arrives.
+
+    This is the step that makes a fermenter disposable: the download happened
+    once, on this machine, and a blank fermenter costs this copy instead. The
+    server computes the digest of what it received and this compares it with
+    the one on the drive, so an upload that lost bytes is an error rather than
+    a fermenter holding half a catalog.
+    """
+    cfg = settings.load_config()
+    try:
+        store = datasets.Stash.find(stash)
+        chosen = datasets.wanted(datasets_, profile)
+        held = {f["name"]: f for f in (_ask(cfg, name, "GET", "/askcos/data")or {}).get("files", [])}
+    except (datasets.StashError, ValueError) as e:
+        _fail(e)
+    sent, skipped, failed = [], [], []
+    for d in chosen:
+        entry = store.entry(d.name)
+        if entry is None:
+            log(f"not on the drive: {d.name} (run `data fetch` first)")
+            failed.append(d.name)
+            continue
+        there = held.get(d.name)
+        if not again and there and there["sha256"] == entry.sha256:
+            log(f"already there: {d.name} ({entry.megabytes} MB)")
+            skipped.append(d.name)
+            continue
+        log(f"sending {d.name} ({entry.megabytes} MB)")
+        try:
+            arrived = _put_file(cfg, name, d.name, store.path_for(d.name))
+        except ValueError as e:
+            log(str(e))
+            failed.append(d.name)
+            continue
+        if arrived.get("sha256") != entry.sha256:
+            log(
+                f"what arrived is not what was sent: {d.name} "
+                f"(drive {entry.sha256[:16]}, fermenter {str(arrived.get('sha256'))[:16]})"
+            )
+            failed.append(d.name)
+            continue
+        sent.append({"name": d.name, "megabytes": entry.megabytes, "path": arrived.get("path")})
+    emit({"fermenter": name, "sent": sent, "already_there": skipped, "failed": failed})
+    if failed:
+        raise typer.Exit(1)
+
+
+def _put_file(cfg: dict, name: str, key: str, path: Path, timeout: float = 3600.0) -> Any:
+    """Stream one file to the fermenter's server.
+
+    `httpx` takes a file object as the body and reads it in chunks, so neither
+    end holds a 405 MB file in memory.
+    """
+    url = _server(cfg, name) + f"/askcos/data/{key}"
+    try:
+        with path.open("rb") as f:
+            r = httpx.put(url, content=f, timeout=timeout, headers={"Content-Type": "application/gzip"})
+    except httpx.ConnectError as e:
+        raise ValueError(f"nothing answering at {url}: is `askcos-verify attach {name}` running?") from e
+    if r.status_code >= 400:
+        raise ValueError(f"PUT {key}: {r.status_code} {r.text[:400]}")
+    return r.json()
+
+
 if __name__ == "__main__":
     main()

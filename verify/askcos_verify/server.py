@@ -16,13 +16,14 @@ used here (../FERMENT.md).
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import uvicorn
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from ferment.agent.client import AgentClient
 from ferment.experiments import experiments_router
 from ferment.server.app import create_app
@@ -49,6 +50,14 @@ class Deploy(BaseModel):
 
     modules: list[str] | None = None
     expand_one_url: str | None = None
+
+
+def _digest_of(path: Path, chunk: int = 1 << 20) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        while block := f.read(chunk):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def systemd_launch(
@@ -147,6 +156,58 @@ def build_app():
         # process's readiness, say how it's going.
         controller.relaunch(wait_ready=False)
         return deployment.to_dict()
+
+    @app.put("/askcos/data/{name:path}")
+    async def receive_data(name: str, request: Request):
+        """Receive one of upstream's seed files, streamed, and say what arrived.
+
+        The file lands on the btrfs volume, so a checkpoint taken afterwards
+        holds it and a restore brings it back without another push. It is the
+        *stash* on the client's drive that is the durable copy, though: this is
+        a cache of it, and a seed stage may delete it once Mongo holds the
+        loaded form (`askcos_verify.seed`).
+
+        Streamed rather than read whole: the largest file is 405 MB gzipped,
+        and a server that buffered it would hold it twice.
+        """
+        safe = PurePosixPath(name)
+        if safe.is_absolute() or ".." in safe.parts or not safe.parts:
+            raise HTTPException(422, f"not a name a file can have: {name!r}")
+        target = askcos_state / "data" / "db" / safe
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_name(target.name + ".part")
+        digest, size = hashlib.sha256(), 0
+        try:
+            with part.open("wb") as f:
+                async for chunk in request.stream():
+                    f.write(chunk)
+                    digest.update(chunk)
+                    size += len(chunk)
+            part.replace(target)
+        except Exception:
+            part.unlink(missing_ok=True)
+            raise
+        # The digest is computed here, from what actually arrived, so the
+        # client can compare it with the one it has on the drive: an upload
+        # that lost bytes is then an error rather than a seeded fermenter
+        # holding half a catalog.
+        return {"name": str(safe), "path": str(target), "bytes": size, "sha256": digest.hexdigest()}
+
+    @app.get("/askcos/data")
+    def list_data():
+        """What seed files this fermenter holds, with their digests."""
+        root = askcos_state / "data" / "db"
+        if not root.is_dir():
+            return {"root": str(root), "files": []}
+        files = []
+        for path in sorted(root.rglob("*")):
+            if path.is_file() and not path.name.endswith(".part"):
+                files.append({
+                    "name": str(path.relative_to(root)),
+                    "bytes": path.stat().st_size,
+                    "sha256": _digest_of(path),
+                })  # fmt: skip
+        return {"root": str(root), "files": files}
 
     @app.post("/askcos/stack/restart")
     def restart_stack():
