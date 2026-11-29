@@ -10,6 +10,105 @@ removed the version artefacts phases 1 and 2 had to allow for) and phase 2c
 (one retro step running in an actual browser tab). Phase 3 onwards are not
 started.
 
+## What is in the tab, and why to believe it
+
+Every component of upstream ASKCOS (`askcos2-core` at c768e56, and the module
+repositories it names), with what stands in for it in the browser and how far
+that stand-in has been checked against the original. The last column is the
+measured agreement where there is one; it links to a page saying what was
+compared, over what, and what was set aside. A dash means nothing has been
+measured, so nothing is claimed.
+
+This table is also the to-do list: a row changes when its comparison passes,
+not when its code is written. [PLAN.md](PLAN.md) has the order of work, and
+[docs/equivalence/](docs/equivalence/README.md) says what a page has to
+contain before a number may appear here.
+
+**How** a component gets into the tab:
+
+- **ported**: rewritten by us in Rust and compiled to WASM
+- **compiled**: upstream's own dependency, same source, built for WASM
+- **converted**: upstream's weights turned into ONNX by the build, never
+  hand-ported, and run by an external runtime
+- **external**: an existing browser-capable project does the job
+- **upstream's own**: used as shipped
+
+**Status**: ✅ confirmed against the running upstream service · ◑ built, and
+checked only against a recording or a transcription of upstream · ☐ not
+started · ⏸ deferred, with the reason in PLAN.md
+
+### What everything else stands on
+
+| Upstream | In the tab | How | Status | Agreement with upstream |
+|---|---|---|---|---|
+| RDKit 2020.09.5 | the same RDKit under Emscripten (`nix/chem`) | compiled | ✅ | [fingerprints and canonical SMILES identical, 76/76](docs/equivalence/chemistry.md) |
+| `rdchiral_cpp` 1.1.2 (template application) | the same C++ under Emscripten, in the same module | compiled | ✅ | [rdchiral's 43 cases pass; precursors identical, 76/76](docs/equivalence/chemistry.md) |
+| PyTorch 1.12 under TorchServe | ONNX Runtime Web over a converted graph | converted + external | ✅ for template relevance | [logits within 6.3e-5 of PyTorch; browser within 5.7e-6 of that](docs/equivalence/inference.md) |
+| TensorFlow 2.7 (`fast_filter`) | ONNX Runtime Web, via `tf2onnx` | converted + external | ☐ | — |
+| MongoDB, seeded with reference data | DuckDB-WASM over static Parquet; buyables in memory | external | ☐ | — (the reference side exists: [775,812 documents seeded](FERMENT.md#the-reference-data-done-775812-documents-on-the-shelf)) |
+| Celery, RabbitMQ, Redis | an in-page job runner speaking the same submit-then-poll protocol | ported | ☐ | — |
+| The FastAPI gateway (`askcos2_core`) | an in-page adapter answering `/api/*` | ported | ☐ | — |
+| The Vue frontend (`askcos-vue-nginx`) | built from source with a one-line API patch | upstream's own | ☐ | — |
+
+### The near-term target: the 15 modules of `retro_minimal`
+
+| Upstream module | What it is | How | Status | Agreement with upstream |
+|---|---|---|---|---|
+| `retro_template_relevance` | one-step retro: a template classifier, then template application | ported (handler) + converted (network) | ✅ `bkms_metabolic` only | [same templates, ranks and precursors, 76/76; scores within 1e-4; 1 template at the probability cut set aside](docs/equivalence/retro_template_relevance.md) |
+| `scscore` | synthetic complexity, 1 to 5 | ported, whole model | ◑ | [within 6.3e-7 of upstream's arithmetic over 204 probes; not yet run against the service](docs/equivalence/scscore.md) |
+| `fast_filter` | plausibility classifier for a proposed step | converted + ported (handler) | ☐ | — |
+| `tree_search_expand_one` | one expansion: retro model, filter, scoring, pricing | ported | ☐ | — |
+| `tree_search_mcts` | the tree builder | ported | ☐ | — (the comparison exists and [upstream agrees with itself under it](verify/README.md#tree-search-with-the-model-replaced-by-a-table)) |
+| `tree_search_retro_star` | the Retro\* planner | ported | ☐ | — |
+| `value_network` | guidance for Retro\* | converted | ☐ | — |
+| `pathway_ranker` | Tree-LSTM ranking of finished routes | converted + ported | ☐ | — |
+| `cluster` | groups results: k-means, HDBSCAN, by reaction class | ported | ☐ | — |
+| `count_analogs` | analog counting by graph enumeration | ported | ☐ | — |
+| `pmi_calculator` | process mass intensity | ported | ☐ | — |
+| `molecular_complexity` | complexity measures; off by default in the search | ported | ☐ | — |
+| `reaction_classification` | reaction class, Pistachio-trained | converted | ☐ | — |
+| `atom_map_rxnmapper` | IBM RXNMapper, an ALBERT transformer | converted | ⏸ | — |
+| `ocsr_molscribe` | image to structure | converted, with a decoding loop | ⏸ | — |
+
+### What the gateway does itself
+
+Not modules: code in `askcos2_core` that the frontend and the search call
+directly. Most of it is lookups over the seeded Mongo.
+
+| Upstream | What it is | How | Status | Agreement with upstream |
+|---|---|---|---|---|
+| `buyables`, `pricer` | the catalogue, and the price lookup that ends a search | ported, over the reference data | ☐ | — |
+| `historian` | how often a chemical appears in the corpora | ported, over the reference data | ☐ | — |
+| `template` | template lookup by id | ported, over the reference data | ☐ | — |
+| `reactions` | literature precedents from the reaction corpora | — | ⏸ | — |
+| `banned_chemicals`, `banned_reactions` | per-user exclusion lists | ported, held in memory | ☐ | — |
+| `tree_search_results` | saved searches | ported, held in memory | ☐ | — |
+| `rdkit` | canonicalise, validate and convert, as endpoints | ported, over the chemistry module | ☐ | — |
+| `draw` | structure, reaction and template images | ported, over the chemistry module | ☐ | — |
+| retro, forward, atom-map and selectivity controllers | dispatch to whichever backend is asked for | ported | ☐ | — |
+| `tree_analysis` | runs the ranker, classifier, PMI and analog counter over a finished tree | ported | ☐ | — |
+| `tree_search/multi_target`, `tree_optimizer` | multi-target MCTS; route selection by integer programming | not yet planned | ☐ | — |
+| `user`, OAuth, API logging, the chatbot proxy | accounts and server-side services | none: guest only, by design | n/a | n/a |
+
+### The rest of parity
+
+What upstream's `retro` and `full` configs add. None is started, and each
+stays reachable as a remote call to a real upstream service until its
+comparison passes.
+
+| Upstream module | Config | What it needs | Status |
+|---|---|---|---|
+| `retro_exact_match`, `retro_template_enumeration` | `retro` | algorithm, no model | ☐ |
+| `atom_map_indigo` | `retro` | the Indigo toolkit, which would be a second chemistry library in the tab | ☐ |
+| `atom_map_wln` | `retro` | a graph network | ☐ |
+| `retro_retrosim` | `retro` | similarity search over the whole reaction corpus | ⏸ |
+| `retro_augmented_transformer`, `retro_graph2smiles` | `retro` | sequence decoding with beam search | ⏸ |
+| `impurity_predictor` | `full` | algorithm over the forward predictors | ☐ |
+| `context_recommender`, `context_quarc` | `full` | fingerprint and graph networks | ☐ |
+| `solubility`, `fastsolv`, `solubility_fusion_cycle`, `descriptors` | `full` | small networks | ☐ |
+| `forward_wldn5`, `site_selectivity`, `general_selectivity`, `qm_descriptors` | `full` | graph networks; whether they export to ONNX is unverified | ☐ |
+| `forward_augmented_transformer`, `forward_graph2smiles` | `full` | sequence decoding with beam search | ⏸ |
+
 ## Run the upstream working set
 
 ```
@@ -233,6 +332,7 @@ nix/browser/         the page, its static server, and the browser-vs-node digest
 verify/              the verification flow: both stacks on a Linux box, compared
 modules/             one Rust crate per ported module
 interfaces/          the written contract per module
+docs/equivalence/    one page per component: why we think it matches upstream
 corpus/              test inputs
 golden/              recorded upstream answers, committed
 ```

@@ -1,0 +1,53 @@
+# Equivalence, component by component
+
+The table in the [top-level README](../../README.md#what-is-in-the-tab-and-why-to-believe-it)
+gives one number or phrase per component. Each links here, to a page that
+says what stands behind it.
+
+The question a page answers is the one a user has before trusting an answer
+from the tab: **if this differs from upstream ASKCOS, is that rounding or is
+it a degradation?** So a page states a bound, says where the bound comes from,
+and says what was not checked.
+
+| Page | Component | Headline |
+|---|---|---|
+| [chemistry.md](chemistry.md) | RDKit and `rdchiral_cpp` under Emscripten | identical fingerprints, canonical SMILES and precursors, 76/76 |
+| [inference.md](inference.md) | ONNX conversion and ONNX Runtime Web | 6.3e-5 on logits from conversion; 5.7e-6 more from the browser runtime |
+| [retro_template_relevance.md](retro_template_relevance.md) | the one-step retro model | same answers 76/76, scores within 1e-4, 1 template set aside |
+| [scscore.md](scscore.md) | synthetic complexity | within 6.3e-7 of upstream's arithmetic; service comparison pending |
+
+## What a page has to say
+
+A number appears in the README table only once its page has all of these.
+
+1. **What replaces what**: upstream's implementation and version, ours, and
+   which kind of replacement it is (ported, compiled, converted, external).
+2. **The claim**: what "the same" means for this component, in the order the
+   claims are judged. Inputs before outputs, so a difference has an address.
+3. **The bound, and why it is that size**: the measured worst difference, the
+   tolerance the check enforces, and the reason the tolerance cannot be
+   tighter (float accumulation order, a conversion's rounding, a version
+   difference). A tolerance without a reason is a place for a bug to hide.
+4. **Over what**: the corpus, its size, and which machine and architecture
+   the reference ran on.
+5. **What was set aside**: every allowance, counted, with its cause.
+6. **Why the check can fail**: the negative test, or the deliberate breakage
+   that was caught.
+7. **What is not covered**: models, inputs or paths the comparison never
+   reached.
+8. **How to re-run it**.
+
+## Two levels of evidence
+
+They are not interchangeable, and a page says which it has.
+
+- **Against a recording or a transcription.** A `nix flake check` compares
+  the port with upstream's recorded answers, or with upstream's arithmetic
+  re-run outside the service. Runs anywhere, in a sandbox, on every change.
+- **Against the running service.** An experiment under `verify/` stands
+  upstream's own stack up on x86_64, at upstream's own pins, and puts the
+  same question to both. This is the stronger statement, and the one that
+  gets re-run when an upstream version moves.
+
+A component is ✅ in the README when the second has confirmed it, and ◑ when
+only the first has.

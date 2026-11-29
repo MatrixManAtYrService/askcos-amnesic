@@ -147,13 +147,27 @@ def comparison_works(commit: str) -> dict[str, str]:
 
 
 @stage("scscore-upstream-{commit}", checkpoint=True, uses_stack=False, reads=True)
-def upstream_scores(start: Deployed, commit: str, corpus: str) -> str:
-    """Score the corpus through upstream's own service and keep what it said.
+def upstream_scores(start: Deployed, commit: str, corpus: str) -> dict[str, str]:
+    """Score the corpus through upstream's own service, by both of its routes.
 
     Through the module's port rather than the gateway: the gateway's
     `/api/scscore` wrapper is its own code and its own batching, and what this
-    arm is meant to record is the model's answer. The gateway's path is worth
-    comparing too, and is a different claim than this one.
+    arm is meant to record is the model's answer.
+
+    **Both routes, because upstream implements the forward pass twice.**
+    `/scscore` splits a mixture and takes the maximum per component;
+    `/scscore_batch` collects the components of every molecule into a set,
+    scores the set, and takes the maximum afterwards. `expand_one` — the only
+    caller on the search path — uses the batch one. Two implementations of one
+    thing inside upstream is the same situation this repository exists for, so
+    they get compared to each other as well.
+
+    **`status` is checked, not just `results`.** On any exception
+    `scscore_server.py` returns its `base_response`, whose `results` is
+    **0.0** — the same number it returns for a molecule whose fingerprint is
+    empty. So a traceback inside upstream is indistinguishable from an
+    unparseable SMILES by the number alone, and recording it as a score would
+    be a failure agreeing with the port's own 0.0, reported as a confirmation.
     """
     wait_until_up(start.modules)
     port = start.ports.get("scscore")
@@ -161,45 +175,79 @@ def upstream_scores(start: Deployed, commit: str, corpus: str) -> str:
         raise Broken(f"the deployment has no scscore port: {sorted(start.ports)}")
 
     molecules = _corpus(REPO / corpus)
-    url = f"http://127.0.0.1:{port}/scscore"
-    cases = []
-    for smiles in molecules:
-        body = json.dumps({"smiles": [smiles]}).encode()
-        request = urllib.request.Request(
-            url, data=body, headers={"Content-Type": "application/json"}
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=120) as answer:
-                payload = json.load(answer)
-        except urllib.error.HTTPError as e:
-            raise Broken(f"scscore refused {smiles!r}: {e.code} {e.read()[:300]!r}") from e
-        scores = payload if isinstance(payload, list) else payload.get("scores", payload)
-        if not isinstance(scores, list) or len(scores) != 1:
-            raise Broken(f"scscore answered {payload!r} for {smiles!r}, expected one score")
-        cases.append(complexity.Case(smiles=smiles, score=float(scores[0])))
+    single = [
+        complexity.Case(smiles=smiles, score=_ask(port, "scscore", {"smiles": smiles}, smiles))
+        for smiles in molecules
+    ]
+    batched = _ask(
+        port, "scscore_batch", {"smiles_list": molecules}, f"{len(molecules)} molecules", many=True
+    )
+    if len(batched) != len(molecules):
+        raise Broken(f"scscore_batch answered {len(batched)} scores for {len(molecules)}")
 
-    recording = complexity.Recording(
-        arm="upstream",
-        # Upstream's own constants: it has no meta file, they are in its
-        # source, and `disagrees_with_upstream_constants` checks both arms
-        # against the same numbers rather than against each other.
-        fp_len=complexity.UPSTREAM_FP_LEN,
-        fp_radius=complexity.UPSTREAM_FP_RADIUS,
-        use_chirality=complexity.UPSTREAM_USE_CHIRALITY,
-        score_scale=complexity.UPSTREAM_SCORE_SCALE,
-        cases=cases,
+    paths = {}
+    for arm, cases in (
+        ("upstream", single),
+        ("upstream-batch", [
+            complexity.Case(smiles=s, score=float(v)) for s, v in zip(molecules, batched, strict=True)
+        ]),
+    ):
+        recording = complexity.Recording(
+            arm=arm,
+            # Upstream's own constants: it has no meta file, they are in its
+            # source, and `disagrees_with_upstream_constants` checks both arms
+            # against the same numbers rather than against each other.
+            fp_len=complexity.UPSTREAM_FP_LEN,
+            fp_radius=complexity.UPSTREAM_FP_RADIUS,
+            use_chirality=complexity.UPSTREAM_USE_CHIRALITY,
+            score_scale=complexity.UPSTREAM_SCORE_SCALE,
+            cases=cases,
+        )
+        out = work_path(f"scscore-{arm}", arch(), commit)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(recording.model_dump_json(indent=1))
+        note(
+            arm=arm,
+            molecules=len(cases),
+            unscored=recording.unscored,
+            saturated=recording.saturated,
+            recording=str(out),
+        )
+        paths[arm] = str(out)
+    return paths
+
+
+def _ask(port: int, route: str, body: dict, what: str, many: bool = False):
+    """One request to upstream's scscore, with its envelope unwrapped.
+
+    The envelope is `{"status", "error", "results"}` and `status` is `"FAIL"`
+    until the handler sets it, so a failure that left `results` at its default
+    of 0.0 is refused here rather than recorded as a score. See the stage's
+    docstring for why that matters more than it looks.
+    """
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/{route}",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
     )
-    out = work_path("scscore-upstream", arch(), commit)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(recording.model_dump_json(indent=1))
-    note(
-        arm="upstream",
-        molecules=len(cases),
-        unscored=recording.unscored,
-        saturated=recording.saturated,
-        recording=str(out),
-    )
-    return str(out)
+    try:
+        with urllib.request.urlopen(request, timeout=600) as answer:
+            payload = json.load(answer)
+    except urllib.error.HTTPError as e:
+        raise Broken(f"{route} refused {what!r}: {e.code} {e.read()[:300]!r}") from e
+    if payload.get("status") != "SUCCESS":
+        raise Broken(
+            f"{route} failed for {what!r}: status={payload.get('status')!r}, "
+            f"error={str(payload.get('error'))[:400]!r}"
+        )
+    results = payload["results"]
+    if many:
+        if not isinstance(results, list):
+            raise Broken(f"{route} answered {results!r}, expected a list of scores")
+        return [float(v) for v in results]
+    if isinstance(results, list):
+        raise Broken(f"{route} answered a list for one molecule: {results!r}")
+    return float(results)
 
 
 @stage("scscore-tab-{commit}", checkpoint=True, uses_stack=False, reads=True)
@@ -256,18 +304,29 @@ def scscore_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     modules = tuple(m.strip() for m in p.modules.split(",") if m.strip())
     deployed = upstream_up(stack.stack_key(REPO, list(modules)), modules)
 
+    recorded = upstream_scores(deployed, commit, p.corpus)
     upstream = complexity.Recording.model_validate_json(
-        Path(upstream_scores(deployed, commit, p.corpus)).read_text()
+        Path(recorded["upstream"]).read_text()
+    )
+    batched = complexity.Recording.model_validate_json(
+        Path(recorded["upstream-batch"]).read_text()
     )
     ported = complexity.Recording.model_validate_json(
         Path(tab_scores(commit, p.corpus)).read_text()
     )
 
+    # Upstream against upstream first: it implements this forward pass twice,
+    # once per route, and `expand_one` uses the batch one. If its own two
+    # answers disagree then "equivalent to upstream" has two meanings and the
+    # port has to be told which, so this is worth knowing before the port's
+    # claim is read.
+    internal = compare.judge_complexity(upstream, batched, tolerance=p.tolerance)
     judged = compare.judge_complexity(upstream, ported, tolerance=p.tolerance)
-    for claim in judged.judgements:
-        x.note(claim=f"{claim.verdict}: {claim.prediction} - {claim.why}")
+    for comparison in (internal, judged):
+        for claim in comparison.judgements:
+            x.note(claim=f"{claim.verdict}: {claim.prediction} - {claim.why}")
 
-    report = compare.summarise([judged])
+    report = compare.summarise([internal, judged])
     return x.report(
         commit=commit,
         arch=arch(),
@@ -278,6 +337,11 @@ def scscore_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
                 "molecules": len(upstream.cases),
                 "unscored": upstream.unscored,
                 "saturated": upstream.saturated,
+            },
+            "upstream-batch": {
+                "molecules": len(batched.cases),
+                "unscored": batched.unscored,
+                "saturated": batched.saturated,
             },
             "tab": {
                 "molecules": len(ported.cases),

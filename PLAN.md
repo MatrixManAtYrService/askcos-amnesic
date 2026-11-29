@@ -363,6 +363,9 @@ modules/             one Rust crate per rewritten module, each with its own
 corpus/              test inputs per module
 golden/              recorded upstream answers, committed
 interfaces/          the written contract per module, checked against upstream
+docs/equivalence/    one page per component: what was compared with upstream,
+                     the measured bound, and what was set aside. Linked from
+                     the component table in README.md
 web/                 planned: the two views, API adapter, job runner, cache,
                      session state, dataset registry, debug recorder, telemetry
 verify/              the verification flow, with a flake of its own: both stacks
@@ -464,6 +467,9 @@ leaves buyable).
    until the comparison passes.
 5. If source changed but outputs did not, read the source diff and decide
    whether the corpus has a gap.
+6. Update the component table in README.md and the affected pages in
+   `docs/equivalence/`: the upstream pin the table names, and any bound
+   that moved.
 
 ## Licensing and provenance
 
@@ -516,6 +522,35 @@ non-commercial.
 ## Phases
 
 Each phase ends with something that can be demonstrated.
+
+**And each phase ends by updating the component table.** README.md opens with
+a table of every upstream component — the 35 modules, what the gateway does
+itself, and the runtime underneath — saying what stands in for it in the tab
+(ported, compiled, converted, external), whether that is done, and how closely
+it has been measured to agree with upstream. It is the to-do list for
+everything below, and it is what somebody reads to decide whether a difference
+they see in the tab is rounding or a degradation, before they decide to use
+this at all. So it is kept true as work lands, not reconstructed at the end:
+
+- A module's work is not finished until its row is updated. A row moves to ◑
+  when the port is checked against a recording or a transcription of
+  upstream, and to ✅ only when an experiment under `verify/` has confirmed it
+  against the running service.
+- A number or phrase goes in the last column only with a page behind it in
+  `docs/equivalence/`, and the cell links to that page.
+  `docs/equivalence/README.md` lists what a page must say: the claims in
+  order, the bound and why it cannot be tighter, the corpus, every allowance
+  counted, the negative test, what was not covered, and how to re-run it.
+- When a measurement changes — a new corpus, a new RDKit, an upstream bump —
+  the page and the cell change in the same commit as the code that changed
+  it. "Upstream bump procedure" ends there too.
+- A component found while reading upstream that is not in the table gets a
+  row before it gets any code. Writing the table already found two the plan
+  had not named: `tree_search/multi_target` and `tree_optimizer`.
+
+The table is maintained by hand for now. The amnesic view's fifth panel is
+meant to be a readout of the verification flow, and when it exists the table
+should be generated from the same source rather than kept beside it.
 
 ### 0. Skeleton — done
 
@@ -881,7 +916,8 @@ radius 2, **without** chirality and without features.
   one: `bkms_metabolic` (free use, enzymatic only) or `pistachio` (free use,
   general) by default, with `reaxys` behind the dataset switch.
 - Exit: each passes its comparison against the upstream service it replaces,
-  on x86_64, through the fermenter.
+  on x86_64, through the fermenter, and its row in README.md's component
+  table carries the measured bound with a page in `docs/equivalence/`.
 
 ### 5. Orchestration: the search itself
 
