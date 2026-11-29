@@ -38,7 +38,7 @@ from ferment.lab import store as shelf
 from pydantic import BaseModel
 
 from askcos_verify import refdata
-from askcos_verify.stages import Broken, Deployed, upstream_up, wait_until_up, work_path
+from askcos_verify.stages import Broken, Seeded, upstream_up, wait_until_up, work_path
 
 
 @dataclasses.dataclass
@@ -51,6 +51,9 @@ class Params:
     # — asking for all three would reuse the comparison's checkpoint instead.
     modules: str = "mongo"
     mongo_url: str = "mongodb://127.0.0.1:27017"
+    # Which seed data the export should be of. The same profile `data push`
+    # sent: a blob is only reference data if somebody can say which data.
+    profile: str = "bkms"
     # Export even when a claim says this data is already on a shelf somewhere.
     again: bool = False
 
@@ -66,7 +69,7 @@ class Refdata(BaseModel):
 
 
 @stage("refdata-{commit}", uses_stack=False, reads=True)
-def refdata_exported(start: Deployed, commit: str, mongo_url: str, again: bool) -> Refdata:
+def refdata_exported(start: Seeded, commit: str, mongo_url: str, again: bool) -> Refdata:
     """Read Mongo, and put its contents on the shelf as one blob.
 
     Not checkpointed: a checkpoint would snapshot the volume to memoise a
@@ -74,6 +77,13 @@ def refdata_exported(start: Deployed, commit: str, mongo_url: str, again: bool) 
     between fermenters while a checkpoint does not. The stage is cheap to
     repeat and cheap to skip, which is the point of reading the inventory
     first.
+
+    `start` is a `Seeded` and not a `Deployed`, which is the whole correctness
+    of this stage. Run 17 took a `Deployed`: restoring that handoff rolled the
+    volume back to the moment the stack came up, *before* the seed, so Mongo
+    held the four documents it had held in October, the shelf found a claim
+    for exactly that inventory, and the run reported success having exported
+    nothing. A flow that needs the data must start from the state that has it.
 
     `start` is never read in the body, and is still the most important
     argument: taking a `Handoff` is how a stage says which workload state it
@@ -122,14 +132,24 @@ def refdata_exported(start: Deployed, commit: str, mongo_url: str, again: bool) 
 
 @experiment()
 def export_refdata(x: FlowExperiment, p: Params) -> dict[str, object]:
-    """Stand Mongo up, export what it holds, and report the blob."""
-    from askcos_verify import stack  # Read the commit the client pushed.
-    from askcos_verify.stages import REPO
+    """Stand Mongo up, seed it if it isn't, export what it holds, report the blob."""
+    from askcos_verify import datasets, stack  # Read the commit the client pushed.
+    from askcos_verify.stages import REPO, present, seed_key, seeded
 
     commit = stack.pushed_commit(REPO)
-    x.note(commit=commit, mongo=p.mongo_url, modules=p.modules)
+    x.note(commit=commit, mongo=p.mongo_url, modules=p.modules, profile=p.profile)
     deployed = upstream_up(commit, tuple(m.strip() for m in p.modules.split(",") if m.strip()))
-    exported = refdata_exported(deployed, commit, p.mongo_url, p.again)
+
+    # The seed stage, not a fresh load: its checkpoint is where the data is,
+    # and naming it here is what keeps the volume from rolling back past it.
+    names = [d.name for d in datasets.wanted(None, p.profile)]
+    found = present(names)
+    key = seed_key(found)
+    x.note(seed_key=key, profile=p.profile)
+    ready = seeded(deployed, key, p.profile, tuple(found), mongo_url=p.mongo_url)
+    x.note(documents=ready.documents, collections=ready.collections)
+
+    exported = refdata_exported(ready, commit, p.mongo_url, p.again)
     x.note(
         ref=exported.ref,
         megabytes=round(exported.bytes / 1e6, 1),

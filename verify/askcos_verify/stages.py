@@ -32,6 +32,9 @@ from askcos_verify import settings
 
 REPO = Path(os.environ.get("ASKCOS_AMNESIC_REPO") or Path.home() / settings.VM_REPO)
 STATE = Path(os.environ.get("FERMENT_STATE") or Path.home() / settings.VM_STATE)
+# The volume: upstream's conda environments, Mongo's data, and the seed files
+# `data push` sends. One snapshot captures all of it (FERMENT.md).
+ASKCOS_STATE = Path(os.environ.get("ASKCOS_AMNESIC_STATE") or Path.home() / "ferment" / "askcos")
 SERVER = f"http://127.0.0.1:{settings.VM_SERVER_PORT}"
 # The module whose answers the comparison is about. Its own port, not the
 # gateway's: `record_templ_rel.py` speaks torchserve's `/predictions/<model>`,
@@ -214,3 +217,125 @@ def wait_until_up(modules: tuple[str, ...], timeout: float = 3600) -> None:
             raise RuntimeError(f"upstream did not come up within {timeout:.0f}s: {states}")
         note(upstream_starting=", ".join(f"{m}={states.get(m)}" for m in waiting))
         time.sleep(20)
+
+
+class Seeded(Handoff):
+    """Mongo holds upstream's reference data, from these files. A workload
+    state, like `Deployed`, and that is the point: a later stage that starts
+    from it gets the *seeded* volume restored.
+
+    Why this exists as a handoff rather than a value. `export_refdata` first
+    started from `Deployed`, and restoring that handoff rolled the volume back
+    to the moment the stack came up — before the seed. Mongo then held the
+    four documents it had held in October, the shelf found a claim for exactly
+    that inventory, and the run reported success having exported nothing. The
+    lesson is in the dependency: a flow that needs the data has to say so by
+    starting from the state that has it.
+    """
+
+    key: str  # the files and their digests, hashed: see `seed_key`
+    profile: str
+    documents: int
+    collections: dict[str, int]
+
+
+def data_root() -> Path:
+    """Where `data push` puts seed files, on the volume."""
+    return ASKCOS_STATE / "data" / "db"
+
+
+def digest_of(path: Path, chunk: int = 1 << 20) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        while block := f.read(chunk):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def present(names: list[str]) -> list[tuple[str, str]]:
+    """The named files that are on this fermenter, with their digests, in the
+    order given — which matters, because the buyables upsert into one another
+    and the order decides whose price survives for a shared compound."""
+    root = data_root()
+    found = []
+    for name in names:
+        path = root / name
+        if not path.exists():
+            raise Broken(
+                f"{name} is not on this fermenter. Send it from the drive first:\n"
+                f"  nix run ./verify# -- data push <fermenter> --profile <profile>"
+            )
+        found.append((name, digest_of(path)))
+    return found
+
+
+def seed_key(files: list[tuple[str, str]]) -> str:
+    """A name for exactly these files with exactly these contents."""
+    import hashlib
+
+    canonical = json.dumps(files, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+
+@stage("seeded-{key}", checkpoint=True, uses_stack=False, reads=True)
+def seeded(
+    start: Deployed,
+    key: str,
+    profile: str,
+    files: tuple[tuple[str, str], ...],
+    mongo_url: str = "mongodb://127.0.0.1:27017",
+    forget_files: bool = True,
+    batch: int = 2_000,
+) -> Seeded:
+    """Load each file into its collection, dropping the collection first.
+
+    `start` is the deployment handoff, unread: what it does is restore the
+    stack this stage needs. `key` and `files` are arguments so the digests are
+    in the fingerprint — the same profile loaded from different bytes is not
+    the same stage.
+
+    The first file of each collection drops it (`seed.plan`), which is what
+    makes the load repeatable.
+    """
+    from pymongo import MongoClient
+
+    from askcos_verify import datasets, seed
+
+    wait_until_up(start.modules)
+    client: MongoClient = MongoClient(mongo_url, serverSelectionTimeoutMS=30_000)
+    client.server_info()  # fail here, with a connection error, not mid-load
+
+    root = data_root()
+    names = [name for name, _ in files]
+    loaded = []
+    for name, drops in seed.plan(names, datasets.BY_NAME):
+        dataset = datasets.BY_NAME[name]
+        note(loading=name, collection=dataset.collection, mode=dataset.mode, drop=drops)
+        result = seed.load(
+            client,
+            root / name,
+            database=dataset.database,
+            collection=dataset.collection,
+            mode=dataset.mode,
+            drop=drops,
+            batch=batch,
+        )
+        note(loaded=name, documents=result.documents, unkeyed=result.unkeyed)
+        loaded.append(result)
+        if forget_files:
+            (root / name).unlink(missing_ok=True)
+
+    collections = {}
+    for dataset in {datasets.BY_NAME[n].collection: datasets.BY_NAME[n] for n in names}.values():
+        collections[f"{dataset.database}.{dataset.collection}"] = client[dataset.database][
+            dataset.collection
+        ].count_documents({})
+    note(collections=json.dumps(collections), forgot_files=forget_files)
+    return Seeded(
+        key=key,
+        profile=profile,
+        documents=sum(r.documents for r in loaded),
+        collections=collections,
+    )

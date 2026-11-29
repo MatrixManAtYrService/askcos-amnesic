@@ -27,9 +27,24 @@ exists.
 
 - Multi-user accounts, sharing, or server-side persistence.
 - Jobs that survive the tab closing.
-- Feature parity with all 35 upstream modules on day one.
-- Model retraining.
 - Safari as a first-class target (see Browser targets).
+- **Model retraining**, and this one decides a lot. Weights, the template
+  sets that go with them, and a buyables catalog are all that a planner
+  needs; the raw reaction corpora (Pistachio, Reaxys, CAS source data) exist
+  to train models and to show literature precedents, so none of them is
+  load-bearing. That removes the largest files and most of the licensing
+  problem at once.
+- CAS-trained models and data, which are not obtainable: in upstream's own
+  `scripts/download_data.sh`, 20 files come down by plain unauthenticated
+  `wget` and exactly two — `reactions.cas.min.json.gz` and
+  `retro.templates.cas.json.gz` — are wrapped in a check for
+  `DROPBOX_LINK_PASSWORD` and sent with a `DROPBOX_ACCESS_TOKEN`. That is the
+  MLPDS membership gate, and there is no route through it.
+
+**Full parity is the destination, not a non-goal.** Everything upstream does
+should eventually run in the tab. What follows is an order of work, and the
+amnesic view shows the unported parts as greyed-out checkboxes so a user can
+see what this build cannot do yet rather than guessing.
 
 ## Architecture
 
@@ -195,6 +210,125 @@ enable would be a comparison of two different systems.
      stronger statement about the Emscripten build than any check available
      before, and the comparator now makes it a hard failure (below).
 
+## What this repository is, and what it becomes
+
+Three things live here at once, and they separate over time.
+
+| | Now | Later |
+|---|---|---|
+| **The validation framework** | `verify/`, `nix/checks/`, the goldens, the fermenter flows | stays here; this is the repo's lasting job |
+| **The rewritten services** | Rust crates in this repo, each its own flake, referenced as flake inputs by relative path | each in its own repository; only the *kind* of reference changes, from `path:./modules/x` to `github:.../x` |
+| **The build and ingest tooling** | — | here: compiles the crates to WASM, assembles the static site, and converts reference data to the Parquet the page reads |
+
+So the intermediate form of askcos2_amnesic is a validation framework that
+also *bundles* the services it validates; the final form is the same
+framework standing independently of them, plus the build that produces the
+site.
+
+**Why crates start in-repo but behind a flake.** A rewrite needs to be
+iterated against the comparison that judges it, and a crate in a sibling
+directory is one `nix build` away rather than a commit, a push and a lock
+bump. Referencing it as a flake input anyway — `path:./modules/<name>` —
+means the day it moves out, the change is one line in `flake.nix` and
+nothing about how it is built, tested or compared moves with it. The
+alternative, a workspace that becomes a flake later, would make that day a
+refactor.
+
+**What the framework is for after the port is done.** Upstream releases, we
+re-run the comparison, and either every claim is confirmed — in which case a
+new askcos2_amnesic is published against that version — or something is
+refuted and the report says which module, which molecule and by how much.
+That loop is the reason the goldens, the lenses and the fermenter exist, and
+it is why the validation framework outlives the rewrites.
+
+## The near-term target: upstream's `retro_minimal`
+
+Upstream ships six module configs. Read against our pin
+(`askcos2-core` c768e56), they are one file with a different boolean block at
+the top: 35 modules in `modules_to_start`, of which
+
+- **`retro_minimal` starts 15**: `retro_template_relevance`,
+  `tree_search_expand_one`, `tree_search_mcts`, `tree_search_retro_star`,
+  `fast_filter`, `scscore`, `value_network`, `pathway_ranker`, `cluster`,
+  `count_analogs`, `pmi_calculator`, `molecular_complexity`,
+  `reaction_classification`, `atom_map_rxnmapper`, `ocsr_molscribe`;
+- **`retro` adds 7**: `retro_augmented_transformer`, `retro_graph2smiles`,
+  `retro_retrosim`, `retro_exact_match`, `retro_template_enumeration`,
+  `atom_map_indigo`, `atom_map_wln`;
+- **`full` adds 13**: the three forward predictors, `context_recommender`,
+  `context_quarc`, `impurity_predictor`, `general_selectivity`,
+  `site_selectivity`, `solubility`, `fastsolv`,
+  `solubility_fusion_cycle`, `descriptors`, `qm_descriptors`.
+
+`retro_minimal` is the target because it is a complete retrosynthesis
+planner *and* it is the set that WASM handles well: feed-forward networks
+over fingerprints, plus search algorithms. Nothing in it decodes a sequence.
+
+What is load-bearing inside it:
+
+| Piece | Why it cannot be skipped |
+|---|---|
+| `retro_template_relevance` + its template set | the one-step model; everything else in the search is scaffolding around it |
+| `tree_search_expand_one`, `tree_search_mcts`, `tree_search_retro_star` | the search itself: algorithm, no data files. Code to port, not data to fetch |
+| buyables | the search's terminating condition. Without a catalog a route never reaches purchasable material — measured here already: with an empty Mongo, increment 5's searches had to be *told* what to stop at |
+| `fast_filter` | prunes implausible steps. Small model, large difference in output quality |
+| `scscore`, `value_network`, `molecular_complexity` | scoring and search guidance. All small |
+| `historian` chemical counts | popularity, used in ranking |
+
+**One finding that constrains the licensing story.**
+`retro_template_relevance` is the only retro model with no USPTO-trained
+variant: its five options in the config are `bkms_metabolic`, `pistachio`,
+`pistachio_ringbreaker`, `reaxys` and `reaxys_biocatalysis`. So at the layer
+that matters most there is no fully-open fallback trained on public data.
+`bkms_metabolic` is free use but enzymatic only; general chemistry means
+Pistachio-trained weights (also free use) or Reaxys (non-commercial, and
+upstream's default). The dataset switch in the amnesic view is what makes
+that a user's choice rather than ours.
+
+## Deferred, in order, with the reason
+
+These are TODOs, not exclusions: each appears in the amnesic view as a
+greyed-out checkbox so the gap is visible.
+
+| Deferred | Why it waits |
+|---|---|
+| `retro_augmented_transformer`, `retro_graph2smiles`, and the three forward predictors | they decode a sequence, so they need beam search (below). Hardest to port, and template relevance already covers one-step retro |
+| `retro_retrosim` | similarity retrieval over the whole reaction corpus: the largest data dependency for the least marginal benefit here |
+| the `reactions.*.json.gz` corpora | only needed to show literature precedents beside a predicted step. A good UI touch, and among the biggest files |
+| `context_recommender` / `context_quarc` | predicts reaction conditions, which is what makes a route actionable. The most tempting omission; treat as the first thing after parity of the search |
+| `solubility`, `fastsolv`, `site_selectivity`, `general_selectivity`, `impurity_predictor`, `descriptors`, `qm_descriptors` | independent tools that share the suite. None feeds the retro search |
+| `ocsr_molscribe` | image-to-structure; wanted for parity, not for a route |
+
+### Why beam search is the dividing line
+
+Template relevance is a classifier: one fingerprint in, one forward pass, a
+distribution over a fixed template list out. One ONNX call per node the
+search expands.
+
+The Transformer and Graph2SMILES models are sequence-to-sequence: the output
+is a SMILES string generated one token at a time, each token conditioned on
+the ones before it. There is no single forward pass. Greedy decoding gives
+one mediocre answer and derails if an early token is wrong, so retrosynthesis
+wants beam search — keep the k best partial sequences, extend each by every
+candidate token, score by cumulative log probability, prune back to k.
+
+Three reasons that is a subproject rather than a step:
+
+- **ONNX export leaves the loop behind.** What exports is the network graph;
+  the beam bookkeeping, length normalisation, EOS handling and deduplication
+  stay in the Python that was not exported. All of it has to be rewritten
+  against encoder/decoder graphs, managing the KV cache as explicit graph
+  inputs and outputs or else recomputing the whole prefix every token.
+- **The arithmetic.** One prediction costs roughly `beam_width ×
+  sequence_length` decoder invocations: an 80-token SMILES at beam 10 is
+  about 800 calls. MCTS calls the one-step model once per expansion,
+  thousands of times per search. Against one call per expansion that is three
+  to four orders of magnitude more compute for the same tree — the difference
+  between a tab that answers and a tab that hangs.
+- **Validity.** A template applied by RDKit either yields a molecule or fails
+  cleanly. A Transformer emits a string that may not parse as SMILES, so
+  validation and retry logic sit on top.
+
 ## Repository layout
 
 Directories marked "planned" do not exist yet. The rest are built; README.md
@@ -211,18 +345,29 @@ nix/
   modules/           Rust crates, native and wasm-bindgen
   data/              planned: json.gz seed files → Parquet, with provenance gating
   frontend/          planned: build of the upstream frontend with the API patch
-modules/             one Rust crate per module, plus shared crates
+modules/             one Rust crate per rewritten module, each with its own
+                     flake, referenced by the top-level flake as
+                     `path:./modules/<name>`. See "What this repository is":
+                     they move to their own repositories later, and only the
+                     kind of reference changes
 corpus/              test inputs per module
 golden/              recorded upstream answers, committed
 interfaces/          the written contract per module, checked against upstream
-web/                 planned: API adapter, job runner, cache, session state, telemetry
+web/                 planned: the two views, API adapter, job runner, cache,
+                     session state, dataset registry, debug recorder, telemetry
 verify/              the verification flow, with a flake of its own: both stacks
                      on a Linux box under ferment, compared (FERMENT.md)
 ```
 
-`verify/` is deliberately outside everything else: its own flake, its own lock,
-no mention in the top-level one, so nobody who wants askcos in a tab has to
-know what ferment is.
+Two directories are deliberately at arm's length from the rest:
+
+- **`verify/`** has its own flake and lock and is not mentioned in the
+  top-level one, so nobody who wants askcos in a tab has to know what ferment
+  is — and `nix flake check` never evaluates it.
+- **`modules/<name>`** each have their own flake, so a crate is built,
+  tested and compared exactly as it will be once it lives in its own
+  repository. The top-level flake names them by relative path today and by
+  URL later; nothing else about them changes.
 
 ## Equivalence testing
 
