@@ -237,6 +237,10 @@ class Seeded(Handoff):
     profile: str
     documents: int
     collections: dict[str, int]
+    # What was running when the data was loaded. Carried because a stage that
+    # starts from this state still has to wait for the services to answer,
+    # and it should not have to be told separately which ones.
+    modules: tuple[str, ...]
 
 
 def data_root() -> Path:
@@ -338,4 +342,5 @@ def seeded(
         profile=profile,
         documents=sum(r.documents for r in loaded),
         collections=collections,
+        modules=start.modules,
     )
