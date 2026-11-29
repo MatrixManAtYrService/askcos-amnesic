@@ -193,3 +193,27 @@ class FixedExpander:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Serve the table until interrupted: `python -m askcos_verify.expander`.
+
+    For a person poking at a standing stack by hand, which is how the first
+    one of these was debugged — the gateway rejected the search's default
+    model name before ever calling the expander, and finding that out needed
+    one request against a stack with the table already listening.
+    """
+    import argparse
+    import signal
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=9399, help="where to listen (0: any free port)")
+    args = parser.parse_args(argv)
+    with FixedExpander(port=args.port) as fake:
+        print(f"the table is at {fake.url} ({len(fake.table)} molecules)", flush=True)
+        signal.pause()
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

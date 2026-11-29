@@ -76,6 +76,12 @@ class Params:
 
     target: str = "CC(=O)Oc1ccccc1C(=O)O"  # aspirin, the table's own target
     modules: str = "mongo,gateway,mcts"
+    # The gateway checks the one-step model's name against what this working
+    # set serves (`available_model_names`), before it forwards anything. The
+    # table ignores the name, but a request that fails that check never
+    # reaches the table: MCTS's own default is `reaxys`, which this stack does
+    # not serve, and what comes back is a tree with one node and no error.
+    model: str = "bkms_metabolic"
     max_iterations: int = 25
     # Far past what the table can take: the point is that the iteration bound
     # is what stops the search. If the clock ever wins here, the recording
@@ -121,6 +127,9 @@ def _request(p: Params) -> dict[str, object]:
     return {
         "smiles": p.target,
         "expand_one_options": {
+            "retro_backend_options": [
+                {"retro_backend": "template_relevance", "retro_model_name": p.model}
+            ],
             # The table ignores filtering and atom mapping; saying so keeps the
             # gateway from needing fast_filter or rxnmapper to be up.
             "use_fast_filter": False,
@@ -239,11 +248,13 @@ def _ask_mcts(port: int, body: dict[str, object], timeout: float = 3600) -> dict
             answered = json.loads(response.read())
     except urllib.error.HTTPError as exc:
         raise Broken(f"the gateway refused the search: {exc.code} {exc.read()[:800]!r}") from exc
-    if answered.get("status") not in (None, "SUCCESS"):
-        raise Broken(f"upstream's search failed: {str(answered.get('error'))[:800]}")
-    if not (answered.get("results") or {}).get("uds"):
+    if answered.get("status_code") not in (None, 200):
+        raise Broken(f"upstream's search failed: {json.dumps(answered)[:800]}")
+    # The gateway wraps the module's answer: `result`, singular.
+    result = answered.get("result") or {}
+    if not result.get("uds"):
         raise Broken(f"no tree in the answer: {json.dumps(answered)[:800]}")
-    return answered
+    return result
 
 
 def restart_gateway(modules: tuple[str, ...]) -> None:
@@ -277,6 +288,7 @@ def tree_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     x.note(
         commit=commit,
         target=p.target,
+        model=p.model,
         modules=", ".join(modules),
         max_iterations=p.max_iterations,
         arch=arch(),

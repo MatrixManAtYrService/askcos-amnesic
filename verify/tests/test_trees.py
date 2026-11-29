@@ -20,40 +20,45 @@ OPTIONS = trees.Options(
 
 
 def response(*, iterations: int = 5, score: float = 0.9, build_time: float = 12.5) -> dict:
+    """What the gateway's `result` holds: the payload, not the envelope.
+
+    The gateway answers `{"status_code", "message", "result"}` and the module
+    answers `{"status", "error", "results"}`; `from_response` takes what is
+    inside either, so the caller is the one that knows which door it came
+    through.
+    """
     return {
-        "results": {
-            "stats": {
-                "total_iterations": iterations,
-                "total_chemicals": 3,
-                "total_reactions": 1,
-                "total_templates": 1,
-                "total_paths": 1,
-                "build_time": build_time,
-                "path_time": 0.4,
-                "first_path_time": 1.0,
-            },
-            "uds": {
-                "node_dict": {
-                    TARGET: {"smiles": TARGET, "expanded": True, "done": False, "terminal": False},
-                    "CC(=O)O": {"smiles": "CC(=O)O", "terminal": True, "expanded": False, "done": True},
-                    REACTION: {
-                        "smiles": REACTION,
-                        "rxn_score_from_model": score,
-                        "plausibility": 0.8,
-                        "expanded": False,
-                        "done": False,
-                    },
+        "stats": {
+            "total_iterations": iterations,
+            "total_chemicals": 3,
+            "total_reactions": 1,
+            "total_templates": 1,
+            "total_paths": 1,
+            "build_time": build_time,
+            "path_time": 0.4,
+            "first_path_time": 1.0,
+        },
+        "uds": {
+            "node_dict": {
+                TARGET: {"smiles": TARGET, "expanded": True, "done": False, "terminal": False},
+                "CC(=O)O": {"smiles": "CC(=O)O", "terminal": True, "expanded": False, "done": True},
+                REACTION: {
+                    "smiles": REACTION,
+                    "rxn_score_from_model": score,
+                    "plausibility": 0.8,
+                    "expanded": False,
+                    "done": False,
                 },
-                "graph": [
-                    {"source": TARGET, "target": REACTION},
-                    {"source": REACTION, "target": "CC(=O)O"},
-                ],
-                # Fresh per run, which is the whole reason routes are recorded
-                # by SMILES rather than by these.
-                "uuid2smiles": {"u1": TARGET, "u2": REACTION, "u3": "CC(=O)O"},
-                "pathways": [[{"source": "u1", "target": "u2"}, {"source": "u2", "target": "u3"}]],
             },
-        }
+            "graph": [
+                {"source": TARGET, "target": REACTION},
+                {"source": REACTION, "target": "CC(=O)O"},
+            ],
+            # Fresh per run, which is the whole reason routes are recorded by
+            # SMILES rather than by these.
+            "uuid2smiles": {"u1": TARGET, "u2": REACTION, "u3": "CC(=O)O"},
+            "pathways": [[{"source": "u1", "target": "u2"}, {"source": "u2", "target": "u3"}]],
+        },
     }
 
 
@@ -80,8 +85,8 @@ def test_the_same_search_twice_agrees_through_every_lens() -> None:
 def test_routes_are_recorded_by_reaction_not_by_the_uuids_of_the_run() -> None:
     before = recording()
     moved = response()
-    moved["results"]["uds"]["uuid2smiles"] = {"z9": TARGET, "z8": REACTION, "z7": "CC(=O)O"}
-    moved["results"]["uds"]["pathways"] = [
+    moved["uds"]["uuid2smiles"] = {"z9": TARGET, "z8": REACTION, "z7": "CC(=O)O"}
+    moved["uds"]["pathways"] = [
         [{"source": "z9", "target": "z8"}, {"source": "z8", "target": "z7"}]
     ]
     after = trees.from_response(
@@ -93,7 +98,7 @@ def test_routes_are_recorded_by_reaction_not_by_the_uuids_of_the_run() -> None:
 
 def test_a_different_graph_is_refused() -> None:
     changed = response()
-    changed["results"]["uds"]["graph"] = [{"source": TARGET, "target": REACTION}]  # the leaf detached
+    changed["uds"]["graph"] = [{"source": TARGET, "target": REACTION}]  # the leaf detached
     other = trees.from_response(
         changed, arm="broken", target=TARGET, options=OPTIONS, expansions=[TARGET, "CC(=O)O"]
     )
@@ -122,7 +127,7 @@ def test_a_search_the_clock_stopped_says_so() -> None:
     # One short of it, with a chemical left unexpanded and not terminal, is a
     # run that still had work to do when something else ended it.
     short = response(iterations=2)
-    short["results"]["uds"]["node_dict"][TARGET]["expanded"] = False
+    short["uds"]["node_dict"][TARGET]["expanded"] = False
     cut = trees.from_response(
         short, arm="rushed", target=TARGET, options=OPTIONS, expansions=[TARGET]
     )

@@ -137,17 +137,18 @@ def read(path: Path | str) -> Recording:
 
 
 def from_response(
-    response: dict[str, Any], *, arm: str, target: str, options: Options, expansions: list[str]
+    result: dict[str, Any], *, arm: str, target: str, options: Options, expansions: list[str]
 ) -> Recording:
-    """Turn what the gateway answered into a recording.
+    """Turn the search's result into a recording.
 
-    The shape is upstream's: `results.uds` holds `node_dict` (by SMILES),
-    `graph` (links, by SMILES), `pathways` (links, by UUID) and `uuid2smiles`;
-    `results.stats` holds the counts. A missing piece raises rather than
-    recording a tree with holes in it.
+    `result` is the payload itself, not the envelope around it: the gateway
+    answers `{"status_code", "message", "result"}` and the module answers
+    `{"status", "error", "results"}`, so the caller unwraps and this takes
+    what is inside. It holds `uds` — `node_dict` (by SMILES), `graph` (links,
+    by SMILES), `pathways` (links, by UUID) and `uuid2smiles` — and `stats`.
+    A missing piece raises rather than recording a tree with holes in it.
     """
-    results = response["results"]
-    uds, raw_stats = results["uds"], results["stats"]
+    uds, raw_stats = result["uds"], result["stats"]
     nodes = [
         Node(
             smiles=smiles,
