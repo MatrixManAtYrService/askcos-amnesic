@@ -213,7 +213,7 @@ Each one ends somewhere useful, and only the third needs the amd64 box.
 | 1b ✅ | askcos on it: recipes for mongo, the gateway and the six modules, the `provisioned`/`seeded`/`warm` stages, a `/gateway` proxy | the board shows the stack up and one retro request answers through the proxy. This is "setup and teardown of askcos, automated" on its own. Needs x86_64, so it needs the box |
 | 2 ✅ | The candidate on the same fermenter: the page's server, a headless Chromium runner, the digest as a lens | the `Tab` arm answers the whole corpus with nobody attached |
 | 3 ✅ | The first experiment: `templ_rel_matches`, arms `upstream` and `tab`, claiming `Same(ModelInput)` and `Same(Answers)` with the cumulative-probability cut applied first. The `node` arm and the seven negative arms are not built: the negative is a self-check over the committed recording, which costs milliseconds and runs first | the attribution gap PLAN.md defers is closed: the reference is upstream's own `rdchiral_cpp`, not pure-Python rdchiral |
-| 4 ◑ | `export_refdata`, and the blob on the shelf | both arms start from one blob, and phase 3 has a reproducible input. **The mechanism is built and verified; the data to put in it is not there yet** — see below. The `seeded` stage that loads a blob back belongs to the first flow that needs it |
+| 4 ✅ | `data fetch`/`data push`/`seed_mongo`/`export_refdata`: upstream's seed data from the drive into Mongo and onto the shelf | both arms can start from one blob, and phase 3 has a reproducible input. **Done: 775,812 documents, 46.5 MB, `sha256:1ada60c0…`** |
 | 5 ◑ | `tree_search_matches`, with the fake expander | phase 5's exit criterion is an experiment, not a judgement call. **The experiment is built, runs on the box and confirms** — of upstream against itself, because the port has no tree search yet. Its arm is named and empty, not faked |
 
 **Increment 5's memory worry mostly dissolved, 2026-11-29.** It was expected
@@ -423,39 +423,54 @@ Six things the box taught that a Mac could not:
   which waits on the change being pushed to
   [ferment](https://github.com/MatrixManAtYrService/ferment).
 
-## The reference data: the shelf works, the data isn't there
+## The reference data: done, 775,812 documents on the shelf
 
-Done as far as it can be, 2026-11-29. `verify/experiments/export_refdata.py`
-stands Mongo up, reads what it holds, and puts it on the shelf as one
-content-addressed blob, with a claim keyed on the collections and their counts
-so a second run — here or on another fermenter — finds the ref instead of
-dumping again. Run 8 did exactly that in 44 seconds.
+**Closed 2026-11-29.** The chain works end to end, and the blob increment 4
+exists for is real:
 
-**And the blob was 943 bytes.** Three collections, 18 documents:
-`askcos.configs` (3), `askcos.users` (1) and `logs.api_calls` (14). This
-fermenter's Mongo has never held upstream's reference data — the README has
-said all along that Mongo starts empty and that everything except buyable
-lookups works without seeding, and template relevance in particular takes its
-templates from the weights, not from Mongo. So the comparison above is
-unaffected, and increment 4's purpose is not yet served: a blob of the
-gateway's own configuration is not something both arms start from.
+```
+ref     sha256:1ada60c0845f4c175029973c089862c243fd8f9645cfa7fab3a1fefca079411b
+size    46.5 MB
+docs    775,812
+```
 
-Two things follow, one fixed and one for a waking decision.
+| Step | What it does | Where |
+|---|---|---|
+| `data fetch` | upstream's 20 seed files to the drive, digests recorded | the laptop |
+| `data push` | streams them into a fermenter, refusing any whose digest changed in transit | laptop → VM |
+| `seed_mongo` | loads each into its collection with pymongo, dropping the collection before its first file | the VM, checkpointed |
+| `export_refdata` | reads what Mongo holds, puts it on the shelf as one blob with a claim | the VM's shelf |
 
-- **Fixed.** Fourteen of those eighteen documents were `logs.api_calls`, the
-  gateway's record of requests the comparison itself had made. Exporting them
-  would have made the same data key differently after every run, so `logs`
-  joins Mongo's own `admin`, `config` and `local` in the skip list. Reference
-  data cannot include a record of who read it.
-- **Resolved, 2026-11-29: the data is on the drive now.** Seeding Mongo was
-  held for a decision about gigabytes through the attach. It turned out not to
-  be gigabytes: upstream's twenty seed files come to **776 MB**, because the
-  weights are not among them. They are fetched to the laptop's stash
-  (`askcos_verify/datasets.py`, and "The drive" below) rather than to the
-  fermenter, so a blank fermenter costs a copy instead of a download, and the
-  download happened once. What remains is the `seeded` stage that loads a file
-  into Mongo with pymongo, and then `export_refdata` has something worth
-  exporting.
+Loaded: 739,719 buyables across four catalogs, 15,309 reactions, 12,796
+chemicals, 7,984 retro templates — 780,269 documents, of which the export
+counts 775,812. The ~4,500 difference is the buyables upserting into one
+another: compounds two catalogs both list collapse on their shared `_id`,
+which is upstream's intent (`deploy.sh` upserts three catalogs into the first
+one's collection) and not loss.
+
+**The fault worth remembering, because it reported success.** The first
+export against the seeded box (run 17) exported *nothing* and said it had
+worked. `export_refdata` started from the `Deployed` handoff, so flow
+restored the checkpoint `upstream_up` had taken — before the seed — and Mongo
+was back to the four documents it had held in October. The inventory key
+matched the claim from run 9, the shelf said "already exported", and the
+report looked like a cheap no-op.
+
+Three things in that:
+
+- **A `Handoff` argument is a dependency, and the wrong one is silent.**
+  Restoring a state is not only "bring the services up": it rolls the volume
+  back, discarding whatever a later stage put there. `seeded` is now a
+  `Seeded` handoff in `stages.py`, shared by both experiments, and
+  `refdata_exported` starts from it. A flow that needs the data says so by
+  starting from the state that has it.
+- **The checkpoint tree was right the whole time.** Checkpoint 25
+  (`seeded-b6c51d73...`) still held all 780,269 documents while HEAD sat at
+  24. Nothing was lost; the flow asked for the wrong branch.
+- **Memoisation can hide a mistake.** The shelf's claim lookup is what made
+  the failure quiet: it is keyed on the inventory, the inventory was
+  genuinely those four documents, and the reuse was correct. A cache that
+  answers correctly about the wrong state still answers.
 
 ## Tree search: the same tree twice, with the model replaced by a table
 
