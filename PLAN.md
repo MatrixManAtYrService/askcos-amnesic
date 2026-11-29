@@ -128,6 +128,16 @@ Each has a control in the amnesic view: save or load a session, save or load a
 cache, clear all or part of the cached results, start or stop recording, and
 enable or disable a dataset.
 
+**A fifth panel shows what this build can and cannot do.** Upstream has 35
+modules; the near-term target is the 15 of `retro_minimal`. The rest appear
+as greyed-out checkboxes, named, with a word on why — "needs beam search",
+"needs the reaction corpus", "not ported yet". That is the same mechanism as
+the restricted dataset tier and the same reason: somebody comparing this to
+upstream, or to a published figure, should be able to see the gap rather than
+infer it from a worse answer. A checkbox goes live when its module's
+comparison passes, so the panel is a readout of the verification flow rather
+than a hand-maintained list.
+
 **Clearing is per-part, not all-or-nothing.** "Clear the cache" is the wrong
 granularity for the thing people actually hit: one module's answers look wrong
 after an upstream bump, and the rest of a rehearsed demo should survive
@@ -794,31 +804,60 @@ compares the two — so what is missing is the runner, not the method.
 
 ### 3. Reference data
 
+What a planner needs and nothing more, because nothing is being retrained:
+the template sets that go with the weights, a buyables catalog, and the
+historian's counts.
+
 - Build step: seed `json.gz` → Parquet with a provenance column, sorted by
-  lookup key.
-- Lookup API for buyables, chemicals (historian), retro templates, reactions.
-  All lookups batched; buyables loaded whole into memory.
+  lookup key. The source is the stash on the drive, not a fetch
+  (`verify/askcos_verify/datasets.py`), so the build is reproducible without
+  the internet and every row's tier is known before it is written.
+- Lookup API for buyables, chemicals (historian) and retro templates. All
+  lookups batched; buyables held whole in memory.
+- **Not** the `reactions.*` corpora: they display literature precedents and
+  feed `retro_retrosim`, both deferred, and they are among the largest files.
 - Choose row-group size by measurement. General guidance is 10 to 50 MB for
   scans; point lookups may want smaller. The failure mode to avoid is many
   serial range requests per query.
-- Exit: lookups match Mongo for the corpus; sizes, request counts and
-  latencies recorded.
+- Exit: lookups match Mongo for the corpus, measured against the fermenter's
+  own seeded Mongo (`verify/experiments/seed_mongo.py`, which loads the same
+  files the Parquet is built from); sizes, request counts and latencies
+  recorded.
 
-### 4. Leaf modules
+### 4. The leaf models of `retro_minimal`
 
-- scscore, fast filter, template relevance (all bundled template sets),
-  rxnmapper.
-- ONNX conversion derivations for each: unpack `.mar` archives and export the
-  underlying network; `tf2onnx` for the TensorFlow 2.7 model; pin an older
-  opset where operator coverage is uncertain.
-- Exit: all four pass their comparisons.
+Every model in the target set is a feed-forward network over fingerprints or
+descriptors, which is why this phase is tractable and why the sequence
+models are not here.
 
-### 5. Orchestration
+- `retro_template_relevance` (the one-step model), `fast_filter`, `scscore`,
+  `value_network`, `molecular_complexity`, `atom_map_rxnmapper`.
+- ONNX conversion derivations for each: unpack the `.mar` archives and export
+  the underlying network; `tf2onnx` for the TensorFlow 2.7 model; pin an
+  older opset where operator coverage is uncertain.
+- Template relevance ships five template sets and no USPTO-trained variant,
+  so which one a build defaults to is a licensing decision, not a technical
+  one: `bkms_metabolic` (free use, enzymatic only) or `pistachio` (free use,
+  general) by default, with `reaxys` behind the dataset switch.
+- Exit: each passes its comparison against the upstream service it replaces,
+  on x86_64, through the fermenter.
 
-- expand-one, MCTS, and the gateway logic they rely on (retro controller,
-  pricer, banned lists).
+### 5. Orchestration: the search itself
+
+- `tree_search_expand_one`, `tree_search_mcts`, `tree_search_retro_star`, and
+  the gateway logic they lean on: the retro controller, the pricer, banned
+  lists, `pathway_ranker`, `cluster`, `count_analogs`, `pmi_calculator`,
+  `reaction_classification`.
+- No data files of their own: this is algorithm to port, and the one external
+  thing it needs is the buyables catalog, without which a search never
+  reaches purchasable material.
 - Job runner and session-state store.
-- Exit: a full tree search runs in a tab with no network after page load.
+- The comparison for this exists already and runs on the box
+  (`verify/experiments/tree_search_matches.py`): upstream's MCTS against a
+  fixed expander, so a difference is the search's rather than the model's,
+  and the port's arm plugs into claims that are already written.
+- Exit: a full tree search runs in a tab with no network after page load, and
+  `tree_search_matches` confirms it against upstream over the same corpus.
 
 ### 6. UI, cache, telemetry
 
@@ -883,24 +922,48 @@ that only exists once the clone can make some.
 - Exit: a second laptop on the LAN, in Chrome, runs a cold search and a
   cached one with the internet unplugged.
 
-### 8. Remaining modules
+### 8. The rest of parity
 
-In rough order of difficulty:
+Everything the `retro` and `full` configs add, in rough order of difficulty.
+Each lands as a greyed checkbox turning into a live one in the amnesic view,
+and each gets its comparison before it gets its checkbox.
 
-1. Algorithms with no model: Retro*, cluster, exact match, template
-   enumeration, molecular complexity, PMI calculator, descriptors, count
-   analogs, impurity predictor.
-2. Small fingerprint networks: value network, reaction classification, context
-   recommender, solubility.
-3. Graph networks: WLN mapper and forward predictor, site and general
-   selectivity, QM descriptors, chemprop-based modules. Whether chemprop's
-   message-passing operations export to a browser-runnable ONNX graph is
-   unverified.
-4. Sequence generators: augmented transformers, Graph2SMILES, MolScribe. Beam
-   search must be implemented over the decoder session unless the chosen
-   library is confirmed to include it.
+1. **Algorithms with no model**: `retro_exact_match`,
+   `retro_template_enumeration`, `impurity_predictor`, and the remaining
+   calculators. Cheapest, because there is nothing to convert.
+2. **Small fingerprint networks**: `context_recommender` / `context_quarc`,
+   `solubility` / `fastsolv`, `descriptors`. `context_recommender` is the
+   first of these worth doing: it predicts reaction conditions, which is what
+   turns a route into something a chemist can run.
+3. **Graph networks**: `atom_map_wln`, `forward_wldn5`, `site_selectivity`,
+   `general_selectivity`, `qm_descriptors`, and the chemprop-based modules.
+   Whether chemprop's message passing exports to a browser-runnable ONNX
+   graph is unverified, and is the gate on this group.
+4. **Similarity retrieval**: `retro_retrosim`, which needs the reaction
+   corpus. A data decision as much as a code one — the corpus is the biggest
+   thing we would have to host, and "Deferred" says why it waits.
+5. **Sequence generators**: `retro_augmented_transformer`,
+   `retro_graph2smiles`, the two forward transformers, and
+   `ocsr_molscribe`. Beam search over the decoder session, with a KV cache
+   managed as explicit graph inputs — see "Why beam search is the dividing
+   line". Last on purpose, and a subproject rather than a step.
 
-Unported modules stay reachable as remote calls until their comparison passes.
+Unported modules stay reachable as remote calls until their comparison
+passes, and appear in the amnesic view as unavailable rather than missing.
+
+### 9. Separating the framework from the rewrites
+
+The step that makes this repo its final self ("What this repository is"):
+
+- Each crate in `modules/` moves to its own repository, and the top-level
+  flake's input changes from `path:./modules/<name>` to a URL. Nothing about
+  how it is built, tested or compared changes.
+- What stays: the goldens, the lenses, `nix/checks`, the fermenter flows, the
+  build that assembles the site, and the ingest that turns reference data
+  into Parquet.
+- Exit: `nix flake check` on a clean checkout of this repo validates a set of
+  modules it does not contain, and an upstream bump is a lock bump plus a
+  comparison run.
 
 ## Sources of the facts below
 
