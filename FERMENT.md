@@ -196,7 +196,7 @@ never evaluates it: the verification flow is its own flake, entered on purpose
 line that it exists and points here.
 
 Packaged with **nix, not uv**: this repo builds everything else that way, the
-VM gets its closure from the drive's `cache/nix` instead of PyPI, and ferment
+VM gets its closure from the box's own `cache/nix` instead of PyPI, and ferment
 comes from `github:MatrixManAtYrService/ferment`, pinned in
 `verify/flake.lock`. That drops most of what makes the worked consumer's
 `vm/bootstrap.sh` long (Maven, a corp index, relays, monitoring): what's left
@@ -208,7 +208,7 @@ Each one ends somewhere useful, and only the third needs the amd64 box.
 
 | # | What | Done when |
 |---|---|---|
-| 0 ✅ | Prerequisites: a host entry of my own, the drive mounted, upstream mirrored | `fermenter create` has somewhere to put a VM, and `outbound` lists what nix asks for. Done except the drive, which isn't attached yet |
+| 0 ✅ | Prerequisites: a host entry of my own, a nix cache on the box, upstream mirrored | `fermenter create` has somewhere to put a VM, and `outbound` lists what nix asks for. The drive turned out to belong on the laptop, not the box: see "The drive" below |
 | 1a ✅ | The thin consumer, without askcos in it: settings, server (ferment's app + experiments + blobs), `vm/bootstrap.sh`, a CLI with create/deploy/attach/rm/experiment | `create` gives a VM whose board the CLI shows, and an experiment that does nothing runs on it and reports. Exercisable on any Lima host, including a Mac |
 | 1b ✅ | askcos on it: recipes for mongo, the gateway and the six modules, the `provisioned`/`seeded`/`warm` stages, a `/gateway` proxy | the board shows the stack up and one retro request answers through the proxy. This is "setup and teardown of askcos, automated" on its own. Needs x86_64, so it needs the box |
 | 2 ✅ | The candidate on the same fermenter: the page's server, a headless Chromium runner, the digest as a lens | the `Tab` arm answers the whole corpus with nobody attached |
@@ -447,13 +447,15 @@ Two things follow, one fixed and one for a waking decision.
   would have made the same data key differently after every run, so `logs`
   joins Mongo's own `admin`, `config` and `local` in the skip list. Reference
   data cannot include a record of who read it.
-- **For a decision.** Seeding Mongo means fetching upstream's data archive
-  (buyables, the retro template sets, the historian) through the attach's
-  proxy — gigabytes, and a choice about which of it this comparison actually
-  needs. That belongs to someone who can watch the download and say what is
-  worth keeping on the shelf. Once it is there, `export_refdata` already turns
-  it into a ref, and the mechanism has been exercised end to end on real data,
-  small as that data was.
+- **Resolved, 2026-11-29: the data is on the drive now.** Seeding Mongo was
+  held for a decision about gigabytes through the attach. It turned out not to
+  be gigabytes: upstream's twenty seed files come to **776 MB**, because the
+  weights are not among them. They are fetched to the laptop's stash
+  (`askcos_verify/datasets.py`, and "The drive" below) rather than to the
+  fermenter, so a blank fermenter costs a copy instead of a download, and the
+  download happened once. What remains is the `seeded` stage that loads a file
+  into Mongo with pymongo, and then `export_refdata` has something worth
+  exporting.
 
 ## Tree search: the same tree twice, with the model replaced by a table
 
@@ -612,8 +614,10 @@ ways to get capacity, the first is recommended:
 (`amd64-askcos`) is in `~/.config/ferment/config.toml` on the `matt` account,
 with `lima_home = /home/ferment/lima-askcos` and 16 CPUs / 48 GiB / 300 GiB.
 `cache_root` is on the internal NVMe (`~/.local/share/ferment/cache-askcos`),
-not the USB drive, because no USB disk is attached to the box yet; move it when
-one is. Stopping `skillet-workload` took a forced kill after QEMU ignored the
+and stays there: a cache is a Lima host directory, the Lima host is the box,
+and the drive is attached to the laptop (see "The drive" below). The cache is
+a nix mirror and other things nix can make again, so losing it with the box
+costs a download and nothing else. Stopping `skillet-workload` took a forced kill after QEMU ignored the
 power button for three minutes — expected with a 64 GiB guest, and its disks and
 checkpoints are intact, but worth knowing before restarting it.
 
@@ -639,7 +643,7 @@ checkpoints are intact, but worth knowing before restarting it.
    host = "ferment@192.168.90.13"
    limactl = "/home/ferment/.local/share/ferment/lima/bin/limactl"
    lima_home = "/home/ferment/lima-askcos"          # VM disks: the internal NVMe (~478 GiB free on /)
-   cache_root = "/srv/ferment-askcos/cache"          # caches: the USB drive (below)
+   cache_root = "~/.local/share/ferment/cache-askcos" # nix mirror etc: the box's own NVMe
    cpus = 20          # one VM: real clock, no split (see the decisions above)
    memory_gib = 56
    disk_gib = 300
@@ -791,71 +795,101 @@ experiment for this repo:
    `deploy()` refuse a non-x86_64 fermenter with
    `ferment.lab.outcome.NeedsChange` (`docs/wiki/needs-and-requirements.md`).
 
-## The USB drive
+## The drive, and why fermenters are disposable
 
-The user is attaching a 1 TB USB drive to the amd64 box for this work. The
-goal: **this repo plus that drive hold everything needed to resume without
-fetching from the internet.** That way nothing depends on a fermenter's VM
-disk surviving, unlike the billing work, which relies on skillet's checkpoints.
+**Corrected 2026-11-29.** An earlier draft of this document said the 1 TB USB
+drive would be attached to the amd64 box, and planned ext4, an fstab entry and
+a ferment cache on it. That was wrong in the way that matters: it made a
+fermenter's disk somewhere data lived, so deleting a VM would have lost work.
 
-### How ferment uses a drive
+The drive attaches to **the laptop**, at `/Volumes/Extreme`. The rule that
+follows:
 
-A Lima host directory becomes a *cache*. It's mounted writable into the
-control VM at `/mnt/ferment-cache/<name>` and kept when the VM goes away.
-Each cache lives at `cache_root/<name>` on the host, unless `cache_locations`
-names another directory for it (`ferment/vm/lima.py`, `ferment/vm/base.py`).
-ferment itself uses these names:
+> A fermenter is working memory. Code comes from this repo, software from nix,
+> weights from `nix/weights`, and everything else that has to survive a
+> session lives on the drive. Deleting a fermenter and making another one
+> should cost minutes of copying, never another download.
 
-| Cache | Holds | Used by |
-|---|---|---|
-| `nix` | a signed binary cache for the VMs' software | deploy (so a new fermenter's closures come from the drive, not cache.nixos.org) |
-| `data` | data fragments by sha256, and dataset manifests | `ferment.data`, `ferment.server.data` (`data_root`) |
-| `shelf` | long-term objects: `store/` (blobs and claims, `ferment.blobs`), `snapshots/` (checkpoints archived as streams, deltas relative to their parent), `datasets/`, `results/` | `ferment.shelf`, `ferment.lab.store.local()` (which prefers `shelf/store` when there's a shelf) |
+`askcos_verify/datasets.py` is that store — the *stash*. It is deliberately
+not a ferment shelf: a shelf is a Lima host directory mounted into the VM, and
+the host that runs these VMs is the amd64 box, not the machine holding the
+disk. What it borrows from ferment's shelf, and from
+`skills-ebb-ferment/docs/sync-data.md`, is the shape: keys, the data, and a
+little JSON beside each saying where it came from.
 
-`maven` is the billing stack's and does nothing here.
-
-### Preparing it (on the amd64 box, needs sudo, and the user's go-ahead)
-
-The box's other data drives are ext4, mounted by label with `nofail`, owned by
-`ferment`. Do the same:
-
-```bash
-lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,TRAN,MODEL   # find the USB disk: TRAN=usb
-# DESTRUCTIVE, and only on the disk you just identified. nvme0/1/2 are the system and the billing drives.
-sudo mkfs.ext4 -L ferment-askcos /dev/sdX
-sudo mkdir -p /srv/ferment-askcos
-echo 'LABEL=ferment-askcos /srv/ferment-askcos ext4 defaults,noatime,nofail 0 2' | sudo tee -a /etc/fstab
-sudo mount /srv/ferment-askcos && sudo chown ferment:ferment /srv/ferment-askcos
-mkdir -p /srv/ferment-askcos/{cache/nix,cache/data,cache/maven,shelf,mirrors}
+```
+nix run ./verify# -- data ls                  # what upstream publishes, and what we hold
+nix run ./verify# -- data fetch --profile all # download once, to the drive
+nix run ./verify# -- data ls --verify         # re-read every file and check its sha256
 ```
 
-`nofail` lets the box boot without the drive. A fermenter whose cache
-location is missing then gets an empty directory instead, so check the mount
-before creating or starting one.
+`$ASKCOS_STASH` names another place. With the drive detached, every command
+says so instead of quietly creating an empty stash under a dead mount point
+and re-downloading 776 MB.
 
-If the drive is a spinning disk, keep VM disks off it (as in the host entry
-above). Caches and blobs are fine on it. If it's an SSD you could put
-`lima_home` there too, but the internal NVMe has room.
+### What is on it, and what that costs
 
-### What goes on it
+Upstream's `scripts/download_data.sh` fetches twenty files from Dropbox,
+**776 MB in total** — small, because the weights are not among them. The
+manifest records each file's size, the Mongo collection it seeds and whether
+`deploy.sh` inserts or upserts it, because how a file is loaded is part of
+what it is: the four buyables files are upserted into one collection in a
+fixed order, and loading them differently gives a different database.
 
-Everything the repo doesn't hold that a resume would otherwise download:
+| Profile | Files | Size | What for |
+|---|---|---|---|
+| `bkms` (default) | 7 | 47 MB | what this repo's comparison needs: the free enzymatic set, plus the buyables |
+| `open` | 11 | 241 MB | everything redistributable |
+| `all` | 20 | 776 MB | the lot, as upstream's own script fetches it |
 
-| What | Where on the drive | How it gets there |
-|---|---|---|
-| The VMs' Nix closures, and this repo's derivations (RDKit WASM builds, ONNX conversions, upstream module envs if built as Nix) | `cache/nix` | deploy populates it, and builds on the control VM push to it |
-| Upstream source at its pins (askcos2_core, the module repos, the Vue frontend) | `mirrors/` as bare git repos, and through ferment's source bundles | mirror once while online. Pins live in `flake.lock` |
-| Model weights and template files (the Dropbox downloads) | `shelf/store` as blobs (`ferment.lab.store.keep`), named by sha256 | one fetch step, then flow fields typed `Ref` with a `Blob` requirement |
-| Mongo's seeded collections (buyables, templates, ...) | `shelf/store` as one export blob per collection set | export once from a seeded reference stack, then load from the blob in a stage keyed by the loader's own stack (`docs/wiki/stages.md`) |
-| conda and pip downloads, if the modules stay conda-resolved | `cache/data/conda`, `cache/data/pip` (pkgs dirs) | point micromamba's `pkgs_dirs` and pip's cache there on the control VM |
-| Egress recordings (anything the stack calls out to during a run) | the fermenter's egress cache, exported to `shelf/` | precache while attached and online, then runs fail closed on misses |
-| Checkpoints worth keeping past a fermenter (a warmed reference, say) | `shelf/snapshots` | the server's checkpoint archive. Keep each chain whole: they're deltas |
-| Golden recordings and corpora | **the repo** (already committed) | as now |
+The buyables are in the default profile for a reason found by increment 5:
+with an empty Mongo nothing is purchasable, so a tree search has to be *told*
+what to stop at (`custom_buyables` in the request). That is a property of the
+instrument, not of upstream. Seeded buyables let a search terminate the way a
+user's would.
 
-The test of whether it worked: remove the fermenter, create a fresh one on
-the same host entry with `outbound = []`, and reach the reference arm's
-`warm` milestone with nobody online. Whatever it fails to fetch is what's
-still missing from the drive.
+### Licence tiers are recorded, and nothing is gated yet
+
+Downloading upstream's own files to run upstream locally is not
+redistribution, so no command here refuses anything. The tiers are recorded
+because the thing that will act on them is coming: an enabled-datasets switch
+in the amnesic UI, with one set on by default, one behind accepting terms, and
+one greyed out beside a link explaining how to bring your own.
+
+| Tier | Files | Size | Terms |
+|---|---|---|---|
+| `open` | 11 | 241 MB | MIT or "free use" per upstream's papers |
+| `noncommercial` | 2 | 37 MB | CC BY-NC 4.0: the Reaxys sets, and upstream's *default* model |
+| `vendor` | 4 | 44 MB | catalogs upstream got from vendors; terms never published, so local use only |
+| `unverified` | 3 | 454 MB | published, but what it contains or inherits is not established |
+| `byo` | 0 | — | never hosted: the person supplies it. The CAS sets are this, and `fetch` says so rather than pretending |
+
+One thing the manifest settles, which the research round-up had left open:
+**the public download does include Pistachio and Reaxys records**, not only
+abstracted templates — `historian/reactions.pistachio.json.gz` (36 MB),
+`historian/historian.pistachio.json.gz` (12 MB) and
+`templates/retro.templates.reaxys.json.gz` (36 MB) are all fetched by
+upstream's own script with no credentials. That is why they are `unverified`
+and `noncommercial` here rather than `open`: upstream publishes them, and what
+may be done with them downstream is a separate question from whether they can
+be downloaded.
+
+### The drive's filesystem
+
+exFAT, which is case-insensitive and does not persist permissions. Nothing
+stored there needs either: the keys are upstream's own lowercase paths, the
+contents are gzip and JSON, and a nix binary cache would be plain files too.
+It would need reformatting for a nix *store* or git mirrors, which want
+symlinks and case sensitivity. Until then exFAT has the advantage that the
+Linux box can read the drive too.
+
+### Seeding a fermenter from it
+
+Not built yet, and the next step. The shape: `data push` streams a file from
+the stash into the fermenter, and a `seeded` stage loads it with pymongo — the
+VM has no `mongoimport`, and adding mongodb-tools to the closure for a job
+pymongo can do would be a worse trade. The stage is keyed on the manifest
+entries it loaded, so a restored checkpoint says which data it holds.
 
 ## Decisions, with recommendations
 

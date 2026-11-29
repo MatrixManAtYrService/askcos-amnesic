@@ -36,7 +36,7 @@ from ferment import config, identity, lifetime, outbound, ssh
 from ferment.vm.base import ProviderError, VMSpec
 from ferment.vm.lima import LimaProvider
 
-from askcos_verify import settings, stack
+from askcos_verify import datasets, settings, stack
 
 app = typer.Typer(add_completion=False, help=__doc__, no_args_is_help=True)
 fermenter_app = typer.Typer(no_args_is_help=True, help="Create, list and delete fermenters.")
@@ -48,10 +48,15 @@ experiment_app = typer.Typer(
     no_args_is_help=True,
     help="Run a verification experiment on a fermenter, and read what it found.",
 )
+data_app = typer.Typer(
+    no_args_is_help=True,
+    help="Upstream's seed data, on the drive that outlives every fermenter.",
+)
 app.add_typer(fermenter_app, name="fermenter")
 app.add_typer(stack_app, name="stack")
 app.add_typer(tab_app, name="tab")
 app.add_typer(experiment_app, name="experiment")
+app.add_typer(data_app, name="data")
 
 # Experiments live here, beside the package that they import.
 EXPERIMENTS = "verify/experiments"
@@ -811,6 +816,97 @@ def checkpoint(
 
 def main() -> None:
     app()
+
+
+# -- data ---------------------------------------------------------------------
+#
+# Fermenters are disposable; this data is not. It is fetched once to a drive
+# attached to *this* machine and copied into whichever fermenter needs it, so
+# that deleting a VM costs minutes rather than another download
+# (`askcos_verify.datasets`).
+
+
+@data_app.command("ls")
+def data_ls(
+    stash: Annotated[str | None, typer.Option(help="Where the stash is; $ASKCOS_STASH otherwise")] = None,
+    profile: Annotated[str | None, typer.Option(help="Only this profile's datasets")] = None,
+    verify_digests: Annotated[bool, typer.Option("--verify", help="Re-read each file and check its sha256")] = False,
+) -> None:
+    """What upstream publishes, what the stash holds of it, and under what terms."""
+    try:
+        store = datasets.Stash.find(stash)
+        wanted = datasets.wanted(None, profile) if profile else list(datasets.MANIFEST)
+    except datasets.StashError as e:
+        _fail(e)
+    rows = []
+    for d in wanted:
+        entry = store.entry(d.name)
+        row = {
+            "name": d.name,
+            "tier": d.tier,
+            "megabytes": d.megabytes,
+            "collection": d.collection,
+            "stashed": entry is not None,
+        }
+        if entry is not None:
+            row["sha256"] = entry.sha256[:16]
+            row["fetched"] = entry.fetched
+            if verify_digests:
+                row["intact"] = store.verify(d.name)
+        if d.note:
+            row["note"] = d.note
+        rows.append(row)
+    emit({
+        "stash": str(store.root),
+        "attached": store.root.exists() or store.root.parent.is_dir(),
+        "tiers": datasets.TIERS,
+        "profiles": {k: len(v) for k, v in datasets.PROFILES.items()},
+        "megabytes_stashed": round(sum(e.bytes for e in store.entries()) / 1e6, 1),
+        "datasets": rows,
+    })  # fmt: skip
+
+
+@data_app.command("fetch")
+def data_fetch(
+    names: Annotated[list[str] | None, typer.Argument(help="Datasets; omitted, --profile decides")] = None,
+    profile: Annotated[str, typer.Option(help="bkms (default), open, or all")] = "bkms",
+    stash: Annotated[str | None, typer.Option(help="Where the stash is; $ASKCOS_STASH otherwise")] = None,
+    again: Annotated[bool, typer.Option("--again", help="Fetch even what is already there")] = False,
+) -> None:
+    """Download upstream's seed data to the stash, skipping what is already in it.
+
+    Nothing here touches a fermenter: the download runs on this machine, which
+    is the one holding the durable disk. A fermenter is seeded from the stash
+    afterwards, so a blank one costs a copy instead of a download.
+    """
+    try:
+        store = datasets.Stash.find(stash)
+        chosen = datasets.wanted(names, profile)
+    except datasets.StashError as e:
+        _fail(e)
+    log(f"stash: {store.root}")
+    got, failed = [], []
+    for d in chosen:
+        if not again and store.verify(d.name):
+            log(f"have {d.name} ({d.megabytes} MB)")
+            entry = store.entry(d.name)
+            assert entry is not None
+            got.append(entry)
+            continue
+        log(f"fetching {d.name} ({d.megabytes} MB, {d.tier})")
+        try:
+            got.append(store.fetch(d, again=again))
+        except datasets.StashError as e:
+            log(str(e))
+            failed.append(d.name)
+    emit({
+        "stash": str(store.root),
+        "fetched": [{"name": e.name, "megabytes": e.megabytes, "sha256": e.sha256} for e in got],
+        "failed": failed,
+        "megabytes": round(sum(e.bytes for e in got) / 1e6, 1),
+    })  # fmt: skip
+    if failed:
+        raise typer.Exit(1)
 
 
 if __name__ == "__main__":

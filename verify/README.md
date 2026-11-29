@@ -129,6 +129,32 @@ reactions, 4 routes, 3 expansions, identical both times, scores worst 0.0.
 this judges upstream against itself — which is worth knowing first, because a
 search that does not agree with itself cannot be compared to anything.
 
+## The data, and why a fermenter can be deleted
+
+```
+nix run ./verify# -- data ls                   # what upstream publishes, and what we hold
+nix run ./verify# -- data fetch --profile all  # once, to the drive on this machine
+nix run ./verify# -- data ls --verify          # re-read every file, check its sha256
+```
+
+A fermenter is working memory: code comes from this repo, software from nix,
+weights from `nix/weights`, and everything else that must survive a session
+lives on a drive attached to *this* laptop (`/Volumes/Extreme/askcos-stash`,
+or `$ASKCOS_STASH`). Deleting a fermenter should cost minutes of copying, never
+another download. `askcos_verify/datasets.py` is that store.
+
+Upstream's twenty seed files come to 776 MB — small, because the weights are
+not among them. Each lands under its own upstream name with a sidecar saying
+where it came from, how big it was and its sha256. Upstream publishes no
+checksums, so the first fetch establishes one and later runs check against it.
+With the drive detached, every command says so rather than quietly creating an
+empty stash and fetching it all again.
+
+The manifest records each file's licence tier — `open`, `noncommercial`,
+`vendor`, `unverified`, and `byo` for what nobody hosts for us. Nothing is
+gated on it today, because running upstream locally is not redistribution; it
+is recorded because the amnesic UI's enabled-datasets switch will act on it.
+
 ## The reference data as a blob
 
 ```
@@ -180,6 +206,7 @@ askcos_verify/
   expander.py        the one-step model as a table, served where the gateway looks
   compare.py         the claims a run makes, judged into verdicts
   refdata.py         Mongo's contents as one blob, and what it is keyed on
+  datasets.py        upstream's seed data, and the stash that outlives a fermenter
   stages.py          the stages the experiments share, so checkpoints are reused
 experiments/
   templ_rel_matches.py   both arms over one corpus, cheapest stage first
