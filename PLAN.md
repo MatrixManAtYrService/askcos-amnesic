@@ -280,7 +280,7 @@ What is load-bearing inside it:
 |---|---|
 | `retro_template_relevance` + its template set | the one-step model; everything else in the search is scaffolding around it |
 | `tree_search_expand_one`, `tree_search_mcts`, `tree_search_retro_star` | the search itself: algorithm, no data files. Code to port, not data to fetch |
-| buyables | the search's terminating condition. Without a catalog a route never reaches purchasable material — measured here already: with an empty Mongo, increment 5's searches had to be *told* what to stop at |
+| buyables | the search's terminating condition, and now measured on both sides of it: with an empty Mongo increment 5's searches had to be *told* what to stop at, and with the catalog seeded they stop on a price — exact-match lookup by canonical SMILES, 0.0 meaning not purchasable, which is also what decides a node is terminal. The port needs that lookup to answer identically or its trees are a different shape, not a different score |
 | `fast_filter` | prunes implausible steps. Small model, large difference in output quality |
 | `scscore`, `value_network`, `molecular_complexity` | scoring and search guidance. All small |
 | `historian` chemical counts | popularity, used in ranking |

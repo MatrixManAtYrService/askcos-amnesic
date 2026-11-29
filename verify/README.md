@@ -113,17 +113,25 @@ What that buys is a comparison about the *search*: a difference between two
 searches driven by a neural model could be the model's.
 
 `askcos_verify/trees.py` says what "the same search" means — the graph is the
-answer; route node ids are UUID4s per run and so are resolved to SMILES;
-times are recorded and never claimed; scores are compared by delta. The guard
-template relevance has no counterpart for is the bound: MCTS runs
+answer, each node with whether the search stopped there and at what price;
+route node ids are UUID4s per run and so are resolved to SMILES; times are
+recorded and never claimed; scores are compared by delta. Only fields the
+answer really carries: upstream deletes every node attribute outside its
+`PATH_KEY_DICT` before replying, so the search's own `expanded` and `done`
+bookkeeping is not available, and recording it anyway gave two fields that
+were `False` everywhere and agreed for free.
+
+The guard template relevance has no counterpart for is the bound: MCTS runs
 `while elapsed < expansion_time and not done`, so each recording says which
 bound stopped it, measured from the build time upstream reports, and a run the
 clock ended is reported undecided rather than compared.
 
 The run records twice, with a stack restart between, because the gateway
 memoizes expand-one answers until it restarts: without that the second
-recording would be a replay of the first. Measured on the box: 8 chemicals, 5
-reactions, 4 routes, 3 expansions, identical both times, scores worst 0.0.
+recording would be a replay of the first. Since the seed landed the searches
+end on upstream's own catalogues rather than on a list in the file, which ends
+them sooner — aspirin's precursors are all purchasable — so a deeper tree now
+needs a table whose intermediates are not.
 
 **The port's arm is empty on purpose.** The page has no tree search yet, so
 this judges upstream against itself — which is worth knowing first, because a

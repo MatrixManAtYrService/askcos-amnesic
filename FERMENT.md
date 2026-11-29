@@ -214,7 +214,7 @@ Each one ends somewhere useful, and only the third needs the amd64 box.
 | 2 ✅ | The candidate on the same fermenter: the page's server, a headless Chromium runner, the digest as a lens | the `Tab` arm answers the whole corpus with nobody attached |
 | 3 ✅ | The first experiment: `templ_rel_matches`, arms `upstream` and `tab`, claiming `Same(ModelInput)` and `Same(Answers)` with the cumulative-probability cut applied first. The `node` arm and the seven negative arms are not built: the negative is a self-check over the committed recording, which costs milliseconds and runs first | the attribution gap PLAN.md defers is closed: the reference is upstream's own `rdchiral_cpp`, not pure-Python rdchiral |
 | 4 ✅ | `data fetch`/`data push`/`seed_mongo`/`export_refdata`: upstream's seed data from the drive into Mongo and onto the shelf | both arms can start from one blob, and phase 3 has a reproducible input. **Done: 775,812 documents, 46.5 MB, `sha256:1ada60c0…`** |
-| 5 ◑ | `tree_search_matches`, with the fake expander | phase 5's exit criterion is an experiment, not a judgement call. **The experiment is built, runs on the box and confirms** — of upstream against itself, because the port has no tree search yet. Its arm is named and empty, not faked |
+| 5 ◑ | `tree_search_matches`, with the fake expander | phase 5's exit criterion is an experiment, not a judgement call. **The experiment is built, runs on the box and confirms** — of upstream against itself, because the port has no tree search yet. Its arm is named and empty, not faked. Since increment 4 the searches end on upstream's own 739,719 purchasable compounds rather than on a stop list in the file |
 
 **Increment 5's memory worry mostly dissolved, 2026-11-29.** It was expected
 to need `expand_one` and `tree_search`, each with a conda environment and a
@@ -476,19 +476,32 @@ Three things in that:
 
 Done as far as the port allows, 2026-11-29. `verify/experiments/tree_search_matches.py`
 stands `mongo, gateway, mcts` up, runs one search, restarts the stack, runs it
-again, and judges the pair. **Run 15: confirmed, all six claims, 147 seconds.**
+again, and judges the pair. **Run 22: confirmed, all six claims**, and the
+first one whose searches end on upstream's own catalogues.
 
 | claim | what it found |
 |---|---|
-| `explored` | the same 13 nodes — 8 chemicals, 5 reactions — with the same decision about each |
-| `joins` | the same 13 edges: the searches took the same steps |
-| `routes` | the same 4 routes, by their reactions |
-| `totals` | upstream's own counts agree: 8 chemicals, 5 reactions, 4 paths |
-| `asked` | both searches asked the table the same 3 questions |
-| `scores` | 10 compared, worst **0.0**, inside 1e-9 |
+| `explored` | the same 6 nodes — 4 chemicals, 2 reactions — each stopped at or not, at the same price |
+| `joins` | the same edges: the searches took the same steps |
+| `routes` | the same 2 routes, by their reactions |
+| `totals` | upstream's own counts agree: 4 chemicals, 2 reactions, 2 paths |
+| `asked` | both searches asked the table the same 1 question |
+| `scores` | 4 compared, worst **0.0**, inside 1e-9 |
+| `priced` | 3 leaves, at prices that match the pricer asked directly: acetic acid $15.00 (Sigma-Aldrich), acetic anhydride $1.00 (LabNetwork), salicylic acid $0.23 (mcule) |
+
+Aspirin itself is purchasable too, at $1.00, and is *not* terminal: MCTS
+prices the target and searches from it anyway, which is why `priced` reads 3
+and not 4.
 
 Both arms ended with `bound=tree`: the table was explored out, not cut short
-by a clock or a count. The second recording is taken after a stack restart,
+by a clock or a count.
+
+**Run 15, for comparison, explored 13 nodes and compared 10 scores**, because
+termination came from a stop list written into the experiment. The deeper tree
+was the instrument's, not the chemistry's. Getting both — a real catalogue and
+a tree worth walking — needs a table whose intermediates are not purchasable,
+which is a separate change; candidates can be checked first, since
+`POST /api/buyables/lookup` answers for a list of SMILES in one call. The second recording is taken after a stack restart,
 because the gateway memoizes expand-one answers in Mongo and drops that
 database when it starts — without the restart the second run would be a
 replay of the first and "it agreed with itself" would be a claim about the
@@ -517,24 +530,17 @@ the clock interrupted that happen to agree are luck reported as evidence, so
 every recording says which bound stopped it and `compare.judge_trees` reports
 `undecided` rather than comparing one the clock ended.
 
-**Termination now comes from the catalogue.** Until increment 4 landed, it
-came from `custom_buyables` in the request: the pricer looks in Mongo, Mongo
-was empty, so the instrument had to say where to stop. Run 20 is the first
-search with that list empty and all 739,719 purchasable compounds seeded, and
-it stops on real prices — acetic acid at $15/g from Sigma-Aldrich, salicylic
-acid at $0.23 from mcule, acetic anhydride at $1.00 from LabNetwork. Both arms
-confirmed all six claims again.
+**Termination comes from the catalogue.** Until increment 4 landed it came
+from `custom_buyables` in the request: the pricer looks in Mongo, Mongo was
+empty, so the instrument had to say where to stop. Run 20 was the first search
+with that list empty and all 739,719 purchasable compounds seeded, and the
+tree it built is the one above — one expansion, because aspirin's precursors
+really are things you buy. That is not a weaker search, it is the honest one.
+The price each leaf stopped at is in the recording and in the `explored` lens,
+so a port whose catalogue answers differently is caught by the shape of its
+tree rather than by a number at the end.
 
-It also stops *sooner*: one expansion, 4 chemicals, 2 reactions, 2 routes,
-against run 15's three expansions and 13 nodes. That is not a weaker search,
-it is the honest one — aspirin's precursors really are things you buy, so a
-real catalogue ends the search there, and the only way to get a deeper tree out
-of a real catalogue is a table whose intermediates are not purchasable. Worth
-building, and not by guessing: `POST /api/buyables/lookup` through the
-gateway answers for a list of SMILES in one call, so candidate molecules can
-be checked against the seeded catalogues before they go in the table.
-
-Six faults, found in this order, each by something cheaper than the last:
+Seven faults, found in this order, each by something cheaper than the last:
 
 - **ruff and `ty` caught two in seconds**, as in increment 3. Then run 12
   failed on an error my own tree had already fixed: `experiment run` posts
@@ -571,6 +577,18 @@ Six faults, found in this order, each by something cheaper than the last:
   `(terminal, ppg)` and `target_done` became `priced`: how many leaves the
   pricer put a price on. A search that terminates with nothing priced
   terminated on the instrument.
+- **and then read the price under the wrong name.** Run 21 confirmed all six
+  claims and reported `priced=0` for both arms — with 739,719 purchasable
+  compounds in Mongo and three of the search's four chemicals bought from real
+  catalogues. MCTS stores the pricer's answer as `purchase_price`
+  (`mcts_controller.py:271`); `ppg` is a copy `full_update` makes later, while
+  paths are enumerated, and is not in the tree the module answers with. Both
+  names are in `PATH_KEY_DICT`, so both survive and both are read now, the one
+  that is really there first. Zero is not a price either: upstream stores
+  `0.0` for a chemical the pricer did not find and reads it back as not
+  buyable, so `priced` counts prices above zero. Two runs to get one field
+  right, and the thing that caught it both times was a number that had no
+  business being constant.
 - **the stack's checkpoint was keyed on this repository's commit**, so every
   commit — a docstring, a test, a lens — renamed the stage, which renamed
   `seeded` downstream of it, which re-seeded 780,269 documents. Runs 20 and
@@ -939,11 +957,22 @@ Linux box can read the drive too.
 
 ### Seeding a fermenter from it
 
-Not built yet, and the next step. The shape: `data push` streams a file from
-the stash into the fermenter, and a `seeded` stage loads it with pymongo — the
-VM has no `mongoimport`, and adding mongodb-tools to the closure for a job
-pymongo can do would be a worse trade. The stage is keyed on the manifest
-entries it loaded, so a restored checkpoint says which data it holds.
+Built and used. `data push` streams a file from the stash into the fermenter,
+and the `seeded` stage loads it with pymongo — the VM has no `mongoimport`,
+and adding mongodb-tools to the closure for a job pymongo can do would be a
+worse trade. The stage is keyed on the manifest entries it loaded, by name and
+digest, so a restored checkpoint says which data it holds, and a run with
+different data is a different stage rather than an addition to somebody
+else's collection.
+
+**What a re-seed costs, and when you pay it.** About twenty minutes for the
+`bkms` profile's 780,269 documents. You pay it when the *stack* the seed was
+made on changes, because `seeded` starts from `upstream_up`'s handoff and a
+stage's fingerprint includes the stage it starts from. That used to mean every
+commit to this repository, which is how runs 20 and 21 each came to re-seed
+for a change to a lens; `upstream_up` is keyed on the launchers' derivation
+paths now, so the bill arrives only when what upstream runs really changes. A
+genuinely new module set still pays it once.
 
 ## Decisions, with recommendations
 
