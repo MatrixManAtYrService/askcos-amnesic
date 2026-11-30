@@ -206,3 +206,20 @@ def test_a_recording_round_trips_through_json() -> None:
     assert again == r
     with pytest.raises(ValueError):
         plausibility.Recording.model_validate_json('{"arm": "x"}')
+
+
+def test_the_margin_says_whether_the_decision_claim_was_stressed() -> None:
+    """The honest footnote to a `passes` that confirmed.
+
+    If no score comes near the threshold then the two arms could hardly have
+    disagreed about a decision, so the claim held without being tested. Run 32
+    measured a margin of 0.0138 over 287 reactions — a thousand times the
+    score tolerance — which is worth reading next to the confirmation rather
+    than instead of it.
+    """
+    wide = recording(scores={"a>>b": 0.99, "c>>d": 0.01})
+    tight = recording(scores={"a>>b": 0.7501, "c>>d": 0.01})
+    assert wide.margin == pytest.approx(0.24)
+    assert tight.margin == pytest.approx(0.0001)
+    judged = compare.judge_plausibility(wide, wide.model_copy(update={"arm": "again"}))
+    assert judged.stats["margin"] == {"upstream": pytest.approx(0.24), "again": pytest.approx(0.24)}

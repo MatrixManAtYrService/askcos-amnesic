@@ -222,8 +222,8 @@ def upstream_scores(start: Deployed, commit: str, corpus: str, threshold: float)
     **`status` is checked, not just `results`.** On any exception
     `fast_filter_server.py` returns its `base_response`, whose `results` is the
     empty list; and the single route nests its answer as
-    `results[0][0]["score"]`, so a shape that changed would otherwise read as a
-    missing score rather than as a failure.
+    `results[0][0][0]["score"]`, so a shape that changed would otherwise read
+    as a missing score rather than as a failure.
     """
     wait_until_up(start.modules)
     port = start.ports.get("fast_filter")
@@ -267,6 +267,7 @@ def upstream_scores(start: Deployed, commit: str, corpus: str, threshold: float)
             reactions=len(cases),
             passing=recording.passing,
             borderline=recording.borderline,
+            margin=f"{recording.margin:.3g}",
             recording=str(out),
         )
         paths[arm] = str(out)
@@ -299,16 +300,18 @@ def _post(port: int, route: str, body: dict, what: str):
 
 
 def _ask_single(port: int, reactants: str, product: str, what: str) -> float:
-    """`/fast_filter_evaluate`, whose answer is nested three deep.
+    """`/fast_filter_evaluate`, whose answer is nested four deep.
 
     `evaluate` wraps the score in a list of outcomes inside a list of
-    contexts, so the shape is `results[0][0]["score"]`. Unwrapping it by
-    position rather than searching for a number means a changed shape is an
-    error here instead of a plausible score.
+    contexts — and then the server appends *that* to its own `results`. So the
+    shape is `results[0][0][0]["score"]`, which is one more list than reading
+    either file alone suggests. Unwrapping it by position rather than
+    searching for a number is what turned this into an error instead of a
+    missing score: measured, run 31 failed here and said what the shape was.
     """
     results = _post(port, "fast_filter_evaluate", {"smiles": [reactants, product]}, what)
     try:
-        score = results[0][0]["score"]
+        score = results[0][0][0]["score"]
     except (IndexError, KeyError, TypeError) as e:
         raise Broken(f"fast_filter_evaluate answered {str(results)[:300]} for {what!r}") from e
     return float(score)
@@ -358,6 +361,7 @@ def tab_scores(commit: str, corpus: str, threshold: float) -> str:
         reactions=len(recording.cases),
         passing=recording.passing,
         borderline=recording.borderline,
+        margin=f"{recording.margin:.3g}",
         unreadable=recording.unreadable,
         probes=recording.probes.compared,
         probes_inside=recording.probes.inside,
@@ -424,6 +428,7 @@ def fast_filter_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
                 "reactions": len(arm.cases),
                 "passing": arm.passing,
                 "borderline": arm.borderline,
+                "margin": arm.margin,
                 **(
                     {"unreadable": arm.unreadable, "probes": arm.probes.model_dump()}
                     if arm.records_bits

@@ -153,6 +153,21 @@ class Recording(BaseModel):
             1 for case in self.cases if abs(case.score - self.threshold) <= SCORE_TOLERANCE
         )
 
+    @property
+    def margin(self) -> float:
+        """How close the nearest reaction came to the threshold.
+
+        `borderline` counts the reactions where a difference inside the score
+        tolerance could flip a decision; this says how much room there was.
+        A margin far larger than the tolerance means `passes` agreed because
+        nothing in the corpus put it in doubt — which is worth reporting
+        rather than reading as a strong result. Measured in run 32: 0.0138,
+        more than a thousand times the tolerance.
+        """
+        if not self.cases:
+            return 0.0
+        return min(abs(case.score - self.threshold) for case in self.cases)
+
     def as_json(self) -> dict[str, Any]:
         return self.model_dump()
 

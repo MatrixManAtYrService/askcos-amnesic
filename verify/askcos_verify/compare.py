@@ -656,6 +656,10 @@ def judge_plausibility(
         "reactions": {a.arm: len(a.cases), b.arm: len(b.cases)},
         "passing": {a.arm: a.passing, b.arm: b.passing},
         "borderline": {a.arm: a.borderline, b.arm: b.borderline},
+        # How close the nearest reaction came to the threshold. A margin far
+        # wider than the tolerance means `passes` agreed because nothing put
+        # it in doubt, which a reader should see next to the claim.
+        "margin": {a.arm: a.margin, b.arm: b.margin},
         "unreadable": {
             arm.arm: (arm.unreadable if arm.records_bits else None) for arm in (a, b)
         },
