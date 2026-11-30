@@ -38,7 +38,7 @@ from typing import Any, Protocol
 from ferment.flow.predict import Judgement, Verdict, overall
 from ferment.lab.lens import Changed, Delta, Lens, OnlyIn, as_json, diff, observe
 
-from askcos_verify import complexity, lenses, trees
+from askcos_verify import complexity, lenses, plausibility, trees
 from askcos_verify import cut as cut_mod
 from askcos_verify.lenses import SCORE_TOLERANCE, Recording
 
@@ -179,8 +179,8 @@ def judge(
 
 def _deltas(
     lens: type[Lens[Any, Any]],
-    a: Recording | trees.Recording | complexity.Recording,
-    b: Recording | trees.Recording | complexity.Recording,
+    a: Recording | trees.Recording | complexity.Recording | plausibility.Recording,
+    b: Recording | trees.Recording | complexity.Recording | plausibility.Recording,
 ) -> list[Delta[Any, Any]]:
     """Every difference two recordings show through one lens, in key order.
 
@@ -593,6 +593,166 @@ def _undecided_complexity_scores(arms: tuple[str, str], why: str) -> Judgement:
     return Judgement(
         prediction=f"scores: within tolerance in {arms[0]} and {arms[1]}",
         lens="complexity-scores",
+        arms=list(arms),
+        verdict="undecided",
+        why=why,
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class PlausibilityComparison:
+    arms: tuple[str, str]
+    reactions: int
+    judgements: list[Judgement]
+    stats: dict[str, Any]
+    scores: dict[str, Any] | None
+
+    @property
+    def verdict(self) -> Verdict:
+        return overall(self.judgements)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "arms": list(self.arms),
+            "reactions": self.reactions,
+            "verdict": self.verdict,
+            "stats": self.stats,
+            "scores": self.scores,
+            "claims": [j.model_dump() if hasattr(j, "model_dump") else j for j in self.judgements],
+        }
+
+
+# `Passes` first, because it is the claim that matters: `expand_one` compares
+# the score with a threshold and keeps or discards the reaction, so a
+# difference there is a search that explores a different tree, while a
+# difference in the sixth decimal of a score that stays on the same side of
+# the threshold changes nothing. `Readable` comes with it where both arms
+# report fingerprints. The scores themselves are judged by delta afterwards.
+PLAUSIBILITY_LENSES: tuple[type[Lens[Any, Any]], ...] = (plausibility.Passes,)
+
+_PLAUSIBILITY_WHY = {
+    "passes": (
+        "every reaction was kept or discarded alike, so a search would explore the same tree",
+        "a reaction one arm would keep and the other would discard",
+    ),
+    "readable": (
+        "both arms read the same molecules, so no score stands for a parse failure",
+        "one arm could read a molecule the other could not, and an unreadable one scores near 1.0",
+    ),
+}
+
+
+def judge_plausibility(
+    a: plausibility.Recording,
+    b: plausibility.Recording,
+    *,
+    tolerance: float = plausibility.SCORE_TOLERANCE,
+) -> PlausibilityComparison:
+    """Judge two fast_filter recordings against each other."""
+    names = (a.arm, b.arm)
+    reactions = plausibility.covered(a, b)
+    both_record_bits = a.records_bits and b.records_bits
+    stats = {
+        "reactions": {a.arm: len(a.cases), b.arm: len(b.cases)},
+        "passing": {a.arm: a.passing, b.arm: b.passing},
+        "borderline": {a.arm: a.borderline, b.arm: b.borderline},
+        "unreadable": {
+            arm.arm: (arm.unreadable if arm.records_bits else None) for arm in (a, b)
+        },
+        "probes": {a.arm: a.probes.model_dump(), b.arm: b.probes.model_dump()},
+        "threshold": a.threshold,
+        "fingerprint": {
+            arm.arm: {
+                "bits": arm.fp_len,
+                "radius": arm.fp_radius,
+                "chirality": arm.use_chirality,
+                "features": arm.use_features,
+            }
+            for arm in (a, b)
+        },
+    }
+    count = len(reactions) if reactions else 0
+    lenses_used: tuple[type[Lens[Any, Any]], ...] = PLAUSIBILITY_LENSES + (
+        (plausibility.Readable,) if both_record_bits else ()
+    )
+
+    def refuse(why: str) -> PlausibilityComparison:
+        claims = [_undecided(lens, names, why) for lens in lenses_used]
+        claims.append(_undecided_plausibility_scores(names, why))
+        return PlausibilityComparison(names, count, claims, stats, None)
+
+    if reactions is None:
+        return refuse("the arms scored different corpora, so there is nothing they both cover")
+    wrong = [
+        reason for arm in (a, b) for reason in plausibility.disagrees_with_upstream_constants(arm)
+    ]
+    if wrong:
+        # Checked against upstream's own constants rather than between the
+        # arms, so two arms wrong in the same way cannot confirm each other.
+        # fast_filter's fingerprint is not scscore's — 2048 bits and no
+        # chirality against 1024 and chirality — so this is the check that
+        # catches a helper shared between the two.
+        return refuse("an arm's fingerprint is not upstream's (" + "; ".join(wrong) + ")")
+    differing = plausibility.inputs_differ(a, b)
+    if differing:
+        return refuse("the arms were given different inputs (" + "; ".join(differing) + ")")
+    for arm in (a, b):
+        if arm.probes.compared and arm.probes.worst > tolerance:
+            return refuse(
+                f"{arm.arm}'s arithmetic is {arm.probes.worst:.3g} from the probes the weights "
+                f"were checked against, which is past the {tolerance} this comparison allows: "
+                "a score difference here would say nothing about the port's chemistry"
+            )
+        if arm.probes.compared and not arm.probes.inside:
+            # Every probe saturated, so the probe check passed without
+            # comparing anything the sigmoid did not flatten first.
+            return refuse(
+                f"{arm.arm} checked {arm.probes.compared} probes and every one of them "
+                "saturated, so its arithmetic was never actually tested"
+            )
+
+    judgements = []
+    for lens in lenses_used:
+        deltas = _deltas(lens, a, b)
+        confirmed, refuted = _PLAUSIBILITY_WHY[lens.name]
+        judgements.append(_same(lens, names, deltas, confirmed=confirmed, refuted=refuted))
+    # No `readable` claim when only one arm reports its fingerprints, and not
+    # even an undecided one: upstream's service returns a score and never a
+    # fingerprint, so this is not a prediction that failed to be decided but a
+    # question that cannot be put to it. An undecided claim here would also
+    # make every run undecided, which would hide the claims that did hold. The
+    # counts are in `stats["unreadable"]`, where a reader can see which arm
+    # could be asked.
+
+    by_reaction = {case.reaction: case.score for case in b.cases}
+    worst, where = 0.0, ""
+    for case in a.cases:
+        gap = abs(case.score - by_reaction[case.reaction])
+        if gap > worst:
+            worst, where = gap, case.reaction
+    within = worst <= tolerance
+    scores = {"compared": len(a.cases), "worst": worst, "where": where, "tolerance": tolerance}
+    judgements.append(
+        Judgement(
+            prediction=f"scores: within {tolerance} in {names[0]} and {names[1]}",
+            lens="plausibility-scores",
+            arms=list(names),
+            verdict="confirmed" if within else "refuted",
+            why=(
+                f"{len(a.cases)} compared, worst {worst:.3g}"
+                if within
+                else f"{where} moved by {worst:.3g}, past the {tolerance} allowed"
+            ),
+            differences=0 if within else 1,
+        )
+    )
+    return PlausibilityComparison(names, count, judgements, stats, scores)
+
+
+def _undecided_plausibility_scores(arms: tuple[str, str], why: str) -> Judgement:
+    return Judgement(
+        prediction=f"scores: within tolerance in {arms[0]} and {arms[1]}",
+        lens="plausibility-scores",
         arms=list(arms),
         verdict="undecided",
         why=why,

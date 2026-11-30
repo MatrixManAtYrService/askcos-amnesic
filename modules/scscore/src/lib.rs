@@ -204,10 +204,13 @@ impl Scorer {
         let last = self.layers.len() - 1;
         for (n, layer) in self.layers.iter().enumerate() {
             let mut out = layer.bias.clone();
-            // x @ W + b, W row-major (inputs, outputs). Skipping the zero bits
-            // would be faster and would change the sum's order, so it is not
-            // done: f32 addition is not associative and the comparison is
-            // against upstream's numbers.
+            // x @ W + b, W row-major (inputs, outputs). A zero input is
+            // skipped, which is exact rather than an approximation: it adds
+            // nothing to the running sum, so every other addition happens in
+            // the same order on the same values. Reordering the *nonzero*
+            // terms would not be safe — f32 addition is not associative and
+            // the comparison is against upstream's numbers — so that is not
+            // done.
             for i in 0..layer.inputs {
                 let value = x[i];
                 if value == 0.0 {

@@ -33,7 +33,11 @@
           upstream = import ./nix/upstream { inherit pkgs lib inputs; };
           weights = import ./nix/weights { inherit pkgs inputs; };
           chem = import ./nix/chem { inherit pkgs lib; rdchiralSrc = inputs.rdchiral-cpp; };
-          modules = import ./nix/modules { inherit pkgs lib; scscoreWeights = weights.scscore.weights; };
+          modules = import ./nix/modules {
+            inherit pkgs lib;
+            scscoreWeights = weights.scscore.weights;
+            fastFilterWeights = weights.fastFilter.weights;
+          };
           harness = import ./nix/checks {
             inherit pkgs lib inputs chem weights upstream;
             modulesWasm = modules.wasm;
@@ -46,11 +50,15 @@
             inherit pkgs lib chem weights;
             modulesWasm = modules.wasm;
           };
+          fastFilterRun = import ./nix/fast_filter {
+            inherit pkgs lib chem weights;
+            modulesWasm = modules.wasm;
+          };
         in
-        f { inherit system pkgs upstream weights chem modules harness browser scscoreRun; });
+        f { inherit system pkgs upstream weights chem modules harness browser scscoreRun fastFilterRun; });
     in
     {
-      packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, ... }:
+      packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun, ... }:
         upstream.packages // {
           default = upstream.packages.upstream-stack;
 
@@ -71,7 +79,9 @@
           # Weights converted for the browser, by model name.
           template-relevance-bkms = weights.templateRelevance.bkms_metabolic.onnx;
           scscore-weights = weights.scscore.weights;
+          fast-filter-weights = weights.fastFilter.weights;
           scscore-run = scscoreRun;
+          fast-filter-run = fastFilterRun;
         } // browser.packages);
 
       apps = forAllSystems ({ system, harness, browser, ... }:

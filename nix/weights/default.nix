@@ -8,6 +8,12 @@ let
   convertPython = pkgs.python3.withPackages (ps: [ ps.torch ps.onnx ps.onnxruntime ps.numpy ]);
   # scscore has no framework to export from, so it needs numpy and nothing else.
   numpyPython = pkgs.python3.withPackages (ps: [ ps.numpy ]);
+  # fast_filter does have a framework: reading a TensorFlow checkpoint is
+  # TensorFlow's job. RDKit is here for the probe fingerprints — see
+  # convert_fast_filter.py on why they have to come from real reactions.
+  # `tf2onnx` is deliberately absent: it segfaults on import on darwin, which
+  # is what turned this model from a conversion into a port.
+  tensorflowPython = pkgs.python3.withPackages (ps: [ ps.tensorflow ps.numpy ps.rdkit ]);
 
   # .mar -> { model.onnx, templates.jsonl, meta.json }
   convert = name: file: pkgs.runCommand "template-relevance-${name}-onnx"
@@ -39,6 +45,23 @@ in
     source = "${inputs.scscore}/data/model_1024bool.pickle";
     weights = pkgs.runCommand "scscore-weights" { nativeBuildInputs = [ numpyPython ]; } ''
       python ${./convert_scscore.py} ${inputs.scscore}/data/model_1024bool.pickle $out
+    '';
+  };
+
+  # fast_filter's weights also ship inside its own module repository, so the
+  # flake input is the pin. The reaction corpus is an input too, because the
+  # probes are fingerprints of real reactions: a trained filter on made-up
+  # fingerprints saturates, and a saturated probe cannot fail.
+  fastFilter = {
+    name = "fast_filter";
+    licence = "MIT (the module's own LICENSE)";
+    bundle = true;
+    source = "${inputs.fast-filter}/data/models/fast_filter/1";
+    weights = pkgs.runCommand "fast-filter-weights" { nativeBuildInputs = [ tensorflowPython ]; } ''
+      python ${./convert_fast_filter.py} \
+        ${inputs.fast-filter}/data/models/fast_filter/1 \
+        ${../../corpus/fast_filter.txt} \
+        $out
     '';
   };
 
