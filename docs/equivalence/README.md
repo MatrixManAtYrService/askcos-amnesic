@@ -14,7 +14,7 @@ and says what was not checked.
 | [chemistry.md](chemistry.md) | RDKit and `rdchiral_cpp` under Emscripten | identical fingerprints, canonical SMILES and precursors, 76/76 |
 | [inference.md](inference.md) | ONNX conversion and ONNX Runtime Web | 6.3e-5 on logits from conversion; 5.7e-6 more from the browser runtime |
 | [retro_template_relevance.md](retro_template_relevance.md) | the one-step retro model | same answers 76/76, scores within 1e-4, 1 template set aside |
-| [scscore.md](scscore.md) | synthetic complexity | within 6.3e-7 of upstream's arithmetic; service comparison pending |
+| [scscore.md](scscore.md) | synthetic complexity | within 5.2e-7 of the service, 76/76; upstream differs from itself by 4.3e-7 |
 
 ## What a page has to say
 
@@ -24,6 +24,9 @@ A number appears in the README table only once its page has all of these.
    which kind of replacement it is (ported, compiled, converted, external).
 2. **The claim**: what "the same" means for this component, in the order the
    claims are judged. Inputs before outputs, so a difference has an address.
+   Where upstream reaches the same answer by more than one of its own paths,
+   which path is the reference, and what the others measured — "equivalent to
+   upstream" is not one statement when upstream is not one number.
 3. **The bound, and why it is that size**: the measured worst difference, the
    tolerance the check enforces, and the reason the tolerance cannot be
    tighter (float accumulation order, a conversion's rounding, a version
@@ -51,3 +54,12 @@ They are not interchangeable, and a page says which it has.
 
 A component is ✅ in the README when the second has confirmed it, and ◑ when
 only the first has.
+
+## Upstream against itself, where it is available
+
+The most useful number on a page is often not ours. Where upstream offers two
+routes to the same answer, or two machines run the same reference, comparing
+those gives the floor: a tolerance tighter than that would refute upstream
+against upstream, and a port inside it is as close as the question allows.
+`scscore` has both readings measured; `inference` has the conversion's and the
+runtime's separately for the same reason.

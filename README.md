@@ -55,7 +55,7 @@ started · ⏸ deferred, with the reason in PLAN.md
 | Upstream module | What it is | How | Status | Agreement with upstream |
 |---|---|---|---|---|
 | `retro_template_relevance` | one-step retro: a template classifier, then template application | ported (handler) + converted (network) | ✅ `bkms_metabolic` only | [same templates, ranks and precursors, 76/76; scores within 1e-4; 1 template at the probability cut set aside](docs/equivalence/retro_template_relevance.md) |
-| `scscore` | synthetic complexity, 1 to 5 | ported, whole model | ◑ | [within 6.3e-7 of upstream's arithmetic over 204 probes; not yet run against the service](docs/equivalence/scscore.md) |
+| `scscore` | synthetic complexity, 1 to 5 | ported, whole model | ✅ | [scores within 5.2e-7 of the service, 76/76, same molecules parsed; upstream's own two routes differ by 4.3e-7, so equality was never on offer](docs/equivalence/scscore.md) |
 | `fast_filter` | plausibility classifier for a proposed step | converted + ported (handler) | ☐ | — |
 | `tree_search_expand_one` | one expansion: retro model, filter, scoring, pricing | ported | ☐ | — |
 | `tree_search_mcts` | the tree builder | ported | ☐ | — (the comparison exists and [upstream agrees with itself under it](verify/README.md#tree-search-with-the-model-replaced-by-a-table)) |

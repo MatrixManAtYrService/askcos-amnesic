@@ -919,6 +919,16 @@ radius 2, **without** chirality and without features.
   on x86_64, through the fermenter, and its row in README.md's component
   table carries the measured bound with a page in `docs/equivalence/`.
 
+**`scscore` done, 2026-11-29 (run 29).** Within 5.2e-7 of the running service
+over 76 molecules, 0 unscored, and upstream's own two routes differ by 4.3e-7
+— so the bound is a bound and not a rounding of equality;
+[docs/equivalence/scscore.md](docs/equivalence/scscore.md) has the three
+figures and what they mean. One decision it hands to phase 5: the comparison
+is against upstream's **single** `/scscore` route, while `expand_one` calls the
+**batch** one. The difference is immaterial at these magnitudes, but the ported
+`expand_one` should be held to the route it actually uses. `fast_filter`
+remains, and is the one real conversion.
+
 ### 5. Orchestration: the search itself
 
 - `tree_search_expand_one`, `tree_search_mcts`, `tree_search_retro_star`, and
