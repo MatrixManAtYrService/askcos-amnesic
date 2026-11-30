@@ -78,7 +78,9 @@ for (const reaction of corpus) {
   cases.push({
     reaction,
     score,
-    passes: score > threshold,
+    // Upstream's test is `if plausibility < threshold: continue`, so a score
+    // exactly equal to the threshold is KEPT. `>=`, not `>`.
+    passes: score >= threshold,
     product_bits: productBits,
     reactant_bits: reactantBits,
   });

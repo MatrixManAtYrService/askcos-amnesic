@@ -34,7 +34,7 @@ def recording(arm: str = "upstream", scores=None, bits=False, **over) -> plausib
             plausibility.Case(
                 reaction=reaction,
                 score=score,
-                passes=score > threshold,
+                passes=plausibility.keeps(score, threshold),
                 product_bits=[1, 2] if bits else None,
                 reactant_bits=[1, 3] if bits else None,
             )
@@ -223,3 +223,32 @@ def test_the_margin_says_whether_the_decision_claim_was_stressed() -> None:
     assert tight.margin == pytest.approx(0.0001)
     judged = compare.judge_plausibility(wide, wide.model_copy(update={"arm": "again"}))
     assert judged.stats["margin"] == {"upstream": pytest.approx(0.24), "again": pytest.approx(0.24)}
+
+
+def test_a_score_exactly_on_the_threshold_is_kept() -> None:
+    """Upstream rejects, it does not accept — so the boundary belongs to `keeps`.
+
+    `ExpandOneController.get_outcomes` reads
+
+        if plausibility < fast_filter_threshold:
+            continue
+
+    which keeps a precursor whose score is exactly the threshold. Three arms
+    of this comparison each spelled that out as `score > threshold` and so
+    each discarded it; found by reading upstream's controller for phase 5,
+    after run 33 had already confirmed with the wrong rule on both sides. No
+    reaction in the corpus sat on 0.75, so nothing it reported was wrong — but
+    the rule the comparison enforced was not the rule upstream applies, and an
+    agreement under a shared mistake is the failure mode this suite exists to
+    refuse.
+    """
+    assert plausibility.keeps(0.75) is True
+    assert plausibility.keeps(0.75 - 1e-12) is False
+    assert plausibility.keeps(1.0) is True
+    # The saturating ends, which this model actually produces: an unreadable
+    # molecule scores ~1.0 and is kept, the floor is 0.0 and is discarded.
+    assert plausibility.keeps(0.0) is False
+
+    on_it = recording(scores={"a>>b": plausibility.UPSTREAM_THRESHOLD})
+    assert [case.passes for case in on_it.cases] == [True]
+    assert on_it.passing == 1

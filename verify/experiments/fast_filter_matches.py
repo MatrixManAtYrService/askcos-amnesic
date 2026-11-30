@@ -47,6 +47,7 @@ from pathlib import Path
 from ferment.flow import FlowExperiment, experiment, note, stage
 
 from askcos_verify import compare, plausibility, stack
+from askcos_verify.plausibility import keeps
 from askcos_verify.stages import (
     REPO,
     Broken,
@@ -238,7 +239,7 @@ def upstream_scores(start: Deployed, commit: str, corpus: str, threshold: float)
             raise Broken(f"not a reaction: {reaction!r}")
         score = _ask_single(port, reactants, product, reaction)
         single.append(
-            plausibility.Case(reaction=reaction, score=score, passes=score > threshold)
+            plausibility.Case(reaction=reaction, score=score, passes=keeps(score, threshold))
         )
 
     batched = _ask_batch(port, reactions)
@@ -253,7 +254,7 @@ def upstream_scores(start: Deployed, commit: str, corpus: str, threshold: float)
         (
             "upstream-batch",
             [
-                plausibility.Case(reaction=r, score=float(v), passes=float(v) > threshold)
+                plausibility.Case(reaction=r, score=float(v), passes=keeps(float(v), threshold))
                 for r, v in zip(reactions, batched, strict=True)
             ],
         ),

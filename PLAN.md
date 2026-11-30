@@ -962,6 +962,89 @@ remains, and is the one real conversion.
 - Exit: a full tree search runs in a tab with no network after page load, and
   `tree_search_matches` confirms it against upstream over the same corpus.
 
+**What end-to-end equivalence means, decided before the port rather than
+after.** A tree search amplifies its inputs. `fast_filter` agrees with
+upstream to 3.9e-6 and its nearest decision sits 5.3e-4 from the threshold,
+which is comfortable for one call and not for thousands fed back into what
+gets expanded next: a difference far below any tolerance can reorder two
+expansions, and from there the trees diverge structurally and never
+reconverge. So the claim is **`Routes` first, `Explored` second** — the same
+finished pathways, judged before the same exploration. Routes are what a user
+acts on; exploration order is an implementation detail that chaos will
+eventually break, and demoting it keeps a true result from being reported as a
+failure. The consequence for the port: routes have to be recorded in a
+canonical, order-independent form as the search runs. `trees.py` already has
+the five lenses (`Routes`, `Explored`, `Joins`, `Asked`, `Totals`), so a
+divergence names which of them moved. Its `SCORE_TOLERANCE = 1e-9` is right
+only for the table expander and will have to be revisited the moment a real
+model drives the search.
+
+#### What `expand_one` actually does, read at pin `9cb7a67`
+
+686 lines in one controller, no data files. Fourteen things the port has to
+match that are not visible from the endpoint's shape:
+
+1. **Only the batch routes are live.** `FastFilterAPI` and `SCScorerAPI` are
+   *commented out* in upstream's own source; only `FastFilterBatchAPI` and
+   `SCScorerBatchAPI` are instantiated. So the batch-route figures on both
+   models' pages are the ones that matter, confirmed from the caller rather
+   than inferred from it.
+2. **The threshold test is a rejection**: `if plausibility <
+   fast_filter_threshold: continue`, so a score exactly on the threshold is
+   **kept**. `>=`, not `>`. Three arms of the `fast_filter` comparison each
+   spelled it out as `>` and so each discarded it; now one `plausibility.keeps`
+   that every arm calls.
+3. **A `fast_filter` outage silently empties a node.** If the batch call
+   returns nothing, upstream substitutes `0.5` for every reaction — below the
+   0.75 default — so every precursor is discarded and the node looks like a
+   dead end rather than an error. The comment above it reads "something weird
+   happening for fast_filter". A port that raised instead would be more
+   sensible and less equivalent; the recording must be able to tell this apart
+   from a node with genuinely no precursors.
+4. **`zip(results, plausibilities)` truncates.** A short score list silently
+   drops the tail of the results rather than failing.
+5. **`average_model_score` is not an average.** It divides by
+   `len(retro_backend_options)` — the number of *backends asked*, not the
+   number of results that contributed — and duplicate outcomes `+=` into it.
+   With one backend it is a sum, so an outcome two templates both reach scores
+   strictly higher than either template alone. This feeds the rerank.
+6. **The `necessary_reagent` term in the relevance heuristic is dead on the
+   default path.** `_get_relevance` subtracts `4 * (necessary_reagent.count("[")
+   / 2)^2`, read from `result["template"]["necessary_reagent"]` — but
+   `result["template"]` is only set when `extract_template` or
+   `selectivity_check` is on, and the lookup is wrapped in a bare
+   `except (KeyError, TypeError)` that yields `""`. With upstream's defaults
+   the term is always zero. Port the dead branch anyway, since the flags are
+   reachable.
+7. **`_get_relevance` divides by `average_model_score`**, so a zero or tiny
+   model score produces an infinity or a very large magnitude rather than an
+   error. All other terms are negative, so bigger-magnitude means worse.
+8. **Ties are broken by insertion order.** `sorted(..., reverse=True)` is
+   stable, so results with equal `precursor_score` keep dedup-dict order,
+   which is retro-result order. `precursor_rank` therefore depends on
+   dictionary insertion order; the port must preserve it or the ranks differ
+   while every score agrees.
+9. **Retro rank ties share a rank**: `current_rank` advances only when
+   `normalized_model_score` changes, so equal scores get equal ranks and the
+   sequence has gaps.
+10. **Clustering truncates the result list.** With `cluster_precursors` on,
+    `reranked_results[:max_num_for_clustering]` (default 100) is applied
+    *after* reranking, so anything past 100 is dropped from what is returned,
+    not merely left unclustered.
+11. **Two different canonical forms share the name `cano_smiles`**: the first
+    strips atom-map numbers (`canonicalize_smiles`), the second does not
+    (`Chem.MolToSmiles(mol, isomericSmiles=True)`). They agree only for input
+    with no atom maps.
+12. **`banned_reactions` is checked against two spellings** of the same
+    reaction, one using the raw input SMILES and one the canonical form; either
+    match drops it. `banned_chemicals` is checked per fragment.
+13. **Self-reactions are dropped**: `cano_outcome == cano_smiles` continues.
+14. **The pricer is called with `canonicalize=False`** on already-canonical
+    fragments, cached per fragment within a call, and `0.0` means not
+    purchasable — which is also what makes a node terminal. Exact-match
+    lookup; the DuckDB side has to agree exactly or the trees are a different
+    shape rather than a different score.
+
 ### 6. UI, cache, telemetry
 
 Two deliverables: the clone, and the control surface beside it ("The two

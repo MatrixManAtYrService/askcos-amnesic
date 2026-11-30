@@ -65,9 +65,32 @@ UPSTREAM_FP_RADIUS = 2
 UPSTREAM_USE_CHIRALITY = False
 UPSTREAM_USE_FEATURES = False
 
-# `expand_one`'s own default for `filter_threshold`: the number that turns a
-# score into a decision on the search path.
+# The number that turns a score into a decision on the search path. It is
+# `filter_threshold` in `mcts/options.py`, handed to `expand_one` under the
+# name `fast_filter_threshold` (`mcts/api/expand_one_api.py`), and both
+# default to 0.75.
 UPSTREAM_THRESHOLD = 0.75
+
+
+def keeps(score: float, threshold: float = UPSTREAM_THRESHOLD) -> bool:
+    """Would upstream keep a precursor with this plausibility?
+
+    Upstream's test is a rejection, not an acceptance:
+
+        if plausibility < fast_filter_threshold:
+            continue
+
+    in `ExpandOneController.get_outcomes`. So a score landing **exactly** on
+    the threshold is kept, and the rule is `>=` rather than `>`. The
+    difference is one float, and it is reachable: the filter saturates to
+    exactly 0.0 and 1.0 on inputs it cannot read (see the module docstring),
+    so exact values are not hypothetical here even if 0.75 itself is unlikely.
+
+    Written once and used by every arm, because three arms that each spell the
+    comparison out are three chances to spell it differently — which is how
+    this was wrong in the first place.
+    """
+    return score >= threshold
 
 
 class Case(BaseModel):
