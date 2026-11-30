@@ -15,6 +15,7 @@ and says what was not checked.
 | [inference.md](inference.md) | ONNX conversion and ONNX Runtime Web | 6.3e-5 on logits from conversion; 5.7e-6 more from the browser runtime |
 | [retro_template_relevance.md](retro_template_relevance.md) | the one-step retro model | same answers 76/76, scores within 1e-4, 1 template set aside |
 | [scscore.md](scscore.md) | synthetic complexity | within 5.2e-7 of the service, 76/76; upstream differs from itself by 4.3e-7 |
+| [fast_filter.md](fast_filter.md) | the plausibility filter | the same keep-or-discard decision 287/287; scores within 3.9e-6 |
 
 ## What a page has to say
 
@@ -61,5 +62,8 @@ The most useful number on a page is often not ours. Where upstream offers two
 routes to the same answer, or two machines run the same reference, comparing
 those gives the floor: a tolerance tighter than that would refute upstream
 against upstream, and a port inside it is as close as the question allows.
-`scscore` has both readings measured; `inference` has the conversion's and the
-runtime's separately for the same reason.
+`scscore` and `fast_filter` have both readings measured, and they point
+opposite ways: scscore's port is closer to upstream's single route and
+fast_filter's to its batch route, which is the one the search calls.
+`inference` has the conversion's and the runtime's separately for the same
+reason.

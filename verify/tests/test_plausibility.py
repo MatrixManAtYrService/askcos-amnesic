@@ -212,10 +212,10 @@ def test_the_margin_says_whether_the_decision_claim_was_stressed() -> None:
     """The honest footnote to a `passes` that confirmed.
 
     If no score comes near the threshold then the two arms could hardly have
-    disagreed about a decision, so the claim held without being tested. Run 32
-    measured a margin of 0.0138 over 287 reactions — a thousand times the
-    score tolerance — which is worth reading next to the confirmation rather
-    than instead of it.
+    disagreed about a decision, so the claim held without being tested. Run 33
+    measured a margin of 5.3e-4 over 287 reactions: 136 times the port's worst
+    difference, so the claim had headroom without being unreachable. Worth
+    reading next to the confirmation rather than instead of it.
     """
     wide = recording(scores={"a>>b": 0.99, "c>>d": 0.01})
     tight = recording(scores={"a>>b": 0.7501, "c>>d": 0.01})

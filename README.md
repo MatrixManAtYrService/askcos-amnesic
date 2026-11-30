@@ -6,9 +6,11 @@ ASKCOS in a browser tab. The design and the remaining phases are in
 Built so far: phase 0 (the upstream working set running natively), phase 1
 (the chemistry module in WASM, template relevance ported), phase 2 (the
 equivalence harness), phase 2b (RDKit at upstream's own pin for WASM, which
-removed the version artefacts phases 1 and 2 had to allow for) and phase 2c
-(one retro step running in an actual browser tab). Phase 3 onwards are not
-started.
+removed the version artefacts phases 1 and 2 had to allow for), phase 2c
+(one retro step running in an actual browser tab) and phase 4 (`scscore` and
+`fast_filter`, the two leaf models the search actually calls, both ported
+whole and both confirmed against the running service). Phase 3 and phase 5
+onwards are not started.
 
 ## What is in the tab, and why to believe it
 
@@ -44,7 +46,7 @@ started · ⏸ deferred, with the reason in PLAN.md
 | RDKit 2020.09.5 | the same RDKit under Emscripten (`nix/chem`) | compiled | ✅ | [fingerprints and canonical SMILES identical, 76/76](docs/equivalence/chemistry.md) |
 | `rdchiral_cpp` 1.1.2 (template application) | the same C++ under Emscripten, in the same module | compiled | ✅ | [rdchiral's 43 cases pass; precursors identical, 76/76](docs/equivalence/chemistry.md) |
 | PyTorch 1.12 under TorchServe | ONNX Runtime Web over a converted graph | converted + external | ✅ for template relevance | [logits within 6.3e-5 of PyTorch; browser within 5.7e-6 of that](docs/equivalence/inference.md) |
-| TensorFlow 2.7 (`fast_filter`) | ONNX Runtime Web, via `tf2onnx` | converted + external | ☐ | — |
+| TensorFlow 2.7 (`fast_filter`) | a Rust port in WASM; `tf2onnx` was abandoned, see the page | ported | ✅ | [the model it served now runs with no TensorFlow and no ONNX in the tab](docs/equivalence/fast_filter.md) |
 | MongoDB, seeded with reference data | DuckDB-WASM over static Parquet; buyables in memory | external | ☐ | — (the reference side exists: [775,812 documents seeded](FERMENT.md#the-reference-data-done-775812-documents-on-the-shelf)) |
 | Celery, RabbitMQ, Redis | an in-page job runner speaking the same submit-then-poll protocol | ported | ☐ | — |
 | The FastAPI gateway (`askcos2_core`) | an in-page adapter answering `/api/*` | ported | ☐ | — |
@@ -56,7 +58,7 @@ started · ⏸ deferred, with the reason in PLAN.md
 |---|---|---|---|---|
 | `retro_template_relevance` | one-step retro: a template classifier, then template application | ported (handler) + converted (network) | ✅ `bkms_metabolic` only | [same templates, ranks and precursors, 76/76; scores within 1e-4; 1 template at the probability cut set aside](docs/equivalence/retro_template_relevance.md) |
 | `scscore` | synthetic complexity, 1 to 5 | ported, whole model | ✅ | [scores within 5.2e-7 of the service, 76/76, same molecules parsed; upstream's own two routes differ by 4.3e-7, so equality was never on offer](docs/equivalence/scscore.md) |
-| `fast_filter` | plausibility classifier for a proposed step | converted + ported (handler) | ☐ | — |
+| `fast_filter` | plausibility classifier for a proposed step | ported, whole model | ✅ | [every one of 287 reactions kept or discarded alike; scores within 3.9e-6; nearest decision 5.3e-4 from the threshold](docs/equivalence/fast_filter.md) |
 | `tree_search_expand_one` | one expansion: retro model, filter, scoring, pricing | ported | ☐ | — |
 | `tree_search_mcts` | the tree builder | ported | ☐ | — (the comparison exists and [upstream agrees with itself under it](verify/README.md#tree-search-with-the-model-replaced-by-a-table)) |
 | `tree_search_retro_star` | the Retro\* planner | ported | ☐ | — |

@@ -137,6 +137,42 @@ needs a table whose intermediates are not.
 this judges upstream against itself — which is worth knowing first, because a
 search that does not agree with itself cannot be compared to anything.
 
+## The two leaf models the search calls
+
+```
+nix run ./verify# -- experiment run askcos verify/experiments/scscore_matches.py
+nix run ./verify# -- experiment run askcos verify/experiments/fast_filter_matches.py
+```
+
+These are the first comparisons where both arms are whole reimplementations
+and no library underneath them is shared: upstream's own service in its own
+conda environment against a Rust port in wasm, with fingerprints from the
+Emscripten RDKit. Neither needs anything else up, so they are the cheapest
+experiments here — about five minutes once the stack is warm.
+
+Three things they do that the earlier experiments did not, each one a lesson
+from a fault found in this repository's own instruments:
+
+- **Upstream is compared with itself first.** Both modules implement their
+  forward pass twice, once per route, and `expand_one` calls the batch one.
+  Measured, upstream disagrees with itself by 4.3e-7 (scscore) and 8.9e-7
+  (fast_filter) — the same order as the ports disagree with upstream. So
+  exact equality was never on offer from either side, and a comparison
+  demanding it would have refuted upstream against upstream.
+- **The comparison is asked whether it works before anything is deployed.**
+  The first stage runs the whole judgement over a fixture: an implementation
+  against itself must confirm, a moved score must refute, a wrong fingerprint
+  must not be compared at all. It needs no fermenter and takes under a second.
+- **fast_filter judges the decision, not the number.** `expand_one` compares
+  the score with a threshold, so `passes` is a claim of its own, judged before
+  the scores: a score can move by less than the tolerance and still cross the
+  threshold. The recordings also carry how close the nearest reaction came to
+  the threshold (5.3e-4 in run 33), because a claim that could not have
+  failed should not read like one that survived a test.
+
+`docs/equivalence/scscore.md` and `docs/equivalence/fast_filter.md` carry the
+numbers and what was set aside.
+
 ## The data, and why a fermenter can be deleted
 
 ```
@@ -211,6 +247,10 @@ askcos_verify/
   lenses.py          what "the same answer" means, and why, with the evidence
   cut.py             the cumulative-probability cut, and what deciding it rests on
   trees.py           what "the same tree search" means, and which bound stopped it
+  complexity.py      what "the same synthetic complexity" means (scscore)
+  plausibility.py    what "the same plausibility" means, and why the decision is the claim
+  implementations.py one interface over either implementation, so a run can ask about itself
+  seed.py            loading upstream's reference data, and clearing it first
   expander.py        the one-step model as a table, served where the gateway looks
   compare.py         the claims a run makes, judged into verdicts
   refdata.py         Mongo's contents as one blob, and what it is keyed on
@@ -219,6 +259,8 @@ askcos_verify/
 experiments/
   templ_rel_matches.py   both arms over one corpus, cheapest stage first
   tree_search_matches.py one search, twice, with the table as the expander
+  scscore_matches.py     synthetic complexity, both of upstream's routes and the port
+  fast_filter_matches.py plausibility: the same decision, not just the same number
   export_refdata.py      the chore: the reference data onto the shelf
 vm/bootstrap.sh      runs on the VM after a push: build, then start two units
 ```

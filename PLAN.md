@@ -888,9 +888,12 @@ So two models to port, and both are easier than the phase assumed:
   arrays; `apply` is a matmul, a ReLU between layers, and a scaled sigmoid —
   about fifteen lines. The build step reads the pickle once and writes the
   arrays out; the port is arithmetic.
-- **`fast_filter` is the one real conversion**: `tf2onnx` over a Keras
-  SavedModel whose call signature takes two 2048-bit fingerprints, the product
-  and the difference `pfp - rfp`.
+- **`fast_filter` looked like the one real conversion**: `tf2onnx` over a
+  Keras SavedModel whose call signature takes two 2048-bit fingerprints, the
+  product and the difference `pfp - rfp`. It was not — see the note below the
+  exit criteria. The call signature is right, and it is the thing that made
+  the port tractable: the model is two towers, five highway blocks and a dot
+  product.
 
 **Three quirks found while reading, each of which an equivalent port has to
 reproduce** — they are the whole reason the comparison runs at the service
@@ -918,6 +921,19 @@ radius 2, **without** chirality and without features.
 - Exit: each passes its comparison against the upstream service it replaces,
   on x86_64, through the fermenter, and its row in README.md's component
   table carries the measured bound with a page in `docs/equivalence/`.
+
+**Phase 4 done, 2026-11-30.** Both models pass against the running service.
+
+**`fast_filter` done (run 33), and it is a port rather than the conversion
+this phase planned.** `tf2onnx` segfaults on import on aarch64-darwin, so a
+conversion derivation could not build on the laptop and would have made the
+whole browser bundle linux-only; and the graph is eleven matmuls with no
+custom ops, so the port is arithmetic. TensorFlow stays a build input for
+reading the checkpoint, which it does on both platforms. Measured: the same
+keep-or-discard decision for all 287 reactions, scores within 3.87e-6 of the
+single route and 3.10e-6 of the batch one, upstream's own two routes 8.94e-7
+apart. [docs/equivalence/fast_filter.md](docs/equivalence/fast_filter.md) has
+the rest, including why its probes had to be fingerprints of real reactions.
 
 **`scscore` done, 2026-11-29 (run 29).** Within 5.2e-7 of the running service
 over 76 molecules, 0 unscored, and upstream's own two routes differ by 4.3e-7

@@ -161,8 +161,11 @@ class Recording(BaseModel):
         tolerance could flip a decision; this says how much room there was.
         A margin far larger than the tolerance means `passes` agreed because
         nothing in the corpus put it in doubt — which is worth reporting
-        rather than reading as a strong result. Measured in run 32: 0.0138,
-        more than a thousand times the tolerance.
+        rather than reading as a strong result. Measured in run 33 over 287
+        reactions: **5.3e-4**, which is 53 times the score tolerance and 136
+        times the port's worst actual difference. So the decision claim has
+        real headroom but is not unreachable: a port five hundred times worse
+        than this one would start flipping decisions.
         """
         if not self.cases:
             return 0.0
