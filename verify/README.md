@@ -398,6 +398,16 @@ comes back typed only if something says what the type is, so return a small
 `BaseModel` instead and read its attributes. The wider tree, tests included,
 has diagnostics that predate this and are not gated — the gate is the script.
 
+**A stage's output must live where that stage's own reuse rule is true.** A
+checkpoint is a snapshot of the workload's volume, and every run restores an
+earlier one to get back to the seeded state. So a stage keyed on something
+other than the stack -- the buyables conversion is keyed on the seed digest
+and its own source -- will be *reused* by a later run whose rollback has
+already deleted whatever it wrote on the volume. Run 45 met that: two paths
+came back from the cache and neither file existed. Outputs that outlive a
+rollback go under `state/`, beside the recordings; the volume is for what a
+checkpoint is a snapshot *of*.
+
 **An arm that builds something needs the hosts it fetches from.** The VM has
 no egress of its own, so a stage that runs `nix build` or `nix run` needs an
 attached client *and* every host it fetches from on that client's `outbound`

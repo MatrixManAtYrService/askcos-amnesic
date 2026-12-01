@@ -99,18 +99,33 @@ def test_an_empty_board_says_nothing_is_running(monkeypatch) -> None:
         stages.wait_until_up(("mongo",), grace=0)
 
 
-def test_the_converted_catalogue_lives_beside_the_files_it_came_from(monkeypatch, tmp_path) -> None:
-    """Not under `recordings`, which is where a run's answers go.
-
-    The Parquet is the data itself — 39 MB of it, and eventually what the page
-    is built from — so it belongs on the volume beside the seed files, named
-    by the seed digest rather than by a commit. What it holds is decided by
-    the files and by the conversion, and `code=(buyables,)` carries the
-    conversion into the stage's fingerprint.
-    """
-    monkeypatch.setattr(stages, "ASKCOS_STATE", tmp_path)
+def test_the_converted_catalogue_is_named_by_the_seed_it_came_from(monkeypatch, tmp_path) -> None:
+    """Named by the seed digest rather than by a commit: what it holds is
+    decided by the files and by the conversion, and `code=` carries the
+    conversion into the stage's fingerprint."""
+    monkeypatch.setattr(stages, "STATE", tmp_path)
     path = stages.catalogue_path("b6c51d734035")
     assert path.parent == tmp_path / "catalogue" and path.parent.is_dir()
     assert path.name == "buyables-b6c51d734035.parquet"
     assert stages.catalogue_path("b6c51d734035") == path  # the same files, the same file
     assert stages.catalogue_path("other") != path
+
+
+def test_the_catalogue_is_not_written_on_the_snapshotted_volume() -> None:
+    """Run 45's failure, and the one-line cause.
+
+    A checkpoint is a snapshot of the workload's volume, and every run restores
+    an earlier one to get back to the seeded state. The conversion stage is
+    keyed on the seed digest and its own source, so a later run reuses it
+    without re-running -- and if its files were on the volume, the rollback
+    has already deleted them. Keyed reuse and a rollback-able output are a
+    contradiction; the output moved.
+    """
+    from askcos_verify import stages
+
+    path = stages.catalogue_path("abc123")
+    assert stages.STATE in path.parents, path
+    assert stages.ASKCOS_STATE not in path.parents, path
+    # And the seed files it is built from stay on the volume, because `data
+    # push` puts them there and the seeding is what a checkpoint is of.
+    assert stages.ASKCOS_STATE in stages.data_root().parents

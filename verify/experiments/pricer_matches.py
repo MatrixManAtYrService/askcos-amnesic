@@ -80,7 +80,7 @@ from pathlib import Path
 from ferment.flow import FlowExperiment, experiment, note, stage
 from pydantic import BaseModel
 
-from askcos_verify import buyables, compare, datasets, pricer, stack
+from askcos_verify import buyables, compare, datasets, pricer, stack, stages
 from askcos_verify.stages import (
     REPO,
     Broken,
@@ -314,6 +314,27 @@ def comparison_works(commit: str) -> dict[str, str]:
     }
 
 
+def _written(path: str, what: str) -> Path:
+    """The file, or a refusal that names why it might be missing.
+
+    Run 45's failure, in the form a later run would otherwise meet again: a
+    conversion keyed on the seed digest is reused across a checkpoint restore,
+    which rolls the volume back past the point where its files were written,
+    and the consumer gets a `FileNotFoundError` from pyarrow with no hint that
+    a rollback is what happened. The files now live off the volume (see
+    `stages.catalogue_path`), so this guard should never fire -- and if it
+    does, it should say the thing that took an hour to work out.
+    """
+    out = Path(path)
+    if not out.exists():
+        raise Broken(
+            f"{what} is missing: {path}. The stage that writes it was reused rather than re-run, "
+            "so either it wrote somewhere a checkpoint restore has since rolled back (the "
+            "workload's volume -- see stages.catalogue_path) or the file was removed by hand."
+        )
+    return out
+
+
 def _blunt(said: str) -> Broken:
     """A failure of the catalogue comparison rather than of the pricer's."""
     return Broken(f"the catalogue comparison cannot tell things apart: {said}")
@@ -530,7 +551,9 @@ def rules_answers(
     checkpoint=True,
     uses_stack=False,
     reads=True,
-    code=(buyables,),
+    # `stages` as well as `buyables`: it decides *where* the files land, and
+    # run 45 failed because that moved without the fingerprint moving.
+    code=(buyables, stages),
 )
 def converted(start: Seeded, key: str, files: tuple[tuple[str, str], ...]) -> Converted:
     """Build the catalogue the port reads, from the files Mongo was seeded from.
@@ -626,7 +649,7 @@ def catalogue_matches(start: Seeded, key: str, parquet: str) -> Matched:
     collection = client["askcos"]["buyables"]
     wanted = {field: 1 for field in (*buyables.ANSWER, *buyables.CARRIED)}
     mongo = buyables.digests(collection.find({}, wanted))
-    file = buyables.digests(buyables.rows_of(parquet))
+    file = buyables.digests(buyables.rows_of(_written(parquet, "the converted catalogue")))
     difference = buyables.differences(mongo, file)
     note(
         collection=difference.collection_rows,
@@ -669,6 +692,7 @@ def parquet_answers(
     equality as Parquet does it rather than as Mongo does it. The data being
     identical does not make the *question* identical.
     """
+    _written(parquet, "the converted catalogue")
     cases = []
     for smiles in molecules:
         cases.append(pricer.priced(smiles, buyables.matching(parquet, smiles, sources)))
@@ -727,6 +751,7 @@ def port_answers(
     fingerprint is what keeps run 42's mistake from coming back by a different
     door.
     """
+    _written(parquet, "the converted catalogue")
     listing = work_path("pricer-corpus-port", corpus, commit, suffix=".txt")
     listing.write_text("\n".join(molecules) + "\n")
     answers = work_path("pricer-port", corpus, commit, suffix=".jsonl")

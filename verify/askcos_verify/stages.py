@@ -281,16 +281,30 @@ def data_root() -> Path:
 
 
 def catalogue_path(key: str, name: str = "buyables") -> Path:
-    """Where a converted reference catalogue goes, on the volume beside the
-    seed files it was built from.
+    """Where a converted reference catalogue goes: beside a run's recordings,
+    **not** on the workload's volume.
 
-    Not under `recordings`, which is where a run's answers go: this is the
-    data itself, and the thing the page will eventually be built from. Named
-    by the seed digest rather than by a commit, because what it holds is
+    The first version of this put it next to the seed files it was built from,
+    under `ASKCOS_STATE`, on the reasoning that this is data rather than an
+    answer. Run 45 refuted that. The volume is what a checkpoint snapshots, so
+    restoring an earlier checkpoint -- which every run does, to get back to the
+    seeded state -- deletes files a later checkpoint created. The conversion
+    stage is keyed on the seed digest and the conversion's source, so run 45
+    reused run 44's result, got back two paths, and found neither file: the
+    rollback had removed them after the stage that wrote them was already
+    considered done.
+
+    So the rule this encodes: **a stage's output must live where that stage's
+    own reuse rule is true.** A conversion keyed on the seed survives rollbacks
+    in the flow's bookkeeping, so its files have to survive them on disk too.
+    `STATE` does; the volume does not, and that is the volume's whole purpose.
+
+    Named by the seed digest rather than by a commit, because what it holds is
     decided by the files and the conversion, and `code=` carries the
-    conversion into the stage's fingerprint.
+    conversion -- and this module, which decides where it lands -- into the
+    stage's fingerprint.
     """
-    out = ASKCOS_STATE / "catalogue"
+    out = STATE / "catalogue"
     out.mkdir(parents=True, exist_ok=True)
     return out / f"{name}-{key}.parquet"
 
