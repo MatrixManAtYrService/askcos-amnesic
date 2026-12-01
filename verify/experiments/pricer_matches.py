@@ -242,7 +242,12 @@ def corpus(start: Seeded, key: str, hits: int, misses: int) -> dict[str, object]
             "no mangle of any sampled molecule was absent from the catalogue, so the corpus "
             "is all hits and the comparison would refuse it"
         )
-    return {"path": str(path), "molecules": len(molecules), "hits": len(sampled)}
+    return {
+        "path": str(path),
+        "molecules": len(molecules),
+        "hits": len(sampled),
+        "sampled": sampled,
+    }
 
 
 def _mangles(smiles: str) -> list[str]:
@@ -353,8 +358,32 @@ def rules_answers(
     return str(path)
 
 
+@stage("pricer-ties-{key}", checkpoint=True, uses_stack=False, reads=True)
+def tied(start: Seeded, key: str, corpus_path: str) -> dict[str, object]:
+    """Which corpus molecules the catalogue prices ambiguously.
+
+    A property of the catalogue, read once and applied to both arms — see
+    `pricer.with_ties` for what happens when it is left to the arms instead.
+    Two or more rows sharing the lowest price means `min` over an unsorted
+    cursor decides the answer by arrival, so `source` for those molecules is
+    Mongo's storage layout and no claim can be made about it.
+    """
+    from pymongo import MongoClient
+
+    wait_until_up(start.modules)
+    client: MongoClient = MongoClient(MONGO, serverSelectionTimeoutMS=30_000)
+    collection = client["askcos"]["buyables"]
+    ambiguous = []
+    for smiles in _molecules(Path(corpus_path)):
+        rows = list(collection.find({"smiles": smiles}, {"ppg": 1}))
+        if pricer.tie_is_arbitrary(rows):
+            ambiguous.append(smiles)
+    note(tied=len(ambiguous), why="the lowest price is shared, so `source` is the cursor's order")
+    return {"molecules": ambiguous}
+
+
 @stage("pricer-spellings-{key}", checkpoint=True, uses_stack=False, reads=True)
-def spellings(start: Seeded, key: str, corpus_path: str) -> dict[str, object]:
+def spellings(start: Seeded, key: str, sampled: tuple[str, ...]) -> dict[str, object]:
     """How many sampled catalogue rows are stored as upstream's RDKit spells them.
 
     Not a comparison between arms: a reading of the data both arms share. MCTS
@@ -375,7 +404,11 @@ def spellings(start: Seeded, key: str, corpus_path: str) -> dict[str, object]:
     port = start.ports.get("gateway", 9100)
     canonical = unreachable = 0
     examples: list[dict[str, str]] = []
-    for smiles in _molecules(Path(corpus_path)):
+    # The sampled rows, not the corpus: the corpus is padded with mangles that
+    # are absent on purpose, and counting those as unreachable would report
+    # the padding as a finding about the catalogue. Run 38 did exactly that --
+    # 50 unreachable, which were the 50 deliberate misses.
+    for smiles in sampled:
         answer = _lookup(port, smiles, None, canonicalize=True)
         if answer is None:
             # Asked with canonicalisation on and nothing came back: either
@@ -479,11 +512,20 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
 
     drawn = corpus(ready, key, p.hits, p.misses)
     corpus_path = str(drawn["path"])
+    sampled = tuple(drawn["sampled"])  # type: ignore[arg-type]
     x.note(corpus=corpus_path, molecules=drawn["molecules"], hits=drawn["hits"])
 
     service = upstream_answers(ready, commit, corpus_path, key, sources)
     rules = rules_answers(ready, commit, corpus_path, key, sources)
-    reach = spellings(ready, key, corpus_path)
+
+    # A property of the catalogue, read once and stamped on both arms. The
+    # service cannot know it -- it returns one row and never says how many
+    # matched -- so leaving it to the arms made the `catalogue` claim cover
+    # different molecules on each side, which is run 38's refutation.
+    ambiguous = set(tied(ready, key, corpus_path)["molecules"])  # type: ignore[arg-type]
+    x.note(tied=len(ambiguous), why="left out of the `catalogue` claim, on both arms alike")
+
+    reach = spellings(ready, key, sampled)
     x.note(
         canonical_rows=reach["canonical"],
         unreachable_rows=reach["unreachable"],
@@ -491,8 +533,8 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     )
 
     comparison = compare.judge_pricer(
-        pricer.Recording(**json.loads(Path(service).read_text())),
-        pricer.Recording(**json.loads(Path(rules).read_text())),
+        pricer.with_ties(pricer.Recording(**json.loads(Path(service).read_text())), ambiguous),
+        pricer.with_ties(pricer.Recording(**json.loads(Path(rules).read_text())), ambiguous),
         tolerance=p.tolerance,
     )
     for judgement in comparison.judgements:

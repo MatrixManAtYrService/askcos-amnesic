@@ -232,3 +232,49 @@ def test_a_corpus_the_arms_do_not_share_is_refused() -> None:
     judged = compare.judge_pricer(recording("a"), recording("b", recording().cases[:3]))
     assert judged.verdict == "undecided"
     assert all("different corpora" in j.why for j in judged.judgements)
+
+
+def test_a_tie_only_one_arm_knows_about_breaks_the_claim() -> None:
+    """Run 38's refutation, reproduced and then fixed.
+
+    Upstream's service returns one row and never says how many matched, so it
+    cannot mark a tie. When the `Catalogue` lens filtered on a field only the
+    rules arm could fill, the two arms' lenses yielded different sets of keys
+    and the comparison reported "the same molecule was answered from
+    different catalogues" about a molecule neither arm had disagreed about.
+    `buyable` and `prices` both confirmed; the only refutation was the
+    instrument's own asymmetry.
+    """
+    service = list(recording().cases)
+    knows = list(recording().cases)
+    knows[0] = pricer.Case(
+        smiles="CCO", ppg=1.5, buyable=True, source="chemspace", rows=2, tie=True
+    )
+    lopsided = compare.judge_pricer(recording("service", service), recording("rules", knows))
+    assert lopsided.verdict == "refuted"
+    assert next(j for j in lopsided.judgements if j.lens == "catalogue").verdict == "refuted"
+
+    # Stamped from the catalogue instead, on both arms alike: the molecule
+    # leaves the claim on both sides and what remains agrees.
+    both = compare.judge_pricer(
+        pricer.with_ties(recording("service", service), {"CCO"}),
+        pricer.with_ties(recording("rules", knows), {"CCO"}),
+    )
+    assert both.verdict == "confirmed"
+    assert both.stats["ties"] == {"service": 1, "rules": 1}
+
+
+def test_stamping_ties_changes_nothing_else() -> None:
+    before = recording()
+    after = pricer.with_ties(before, {"CCO"})
+    assert [c.ppg for c in after.cases] == [c.ppg for c in before.cases]
+    assert [c.buyable for c in after.cases] == [c.buyable for c in before.cases]
+    assert [c.source for c in after.cases] == [c.source for c in before.cases]
+    # And a molecule the catalogue does not tie has its flag cleared, not
+    # merely left alone: the stamp is the whole truth about ties, so an arm
+    # that guessed one cannot keep it.
+    guessed = recording(
+        cases=[pricer.Case(smiles="CCO", ppg=1.5, buyable=True, source="mcule", tie=True)]
+        + list(recording().cases[1:])
+    )
+    assert pricer.with_ties(guessed, set()).cases[0].tie is False

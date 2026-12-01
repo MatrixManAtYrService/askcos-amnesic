@@ -340,3 +340,31 @@ class Catalogue(_OnRecording, Lens[MoleculeKey, str]):
             if case.tie or case.source is None:
                 continue
             yield Entry(key=MoleculeKey(case.smiles), value=case.source)
+
+
+def with_ties(recording: Recording, tied: set[str]) -> Recording:
+    """Mark the molecules whose lowest price the catalogue leaves ambiguous.
+
+    **Why this is stamped on rather than recorded by an arm.** A tie is a
+    property of the catalogue, which both arms read, and not of either arm's
+    answer: upstream's service returns one row and never says how many
+    matched, so it *cannot* know. Run 38 is what happens when the `Catalogue`
+    lens filters on a field only one arm can fill — the rules arm skipped its
+    two tied molecules, the service arm kept them, the lens compared different
+    sets of keys, and the comparison reported "the same molecule was answered
+    from different catalogues" about molecules neither arm had disagreed
+    about. `buyable` and `prices` both confirmed; the only refutation was the
+    instrument's own asymmetry.
+
+    The discipline this restores is the one the in-scope set has to obey
+    everywhere here: what a claim covers must be computable *before* the
+    comparison, from the inputs, and alike for both arms. Deriving it from an
+    answer makes the claim's scope a function of the thing being judged.
+    """
+    return recording.model_copy(
+        update={
+            "cases": [
+                case.model_copy(update={"tie": case.smiles in tied}) for case in recording.cases
+            ]
+        }
+    )
