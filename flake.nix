@@ -54,11 +54,15 @@
             inherit pkgs lib chem weights;
             modulesWasm = modules.wasm;
           };
+          expandOneRun = import ./nix/expand_one {
+            inherit pkgs lib;
+            modulesWasm = modules.wasm;
+          };
         in
-        f { inherit system pkgs upstream weights chem modules harness browser scscoreRun fastFilterRun; });
+        f { inherit system pkgs upstream weights chem modules harness browser scscoreRun fastFilterRun expandOneRun; });
     in
     {
-      packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun, ... }:
+      packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun, expandOneRun, ... }:
         upstream.packages // {
           default = upstream.packages.upstream-stack;
 
@@ -82,6 +86,7 @@
           fast-filter-weights = weights.fastFilter.weights;
           scscore-run = scscoreRun;
           fast-filter-run = fastFilterRun;
+          expand-one-run = expandOneRun;
         } // browser.packages);
 
       apps = forAllSystems ({ system, harness, browser, ... }:

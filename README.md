@@ -59,7 +59,7 @@ started · ⏸ deferred, with the reason in PLAN.md
 | `retro_template_relevance` | one-step retro: a template classifier, then template application | ported (handler) + converted (network) | ✅ `bkms_metabolic` only | [same templates, ranks and precursors, 76/76; scores within 1e-4; 1 template at the probability cut set aside](docs/equivalence/retro_template_relevance.md) |
 | `scscore` | synthetic complexity, 1 to 5 | ported, whole model | ✅ | [scores within 5.2e-7 of the service, 76/76, same molecules parsed; upstream's own two routes differ by 4.3e-7, so equality was never on offer](docs/equivalence/scscore.md) |
 | `fast_filter` | plausibility classifier for a proposed step | ported, whole model | ✅ | [every one of 287 reactions kept or discarded alike; scores within 3.9e-6; nearest decision 5.3e-4 from the threshold](docs/equivalence/fast_filter.md) |
-| `tree_search_expand_one` | one expansion: retro model, filter, scoring, pricing | ported | ☐ | — |
+| `tree_search_expand_one` | one expansion: retro model, filter, scoring, pricing | ported | ☐ | — ([the port, its seam and three deliberate divergences](docs/equivalence/expand_one.md); no comparison has run) |
 | `tree_search_mcts` | the tree builder | ported | ☐ | — (the comparison exists and [upstream agrees with itself under it](verify/README.md#tree-search-with-the-model-replaced-by-a-table)) |
 | `tree_search_retro_star` | the Retro\* planner | ported | ☐ | — |
 | `value_network` | guidance for Retro\* | converted | ☐ | — |

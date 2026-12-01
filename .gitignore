@@ -3,3 +3,7 @@ modules/target/
 
 # Recordings and work files that are regenerated.
 golden/logits_*.json
+
+# nix build symlinks
+/result
+/result-*

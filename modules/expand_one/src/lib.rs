@@ -42,6 +42,8 @@ use std::fmt;
 
 mod recorded;
 mod relevance;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
 pub use recorded::{answer, Answer, Recorded, Recording, RecordedPrice, Request};
 pub use relevance::{relevance_score, Fragment, Shape};
 
