@@ -1,30 +1,42 @@
 # The pricer: is this molecule purchasable?
 
-**Headline: the rules match the service exactly — 250/250 decisions, 200/200
-prices at a worst difference of 0. No port is verified by this yet.**
+**Headline: the catalogue the tab will read holds what Mongo holds, row for
+row — 739,719 rows, 0 differences — and the rules match the running service
+exactly, 250/250 decisions and 200/200 prices at a worst difference of 0. The
+implementation exists now, and has not yet been measured against upstream.**
 
-That second sentence is the whole of this page's honesty, so it comes first.
-Upstream's pricer has been compared against **a transcription of its own
-rules**, not against an implementation in the tab. The tab's pricer will be
-DuckDB over Parquet and does not exist. What this page establishes is that the
-specification the port will be built from is a true description of the running
-system — which is worth establishing before the port, and is not the same
-claim as the port being right.
+That last clause is the whole of this page's honesty, so it comes first. Three
+different things are claimed below and they are not the same claim:
+
+| | What it says | Status |
+|---|---|---|
+| `rules` | the sentences written after reading upstream's Python are true of the running service | ✅ run 44 |
+| `catalogue_matches` | the Parquet file holds every row the collection holds, and the same answers | ✅ run 44, all 739,719 rows |
+| `parquet` | those rules, over that file, answer as the service does | ✅ run 44 |
+| `port` | **DuckDB-WASM and `modules/pricer`** — the code the tab carries — answer as the service does | ☐ built, locally checked, not yet run on the fermenter |
 
 ## What replaces what
 
 | Upstream | In the tab |
 |---|---|
-| `Pricer` / `MongoPricer` (`askcos2_core/utils/pricer.py`) over a Mongo `buyables` collection | **not yet built**: DuckDB over Parquet, planned |
+| `Pricer` / `MongoPricer` (`askcos2_core/utils/pricer.py`) over a Mongo `buyables` collection | **built**: DuckDB-WASM over a 5.42 MB Parquet file, with the lookup rules in `modules/pricer` |
 
-So the "how" is **ported** — the lookup is a few lines of Python with no model
-in it, and the port will be ours. The reason it is on the critical path at all
-is not difficulty, it is consequence: the pricer is the search's **terminating
-condition**. Under the default `termination_logic` of `{"and": ["buyable"]}` a
-chemical node is terminal if and only if `bool(ppg)`, so a disagreement here
-does not move a score — it changes the *shape* of the tree, and from there the
-two searches ask different questions and every later difference is downstream
-of this one.
+So the "how" is **ported**, and the reason it is on the critical path is not
+difficulty — the lookup is a few lines of Python with no model in it — but
+consequence: the pricer is the search's **terminating condition**. Under the
+default `termination_logic` of `{"and": ["buyable"]}` a chemical node is
+terminal if and only if `bool(ppg)`, so a disagreement here does not move a
+score, it changes the *shape* of the tree, and from there the two searches ask
+different questions and every later difference is downstream of this one.
+
+**Why DuckDB for this, when a hash map would do.** The buyables want an exact
+match on one string column. DuckDB-WASM is 34 MB of engine plus a 3.0 MB
+Parquet extension, against 5.42 MB of data — six or seven times the page
+weight of what it reads. It was chosen anyway, on 2026-12-01, for uniformity:
+one engine and one access pattern across every component costs less to hold in
+your head than three, and the historian and template collections will want
+real queries. The optimisation is deferred, not ruled out, and PLAN.md's phase
+3 records which measurement would reopen it.
 
 ## The claims, in the order they are judged
 
@@ -83,42 +95,144 @@ search path.
 
 ## The bound, and why it is that size
 
-**Zero.** Worst price difference 0.0 over 200 prices, tolerance 1e-9.
+**Zero.** Worst price difference 0.0 over 200 prices, tolerance 1e-9, on both
+the `rules` and the `parquet` arm.
 
 The tolerance is not a float-accumulation argument, because there is no
 arithmetic here: a price is a decimal currency amount stored as a double and
-returned unchanged. 1e-9 is a representation allowance, and the measured
-difference is exactly 0 because both arms read the same bytes out of the same
-Mongo. A port reading Parquet will have to earn this number again, and may not
-reach 0 — Parquet's float64 round-trip is exact, but the conversion from
-Mongo's BSON doubles is a place a difference could enter.
+returned unchanged. 1e-9 is a representation allowance. That the Parquet arm
+also reaches exactly 0 is the interesting half — the conversion from Mongo's
+BSON doubles through Python floats to Parquet's float64 was the place a
+difference could have entered, and it did not.
 
 ## Over what
 
 | | |
 |---|---|
-| Catalogue | 719,250 rows, `bkms` profile's four buyables files, seed digest `b6c51d734035` |
+| Catalogue | **739,719 rows** from four buyables files, seed digest `b6c51d734035` |
+| File | 38.88 MB with every column; **5.42 MB** for the three the pricer answers with |
 | Corpus | 250 molecules: 200 sampled from the catalogue, 50 deliberate misses |
 | Machine | x86_64, upstream's own stack at upstream's own pins |
-| Run | 40 (`pricer_matches.py`, no parameters) |
+| Run | 44 (`pricer_matches.py`, no parameters), commit `a55cb6a` |
 
 **The corpus is built, not written, and it has to straddle.** The pricer's
 answer space is `{hit, miss}`, so a corpus landing entirely on one side is a
 vacuous probe: all misses is indistinguishable from a pricer outage agreeing
 with a pricer outage, since upstream returns `0.0` for a refused connection;
 all hits never tests the miss that keeps a node non-terminal.
-`compare.judge_pricer` refuses both. The 200 hits are every 3,596th row of a
+`compare.judge_pricer` refuses both. The 200 hits are every 3,698th row of a
 `smiles`-sorted scan — spread rather than clustered, so one vendor's block
 cannot supply every case — and the 50 misses are *mangles of those same
 strings*, each checked against the catalogue and kept only if really absent. A
 near-miss is the interesting miss: it is what a canonicaliser disagreement
 looks like from the pricer's side.
 
+**And the corpus is named after its contents**, because run 42 proved a name
+is not enough: a stage whose arguments were the seed digest and a filename
+restored run 40's answers over run 42's corpus after the sampling rule changed
+underneath both. Every stage that consumes the corpus is now handed the
+molecules themselves.
+
+## The catalogue is defined by a collapse, not a copy
+
+This is the part that had to be read rather than assumed. `deploy.sh` drops
+`buyables`, loads the first of four `json.gz` files and **upserts** the other
+three; `mongoimport --mode upsert` with no `--upsertFields` matches on `_id`,
+so the collection is "last writer wins in load order". Upstream's `_id` is a
+sha256 over the compound *and* the vendor, so a molecule two vendors sell gets
+two rows on purpose, and only a repeated `(compound, vendor)` pair collapses.
+
+`askcos_verify.buyables` reproduces that from the same bytes through the same
+parser, and the census is the claim:
+
+| | |
+|---|---|
+| Documents read | 744,180, from `mcule` 219,314 · `chembridge` 14,609 · `chemspace` 229,788 · `buyables` 280,469 |
+| Rows written | **739,719** — exactly `count_documents({})` |
+| Replaced by a later file | 4,461 |
+| Documents with no `_id` | 0 (refused if there were: the historian files have 12,796, which is how a wiring mistake was caught) |
+| Non-numeric prices | 0 |
+| Rows priced at or below zero | 0 |
+| Rows whose `smiles` is `""` | 3 |
+
+### Four things that were "not covered" and are now measured
+
+Over all 739,719 rows rather than over 250 molecules:
+
+- **No row's price is a string.** The fragility stays written down — pydantic
+  coerces `"1.0"`, upstream reads the price from the raw body, and a string
+  would reach the tree as a string — but with this data it is unreachable, and
+  the Parquet cannot hold one at all because the conversion refuses it.
+- **No row is priced at or below zero**, so the `bool(ppg)` versus
+  `0 < ppg <= max_ppg` divergence below is unreachable too. It was still
+  worth encoding: `expand_one`'s port had it as `ppg > 0.0` while its own
+  relevance heuristic had it as `!= 0.0`, so the port disagreed with upstream
+  *and with itself*, and no test caught it because no data reaches it.
+- **3,633 of 423,410 molecules (0.9%) are tied at their lowest price**, and
+  **every one of those ties spans two different sources** — so a tie is never
+  one that could not matter.
+- **Upstream sells the empty molecule for $15.** Three rows carry
+  `smiles: ""`, priced 100, 15 and 94. `canonicalize("")` returns `""` and
+  `lookup_smiles`'s `or smiles` fallback keeps it, so the lookup answers. The
+  conversion keeps those rows rather than refusing them, because refusing
+  them would *be* the disagreement.
+
+### Which columns ship
+
+| Column | Compressed | |
+|---|---|---|
+| `_id` | 25.15 MB | upstream's sha256 per row: random hex, so it does not compress, and two thirds of the file |
+| `properties` | 5.56 MB | vendor links; nothing on the default search path reads them |
+| `smiles` | 3.44 MB | |
+| `arrival`, `ppg`, `source`, `file`, `lead_time` | 4.71 MB | |
+
+So the page gets **5.42 MB** — `smiles`, `ppg`, `source` — and the full file
+is the verification artifact, where a difference against Mongo has an address.
+That the slim file says the same thing as the full one is *compared*, not
+argued: `buyables.projects` walks the two files **by position**, so a dropped
+column that quietly reordered rows — and so moved a tied molecule's vendor —
+would be a refutation. Run 44: 739,719 rows both sides, 0 differ.
+
+Row-group size turned out not to be a lever: 10,000 and 50,000 rows give the
+same size and the same lookup time, while 200,000 is three times slower per
+point lookup.
+
+## The implementation, and what is not yet claimed about it
+
+Three pieces, and the seams are deliberate:
+
+| | |
+|---|---|
+| `modules/pricer` | the rules, over rows handed to it. 16 tests, including rows a real catalogue is not allowed to contain |
+| `nix/pricer/catalogue.mjs` | the SQL, which takes a `query` function and does not know which DuckDB API ran it, so the page can pass the async one |
+| `nix/duckdb` | the engine, pinned, with Arrow and its dependencies bundled offline |
+
+**Batched, with no single-molecule entry point.** A scan costs the same
+whether it answers one molecule or a thousand, and a convenience function for
+one molecule is how a loop over one-at-a-time scans gets written by accident.
+
+**Parquet is not in the engine.** At duckdb-wasm 1.32.0 `read_parquet`
+autoloads a 3.0 MB extension from extensions.duckdb.org on first use. That is
+a runtime fetch from a third party in a repository whose inputs are pinned, so
+the extension is pinned too and laid out as the HOME-shaped tree DuckDB
+searches before it reaches for the network, with autoinstall and autoload
+turned **off** — a missing extension is an error on the `LOAD` rather than a
+download. `nix build .#pricer-smoke` proves it offline: it writes its own
+fixture with `COPY ... TO ... (FORMAT PARQUET)` inside the nix sandbox, where
+there is no network at all.
+
+What is **not** claimed: that this answers as upstream does. The arm exists
+(`port_answers` in `pricer_matches.py`) and has not run on the fermenter,
+because the VM reaches the network only through an attached client's
+allowlist and `extensions.duckdb.org` is not on it yet. Until that run, the
+port's evidence is its own tests and the smoke check — which is evidence
+about the code, not about upstream.
+
 ## What was set aside
 
 | Set aside | Count | Cause |
 |---|---|---|
-| Molecules excluded from the `catalogue` claim | 3 | the lowest price is shared by two or more rows |
+| Molecules excluded from the `catalogue` claim | 2 of 250 | the lowest price is shared by two or more rows |
 
 `MongoPricer.lookup_smiles` is `min(cursor, key=...)` over an **unsorted**
 `find`, and `min` keeps the first of the equal minima — so for a tied molecule
@@ -126,22 +240,23 @@ the `source` and `properties` are whichever row Mongo's storage layout yielded
 first. A claim about those would be a claim about storage layout. The price is
 still claimed: the minimum is the minimum whoever sold it.
 
+The Parquet's own order is `(smiles, arrival)` — deterministic, and explicitly
+**not** claimed to be Mongo's. The port's `lowest` keeps the first of the equal
+minima for the same reason upstream's does, so that it is wrong in the same
+way rather than tidier.
+
 The exclusion is **read out of the catalogue and stamped onto both arms**, by
 `pricer.with_ties`, and that is a correction rather than a design. Run 38
 refused it the other way: the lens filtered on a field only the rules arm
 could fill, since upstream's service returns one row and never says how many
 matched. The two arms' lenses then yielded different sets of keys and the
 comparison reported "the same molecule was answered from different catalogues"
-about molecules neither arm had disagreed about. `buyable` and `prices` both
-confirmed in that run too; the only refutation was the instrument's own
-asymmetry. **What a claim covers must be computable before the comparison,
-from the inputs, and alike for both arms** — derived from an answer, a claim's
-scope becomes a function of the thing being judged.
+about molecules neither arm had disagreed about. **What a claim covers must be
+computable before the comparison, from the inputs, and alike for both arms.**
 
 ## Why the check can fail
 
-`comparison_works` runs five assertions about the instrument before the stack
-is built, and the run records their verdicts:
+The run records the verdicts of its own instrument before the stack is built:
 
 | Deliberate breakage | Must be |
 |---|---|
@@ -150,65 +265,71 @@ is built, and the run records their verdicts:
 | one price moved, decision unchanged | refuted on `prices`, **confirmed** on `buyable` |
 | a corpus where nothing was found | refused |
 | a corpus where everything was found | refused |
+| the file and the collection identical | confirmed |
+| one row dropped from the file | refuted |
+| one row moved within the file | refuted |
+| a carried field changed | set aside (not an answer the pricer gives) |
+| an empty collection against a full file | refused |
+
+The last five are the catalogue comparison's own: a row-for-row claim whose
+instrument cannot see a dropped row would confirm every run.
 
 ## A reading neither arm can claim: how much of the catalogue is reachable
 
-**199 of 200 sampled rows are stored exactly as upstream's own RDKit spells
-them. One is not.**
+MCTS looks a molecule up by the canonical SMILES *its own* RDKit produced —
+`Chem.MolToSmiles(mol, isomericSmiles=True)` — and the lookup is an exact
+string match. So a row stored in any other spelling is **unreachable for
+upstream too**: a fragility to mirror, not to fix, and one the port cannot be
+blamed for. Measured by asking the same endpoint with `canonicalize=True`.
 
-This is not a comparison, it is a measurement of the data both arms share, and
-it is here because nothing else measures it. MCTS looks a molecule up by the
-canonical SMILES *its own* RDKit produced — `Chem.MolToSmiles(mol,
-isomericSmiles=True)` — and the lookup is an exact string match. So a row
-stored in any other spelling is **unreachable for upstream too**: an upstream
-fragility to mirror, not to fix, and one the port cannot be blamed for.
+| Run | Sampled rows | Not stored canonically |
+|---|---|---|
+| 40 | 200 | 1 — `CC(C)(C)c1ccc(OCc2ccc([Mg]Br)cc2)cc1`, a Grignard reagent |
+| 43, 44 (the current sampling) | 200 | **0** |
 
-Measured by asking the same endpoint with `canonicalize=True`, which makes the
-wrapper canonicalise with that exact call and answer for the canonical form.
-The one row that did not come back is
-`CC(C)(C)c1ccc(OCc2ccc([Mg]Br)cc2)cc1`, a Grignard reagent. **Why** it does
-not round-trip is not established here and is not guessed at: an unparseable
-row would have been found anyway, because `canonicalize()` returns `""` on
-failure and `lookup_smiles` falls back to the raw string with `or smiles`. So
-RDKit read it and produced something else, and that something else is in
-neither the catalogue nor this measurement.
+So the honest statement is weaker than the first version of this page's:
+across two samplings of 200 rows each, one row of 400 did not round-trip. It
+is not an estimate of a rate — the two samples overlap in no useful way and
+neither was drawn to estimate one. **A real number needs the whole catalogue
+through upstream's RDKit**, which is cheap and has not been done.
 
-At 1 in 200 the sample puts the unreachable fraction near 0.5%, which over
-719,250 rows would be a few thousand rows no search can reach. That is an
-estimate from 200 draws and nothing more; a real number needs the whole
-catalogue through upstream's RDKit, which is cheap and has not been done.
+Why the Grignard row did not round-trip is not established and is not guessed
+at: an unparseable row would have been found anyway, because `canonicalize()`
+returns `""` on failure and `lookup_smiles` falls back to the raw string. So
+RDKit read it and produced something else.
 
 ## What is not covered
 
-- **The port.** It does not exist. When it lands it plugs into the three
-  claims above, which are already written, as `tree_search_matches` does for
-  the search.
+- **The port against upstream.** Built, tested locally, not measured. The one
+  thing in the way is an allowlist entry, named above.
+- **The page.** Nothing in a browser reads this catalogue yet: the arm runs
+  under node, with the same engine and the same crate, which is not the same
+  as a tab that downloaded 5.42 MB over HTTP.
 - **`source` filtering.** Only `sources=None` — every catalogue — has been
-  run. An empty list is a different input again: it short-circuits to "nothing
-  is purchasable" before Mongo is touched, and `--param sources=` cannot
-  produce it on purpose.
+  run. The empty list is a different input again: it short-circuits to
+  "nothing is purchasable" before the catalogue is touched, mirrored in both
+  the crate and the SQL layer, and tested in the crate but never run as an
+  arm, because `--param sources=` cannot produce it on purpose.
 - **`max_ppg`, `max_scscore`, `min_history`, `property_criteria`.** Other
   `termination_logic` criteria, all off by default. `max_ppg` is the one worth
   returning to, because it is the only path on which the sign of a price
-  matters: `bool(ppg)` makes a negative price terminal, while `0 < ppg <=
-  max_ppg` does not.
+  matters: `bool(ppg)` makes a negative price terminal, while
+  `0 < ppg <= max_ppg` does not.
 - **`custom_buyables`.** The explicit list, which is an `or` with this answer
   and so can only add. Exercised by `tree_search_matches`, not here.
 - **The other seed profiles**, and the three buyables files individually.
-- **Rows whose `ppg` is a string.** `PricerResponse` validates one, because
-  pydantic's lax mode coerces, and upstream then reads the price from the raw
-  body — so it would reach the tree as a string: terminal via `bool("1.0")`,
-  and fatal to `rxn["ppg"] < chem["ppg"]` later. None of the 250 molecules had
-  one (`price_is_a_string: 0` on both arms). The rule is encoded and untested
-  against real data.
+- **Bulk corpora.** 250 molecules exercise the query path; they do not say
+  what a thousand-molecule batch costs, and the batching exists for that case.
 
 ## How to re-run it
 
 ```
 nix run ./verify# -- experiment run askcos verify/experiments/pricer_matches.py
+nix build .#pricer-smoke                      # the runner, over a fixture, offline
+nix run .#pricer-run -- <catalogue.parquet> <corpus.txt> <answers.jsonl>
 ```
 
-Against a recording: nothing yet, because there is no port to check against
-one. The rules themselves are covered by `verify/tests/test_pricer.py`, which
-runs in `nix flake check` and pins every behaviour above — including the two
-this page describes as corrections.
+The rules are covered by `verify/tests/test_pricer.py` and by
+`modules/pricer`'s own tests, both of which run in `nix flake check`, and
+between them they pin every behaviour above — including the two this page
+describes as corrections.

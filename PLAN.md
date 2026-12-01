@@ -892,9 +892,10 @@ this one.** The measurements above made the question worth asking, and the
 answer came back the other way from what they suggest on their own.
 
 The buyables are 5.42 MB and want an exact-match lookup on one string column,
-which is a hash map. DuckDB-WASM is roughly 30 MB of WASM, so on the pricer
-alone it is six times the page weight of the data it reads, and two cheaper
-options existed: a small Parquet reader with an index built once at load, or a
+which is a hash map. DuckDB-WASM is 34 MB of engine (plus the 3.0 MB Parquet
+extension found while wiring it up, below), so on the pricer alone it is
+several times the page weight of the data it reads, and two cheaper options
+existed: a small Parquet reader with an index built once at load, or a
 purpose-built format for the buyables. **Neither was chosen.** The decision was
 made on uniformity rather than on bytes: one engine and one access pattern
 across every component costs less to hold in your head than three, and the
@@ -902,6 +903,22 @@ historian and the template sets are bigger and will want real queries anyway.
 Where this repository can choose, it buys **less cognitive complexity at the
 price of some computational complexity**, and spends the other way only once a
 measurement says it must.
+
+**What landed with it, the same day.** `modules/pricer` (the rules in Rust, 16
+tests), `nix/pricer` (the SQL, which takes a `query` function and so does not
+know whether the blocking or the async DuckDB API ran it, plus a runner), and
+`nix/duckdb` (the engine, pinned, with Arrow and its three dependencies
+bundled offline by esbuild because duckdb-wasm ships none of them).
+
+One surprise worth the line it takes: **Parquet is not in the engine.** At
+duckdb-wasm 1.32.0 `read_parquet` autoloads a 3.0 MB extension from
+extensions.duckdb.org on first use — a runtime fetch from a third party, in a
+repository whose inputs are pinned, on a machine whose VM has no egress. So the
+extension is pinned as well and laid out as the HOME-shaped tree DuckDB
+searches before it reaches for the network, with autoinstall and autoload
+turned off so that a missing extension is an error rather than a download. That
+makes the engine's real page weight **34 MB plus 3 MB**, which is the honest
+version of the number this decision was made against.
 
 So the optimisation is deliberately deferred rather than ruled out, and this is
 the shape the later measurement would attack: the pricer reads three columns of
