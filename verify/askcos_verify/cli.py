@@ -32,7 +32,7 @@ from typing import Annotated, Any
 
 import httpx
 import typer
-from ferment import config, identity, lifetime, outbound, ssh
+from ferment import attachments, config, identity, lifetime, outbound, ssh
 from ferment.vm.base import ProviderError, VMSpec
 from ferment.vm.lima import LimaProvider
 
@@ -261,6 +261,34 @@ def _allow(cfg: dict, host: dict) -> list[str]:
     return list(host.get("outbound") or cfg["fermenter"].get("outbound") or [])
 
 
+def _carrier(name: str, allow: list[str]) -> outbound.Proxy | None:
+    """The proxy that carries `name`'s outbound connections, or None when its
+    host lists nowhere to go.
+
+    It keeps reading the list from the config for as long as it is held, and
+    says so when the list changes. An attach is held for days, and one that
+    enforced the list it started with refused a host added since with a 403
+    that read exactly like a host never added."""
+    if not allow:
+        return None
+    carrying = list(allow)
+
+    def current() -> list[str]:
+        nonlocal carrying
+        cfg = settings.load_config()
+        now = _allow(cfg, _host(cfg, name)[1])
+        added = [h for h in now if h not in carrying]
+        dropped = [h for h in carrying if h not in now]
+        if added:
+            log(f"outbound: the config now lists {', '.join(added)}; carrying it")
+        if dropped:
+            log(f"outbound: the config no longer lists {', '.join(dropped)}; refusing it")
+        carrying = now
+        return now
+
+    return outbound.Proxy(allow, refresh=current)
+
+
 def _remember(cfg: dict, name: str, host: str) -> None:
     cfg.setdefault("fermenters", {})[name] = host
     config.save(cfg)
@@ -290,7 +318,7 @@ def _push_and_start(target, name: str, allow: list[str], ferment_src: Path | Non
             raise ValueError(f"{ferment_src} is not a ferment checkout")
         log(f"pushing ferment checkout {ferment_src} to {name}...")
         ssh.push_dir(target, ferment_src.resolve(), f"{settings.VM_SRC}/ferment")
-    proxy = outbound.Proxy(allow) if allow else None
+    proxy = _carrier(name, allow)
     try:
         forwards = [proxy.forward()] if proxy else []
         if proxy:
@@ -320,7 +348,7 @@ def _report_refusals(proxy) -> None:
         log(f"outbound: refused {', '.join(refused)}; add what it needs to the host's `outbound`")
 
 
-def _build_with_outbound(target, allow: list[str], command: str, *, label: str) -> str:
+def _build_with_outbound(target, name: str, allow: list[str], command: str, *, label: str) -> str:
     """Run a command on the fermenter with this machine carrying its egress.
 
     Separate from `_push_and_start` because a build is not a deployment: the
@@ -328,7 +356,7 @@ def _build_with_outbound(target, allow: list[str], command: str, *, label: str) 
     that the VM has no route of its own, so anything that fetches needs the
     proxy held open for as long as it runs — a detached build outlives the
     tunnel and then fails as though the host were down."""
-    proxy = outbound.Proxy(allow) if allow else None
+    proxy = _carrier(name, allow)
     try:
         return _remote(
             target,
@@ -483,35 +511,61 @@ def attach(
     name: Annotated[str, typer.Argument(help="Fermenter to attach to")],
 ) -> None:
     """Hold the tunnel open: the server on a local port, and the VM's outbound
-    connections carried through this machine. Ctrl-C detaches."""
+    connections carried through this machine. Ctrl-C detaches.
+
+    One attach per fermenter from one machine, and it says who it is
+    (ferment.attachments): a second one is told which process holds the first
+    and since when, before it prints anything that reads as though it were
+    the one carrying. The `outbound` list is re-read from the config while
+    the attach is held, so editing it needs no restart."""
     cfg = settings.load_config()
+    if (held := attachments.current().get(name)) is not None:
+        _fail(ValueError(_already_attached(name, held)))
+        return
     try:
         target, spec, where = _target(cfg, name)
     except (ProviderError, ValueError) as e:
         _fail(e)
         return
     allow = _allow(cfg, spec)
-    proxy = outbound.Proxy(allow) if allow else None
+    proxy = _carrier(name, allow)
     forwards = [ssh.Forward(local=settings.CLIENT_PORT, remote=settings.VM_SERVER_PORT)]
     if proxy:
         forwards.append(proxy.forward())
     log(f"{name} (on {where}): server at {_server(cfg, name)}")
     if allow:
         log(f"carrying outbound connections to: {', '.join(allow)}")
+    mine = attachments.record(name, settings.CLIENT_PORT, None)
+    rc = 0
     try:
-        ssh.hold_tunnel(
+        rc = ssh.hold_tunnel(
             target, forwards, report=lambda what, state, msg: log(f"{what}: {state} {msg}".rstrip())
         )
     except KeyboardInterrupt:
         log("detached")
     finally:
+        attachments.release(mine)
         if proxy:
-            refused = proxy.seen.get("denied") or {}
-            proxy.close()
-            if refused:
-                log(
-                    f"outbound: refused {', '.join(refused)}; add what it needs to the host's `outbound`"
-                )
+            _report_refusals(proxy)
+    if rc:
+        # ssh has already said why, in its own words. The one worth translating
+        # is a local port in use by something that left no record: an attach
+        # from before attaches were recorded, or the ssh of one that was killed
+        # outright (the tunnel runs in a session of its own and outlives that).
+        log(
+            f"the tunnel never came up (ssh exit {rc}); nothing is attached. If ssh said "
+            f"'Address already in use', find what holds the port: lsof -nP -iTCP:{settings.CLIENT_PORT}"
+        )
+        raise typer.Exit(rc)
+
+
+def _already_attached(name: str, held: attachments.Attachment) -> str:
+    who = f"pid {held.pid}" if held.pid is not None else "another process"
+    stop = f" (kill {held.pid})" if held.pid is not None else ""
+    return (
+        f"{name} is already attached from this machine: {who}, since {held.since}. "
+        f"It is the one carrying; use it, or stop it{stop} and attach again"
+    )
 
 
 # -- the stack ----------------------------------------------------------------
@@ -548,6 +602,7 @@ def tab_digest(
         # gitlab.com directly and spends 74 seconds failing to connect.
         _build_with_outbound(
             target,
+            name,
             _allow(cfg, spec),
             f"{in_repo}nix build --no-link --print-out-paths '.#browser-headless' > /dev/null",
             label="tab-build",

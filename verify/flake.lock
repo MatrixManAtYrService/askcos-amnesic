@@ -3,11 +3,11 @@
     "ferment": {
       "flake": false,
       "locked": {
-        "lastModified": 1795965342,
-        "narHash": "sha256-/asNV9/sSB7TB67jwEpMqHW0lSWvmuWkhWbHIXDtXKE=",
+        "lastModified": 1796149151,
+        "narHash": "sha256-2o7IZ44rFpnxBL3cOy8aYx46Ms6quL5Pbr+RL/45pho=",
         "owner": "MatrixManAtYrService",
         "repo": "ferment",
-        "rev": "146397cb7d22d93903787789afaff8122e598392",
+        "rev": "57ee91995e548fc2ce5707a3b5e2583bc1c6bc73",
         "type": "github"
       },
       "original": {

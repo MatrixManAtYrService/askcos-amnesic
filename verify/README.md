@@ -408,16 +408,18 @@ came back from the cache and neither file existed. Outputs that outlive a
 rollback go under `state/`, beside the recordings; the volume is for what a
 checkpoint is a snapshot *of*.
 
-**An arm that builds something needs the hosts it fetches from, and a live
-attach carries the list it started with.** The VM has no egress of its own, so
-a stage that runs `nix build` or `nix run` needs an attached client *and* every
-host it fetches from on that client's `outbound` list
-(`~/.config/ferment/config.toml`, see ../FERMENT.md). The proxy reads that list
-**once, when the attach starts**, so adding a host to the config and
-re-submitting is not enough: the still-open attach keeps refusing it with
-`curl: (22) ... 403`, which looks exactly like a host that was never added.
-Restart the attach after editing the list. (`deploy` carries its own, freshly
-read, which is why a deploy can fetch a host the concurrent attach refuses.) The pricer's `port`
+**An arm that builds something needs the hosts it fetches from.** The VM has
+no egress of its own, so a stage that runs `nix build` or `nix run` needs an
+attached client *and* every host it fetches from on that client's `outbound`
+list (`~/.config/ferment/config.toml`, see ../FERMENT.md). The attach re-reads
+that list while it is held and says when it changes, so adding a host and
+re-submitting is enough. It was not always: an attach used to enforce the list
+it started with, and one left running under `nohup` for three days refused a
+newly added host with `curl: (22) ... 403`, which looks exactly like a host
+that was never added. Two things now say whose list refused: the 403's body
+names the proxy's pid and when it started carrying, and a second `attach` to
+the same fermenter is told the pid of the first instead of failing on the
+port. One attach per fermenter is the rule; start it where you can see it. The pricer's `port`
 arm needs `extensions.duckdb.org`, because Parquet is an autoloaded extension
 at this duckdb-wasm version and `nix/duckdb` pins it rather than letting it be
 fetched at runtime. A missing entry shows up in that stage and nowhere else:
