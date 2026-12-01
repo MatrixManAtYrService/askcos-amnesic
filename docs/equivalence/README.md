@@ -16,6 +16,7 @@ and says what was not checked.
 | [retro_template_relevance.md](retro_template_relevance.md) | the one-step retro model | same answers 76/76, scores within 1e-4, 1 template set aside |
 | [scscore.md](scscore.md) | synthetic complexity | within 5.2e-7 of the service, 76/76; upstream differs from itself by 4.3e-7 |
 | [fast_filter.md](fast_filter.md) | the plausibility filter | the same keep-or-discard decision 287/287; scores within 3.9e-6 |
+| [pricer.md](pricer.md) | the price lookup that ends a search | upstream's rules transcribed and confirmed against the service, 250/250 decisions, prices exactly; **no port verified yet** |
 
 ## What a page has to say
 

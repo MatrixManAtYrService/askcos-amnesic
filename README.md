@@ -79,7 +79,7 @@ directly. Most of it is lookups over the seeded Mongo.
 
 | Upstream | What it is | How | Status | Agreement with upstream |
 |---|---|---|---|---|
-| `buyables`, `pricer` | the catalogue, and the price lookup that ends a search | ported, over the reference data | ☐ | — |
+| `buyables`, `pricer` | the catalogue, and the price lookup that ends a search | ported, over the reference data | ☐ | — (the rules are [written down and confirmed against the running service](docs/equivalence/pricer.md), 250/250 decisions and 200/200 prices exactly; no port exists yet) |
 | `historian` | how often a chemical appears in the corpora | ported, over the reference data | ☐ | — |
 | `template` | template lookup by id | ported, over the reference data | ☐ | — |
 | `reactions` | literature precedents from the reaction corpora | — | ⏸ | — |
