@@ -32,7 +32,9 @@ and a depth that a person can check by eye.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
+import struct
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -77,6 +79,65 @@ def leaves(table: dict[str, list[list[str]]] | None = None) -> tuple[str, ...]:
 
 
 @dataclasses.dataclass(frozen=True)
+class Jitter:
+    """Move the table's scores by the error budget the ports actually have.
+
+    **What this is for.** A tree search amplifies its inputs: MCTS feeds each
+    expansion's scores back into what it explores next, so a difference far
+    below any tolerance can reorder two expansions and send the trees
+    structurally apart. Whether that actually happens at *our* error budget is
+    the open risk in PLAN's phase 5, and it does not need the port to answer —
+    upstream can be run against itself with one arm's scores nudged by exactly
+    the difference the ports have been measured to have.
+
+    That makes the risk a number before anything depends on it. If the
+    perturbed search still finds the same routes, the `Routes`-first claim is
+    earned rather than hoped for. If it does not, the shape of the problem is
+    known while there is still time to design for it.
+
+    **The defaults are measurements, not guesses.** `model_score` is
+    `retro_template_relevance`'s worst recorded difference against the service
+    (1e-4, see docs/equivalence/retro_template_relevance.md) and
+    `plausibility` is `fast_filter`'s (3.9e-6, run 33). Pass larger ones to ask
+    how much headroom there is; pass zero to disable a channel.
+
+    **Why hashlib and not `random` or `hash`.** The perturbation has to be
+    reproducible across processes and runs, or a divergence cannot be
+    attributed: a noisy perturbed arm would be indistinguishable from a search
+    that is sensitive to perturbation. `random` would need its state threaded
+    through the HTTP handler, and Python's built-in `hash` is salted per
+    process for `str`, so the same molecule would move differently in two runs
+    of the same experiment. A hash of the molecule and rank is a pure function
+    of what it describes, which is also what makes the gateway's memoization
+    harmless: asked twice, the table answers the same.
+    """
+
+    model_score: float = 1e-4
+    plausibility: float = 3.9e-6
+    #: Distinguishes two perturbed arms that should differ from each other.
+    salt: str = ""
+
+    def offset(self, scale: float, *parts: object) -> float:
+        """A fixed number in [-scale, +scale], determined by `parts`."""
+        if not scale:
+            return 0.0
+        key = "\x00".join([self.salt, *(str(part) for part in parts)])
+        digest = hashlib.blake2b(key.encode(), digest_size=8).digest()
+        # The top 53 bits, so the mapping into [0, 1) is exact in a float.
+        (raw,) = struct.unpack(">Q", digest)
+        unit = (raw >> 11) / float(1 << 53)
+        return scale * (2.0 * unit - 1.0)
+
+    def score(self, value: float, *parts: object) -> float:
+        """A model score, nudged. Clamped to [0, 1]: it is a probability."""
+        return min(1.0, max(0.0, value + self.offset(self.model_score, "score", *parts)))
+
+    def plausible(self, value: float, *parts: object) -> float:
+        """A plausibility, nudged. Clamped for the same reason."""
+        return min(1.0, max(0.0, value + self.offset(self.plausibility, "filter", *parts)))
+
+
+@dataclasses.dataclass(frozen=True)
 class Call:
     """One expansion the search asked for, in the order it asked."""
 
@@ -84,7 +145,11 @@ class Call:
     results: int
 
 
-def outcomes(smiles: str, table: dict[str, list[list[str]]] | None = None) -> list[dict[str, Any]]:
+def outcomes(
+    smiles: str,
+    table: dict[str, list[list[str]]] | None = None,
+    jitter: Jitter | None = None,
+) -> list[dict[str, Any]]:
     """Upstream's `RetroResult` list for `smiles`: [] for anything not in the table.
 
     The shape is `wrappers/tree_search/expand_one.py`'s, which the gateway
@@ -96,6 +161,12 @@ def outcomes(smiles: str, table: dict[str, list[list[str]]] | None = None) -> li
     for rank, precursors in enumerate(table.get(smiles, []), start=1):
         joined = ".".join(precursors)
         score = SCORES[min(rank, len(SCORES)) - 1]
+        plausibility = 0.8
+        if jitter is not None:
+            # Keyed on the molecule and the rank, so the same question gets the
+            # same answer however often it is asked.
+            score = jitter.score(score, smiles, rank)
+            plausibility = jitter.plausible(plausibility, smiles, rank)
         out.append(
             {
                 "outcome": joined,
@@ -122,7 +193,7 @@ def outcomes(smiles: str, table: dict[str, list[list[str]]] | None = None) -> li
                     "mapped_smiles": None,
                     # Fixed, not 1.0: a plausibility of exactly one would hide a
                     # comparison that dropped the field altogether.
-                    "plausibility": 0.8,
+                    "plausibility": plausibility,
                     "reacting_atoms": [],
                 },
             }
@@ -132,6 +203,7 @@ def outcomes(smiles: str, table: dict[str, list[list[str]]] | None = None) -> li
 
 class _Handler(BaseHTTPRequestHandler):
     table: dict[str, list[list[str]]] = TABLE
+    jitter: Jitter | None = None
     calls: list[Call] = []
     lock = threading.Lock()
 
@@ -146,7 +218,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(422, {"status": "FAIL", "error": f"not JSON: {exc}", "results": []})
             return
         smiles = request.get("smiles", "")
-        results = outcomes(smiles, self.table)
+        results = outcomes(smiles, self.table, self.jitter)
         with self.lock:
             self.calls.append(Call(smiles, len(results)))
         self._json(200, {"status": "SUCCESS", "error": "", "results": results})
@@ -178,9 +250,24 @@ class FixedExpander:
     apart.
     """
 
-    def __init__(self, port: int, table: dict[str, list[list[str]]] | None = None):
+    def __init__(
+        self,
+        port: int,
+        table: dict[str, list[list[str]]] | None = None,
+        jitter: Jitter | None = None,
+    ):
         self.table = TABLE if table is None else table
-        handler = type("_Bound", (_Handler,), {"table": self.table, "calls": [], "lock": threading.Lock()})
+        self.jitter = jitter
+        handler = type(
+            "_Bound",
+            (_Handler,),
+            {
+                "table": self.table,
+                "jitter": jitter,
+                "calls": [],
+                "lock": threading.Lock(),
+            },
+        )
         self.handler = handler
         self.server = ThreadingHTTPServer(("127.0.0.1", port), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
