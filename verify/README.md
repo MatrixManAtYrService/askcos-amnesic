@@ -137,6 +137,52 @@ needs a table whose intermediates are not.
 this judges upstream against itself — which is worth knowing first, because a
 search that does not agree with itself cannot be compared to anything.
 
+### The third arm: how much a search amplifies a rounding error
+
+A tree search feeds each expansion's scores back into what it explores next,
+so a difference far below any tolerance can reorder two expansions and send
+two trees structurally apart. Whether that happens at *our* error budget is
+the open risk in PLAN's phase 5, and answering it does not need the port:
+upstream can be run again with the table's scores moved by exactly the
+difference the ports have been measured to have.
+
+`expander.Jitter` does that, defaulting to the measured worst differences —
+1e-4 for a model score (`retro_template_relevance` against the service) and
+3.9e-6 for a plausibility (`fast_filter`, run 33). The offsets are blake2b of
+the molecule and rank rather than `random` or `hash`: a perturbed arm that
+answered differently each time it was asked would be indistinguishable from a
+search that is sensitive to perturbation, and Python's built-in `hash` is
+salted per process for `str`, so the same molecule would move differently in
+two runs of one experiment. Being a pure function of the question also makes
+the gateway's memoization harmless.
+
+The reproducibility claim must confirm. The amplification claim is allowed to
+refute and still be the run's result, because there a difference is the
+measurement rather than a fault.
+
+**What the arm measures, and what it does not.** MCTS's selection is
+
+```
+score = rxn_score_from_model * est_value / node_visits
+      + exploration_weight * sqrt(log(product_visits) / node_visits)
+```
+
+and `rxn_score_from_model` is `average_model_score`, so the model score is the
+one number that steers the search. `plausibility` is stored on the node and
+never enters that arithmetic — the filter's influence on a tree is
+*membership*, since a reaction it rejects never reaches MCTS at all. So this
+arm measures the retro model's budget faithfully and says nothing about the
+filter's, which is after the fact why `fast_filter`'s claim is `passes` rather
+than its score.
+
+It is meaningful at all because **MCTS is deterministic**: `import random`
+appears in `mcts_controller.py` and its only use is commented out, selection
+does no sampling, and this experiment bounds by `max_iterations` rather than
+the 30-second wall clock upstream defaults to. Same answers, same tree,
+bitwise. A wall-clock bound would make the whole comparison nondeterministic
+for a trivial reason, which is also why the tab will need a deterministic
+budget of its own — see PLAN's phase 6.
+
 ## The two leaf models the search calls
 
 ```
