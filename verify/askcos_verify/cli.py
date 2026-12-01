@@ -626,6 +626,57 @@ def tab_digest(
     )
 
 
+@tab_app.command("pricer")
+def tab_pricer(
+    name: Annotated[str, typer.Argument(help="Fermenter")],
+    out: Annotated[Path, typer.Option(help="Where to write the answers locally")] = Path(
+        "tab-pricer.json"
+    ),
+    port: Annotated[int, typer.Option(help="Port the page is served on, inside the VM")] = 8098,
+) -> None:
+    """Serve the pricer page in the VM, drive it, bring its answers back.
+
+    The pre-flight for `pricer_matches`' `tab` arm, over the page's own
+    fixture: six rows, five molecules, no Mongo and no catalogue to build. It
+    answers in seconds and it exercises everything the arm does that the arm's
+    own code cannot be read for -- chromium on this machine, the engine in a
+    worker, the parquet extension installed from the page's own origin.
+
+    The real catalogue belongs to a run, not to a command: `experiment run`
+    builds it from the seed and hands it to the page as an overlay.
+    """
+    cfg = settings.load_config()
+    try:
+        target, spec, _ = _target(cfg, name)
+        remote = f"{settings.vm(settings.VM_STATE)}/tab-pricer.json"
+        in_repo = f"cd {settings.vm(settings.VM_REPO)} && "
+        log(f"building the pricer page and the driver on {name}...")
+        _build_with_outbound(
+            target,
+            name,
+            _allow(cfg, spec),
+            f"{in_repo}nix build --no-link --print-out-paths '.#browser-pricer' > /dev/null",
+            label="tab-pricer-build",
+        )
+        log("driving the page...")
+        _remote(
+            target,
+            f"{in_repo}"
+            f"$(nix build --no-link --print-out-paths '.#browser-pricer')/bin/browser-pricer "
+            f"{remote} '' '' {port}",
+            label="tab-pricer-drive",
+        )
+        got = _fetch(target, remote)
+    except (ProviderError, ValueError, subprocess.CalledProcessError) as e:
+        _fail(e)
+    answered = json.loads(got)
+    out.write_text(json.dumps(answered, indent=1) + "\n")
+    log(
+        f"{len(answered['answers'])} answers over {answered['catalogue_rows']} fixture rows, "
+        f"DuckDB-WASM {answered['duckdb_version']} -> {out}"
+    )
+
+
 @stack_app.command("up")
 def stack_up(
     name: Annotated[str, typer.Argument(help="Fermenter")],
