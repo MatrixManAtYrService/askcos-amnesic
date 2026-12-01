@@ -55,7 +55,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from askcos_verify import seed
+from askcos_verify import pricer, seed
 
 #: The schema's columns, in order. `_id`, `file` and `arrival` are not what
 #: the pricer reads; they are what makes a difference against Mongo
@@ -235,19 +235,46 @@ def sorted_rows(rows: list[tuple]) -> list[tuple]:
     return sorted(rows, key=lambda row: (row[0], row[7]))
 
 
-def write(rows: list[tuple], path: Path | str, *, row_group: int = ROW_GROUP) -> Path:
-    """Write the sorted rows as one Parquet file."""
+def write(
+    rows: list[tuple],
+    path: Path | str,
+    *,
+    columns: tuple[str, ...] = COLUMNS,
+    row_group: int = ROW_GROUP,
+) -> Path:
+    """Write the sorted rows as one Parquet file.
+
+    `columns` is for the slim file the page will download. Measured over the
+    real catalogue: `_id` is 25.15 MB of the full file's 38.9 MB, because
+    upstream's sha256 per row is random hex and does not compress, while the
+    three columns the pricer answers with come to 5.4 MB for all 739,719
+    rows. The full file is the verification artifact — `_id` is what makes a
+    difference against Mongo attributable to a row — and the slim one is what
+    a visitor should have to fetch.
+
+    The two are not asserted to agree by argument. `projects` compares them.
+    """
     import pyarrow as pa
     import pyarrow.parquet as pq
 
+    unknown = [name for name in columns if name not in COLUMNS]
+    if unknown:
+        raise BuildError(f"no such column(s): {', '.join(unknown)}; have {', '.join(COLUMNS)}")
+    if pricer.KEY not in columns:
+        raise BuildError(
+            f"a catalogue without {pricer.KEY!r} cannot be looked up in: the pricer matches an "
+            f"exact "
+            f"string against that column and nothing else identifies a row to a caller."
+        )
     ordered = sorted_rows(rows)
+    where = {name: index for index, name in enumerate(COLUMNS)}
     table = pa.table(
         {
             name: pa.array(
-                [row[index] for row in ordered],
+                [row[where[name]] for row in ordered],
                 type=pa.float64() if name == "ppg" else pa.int64() if name == "arrival" else pa.string(),
             )
-            for index, name in enumerate(COLUMNS)
+            for name in columns
         }
     )
     out = Path(path)
@@ -260,7 +287,7 @@ def write(rows: list[tuple], path: Path | str, *, row_group: int = ROW_GROUP) ->
         out,
         row_group_size=row_group,
         compression="zstd",
-        use_dictionary=["source", "lead_time", "file"],
+        use_dictionary=[name for name in ("source", "lead_time", "file") if name in columns],
     )
     return out
 
@@ -322,7 +349,8 @@ def build(files: Sequence[tuple[str, Path | str]], path: Path | str, *, row_grou
 
 
 #: What the pricer answers with: the three fields `MongoPricer.lookup_smiles`
-#: puts in its response and `is_terminal` reads. The claim is about these.
+#: puts in its response and `is_terminal` reads. The claim is about these,
+#: and they are also the slim file's columns — see `write`.
 ANSWER = ("smiles", "ppg", "source")
 #: Everything else the conversion carries. Compared separately, so that a
 #: difference in a field nothing on the search path reads is reported as
@@ -403,6 +431,85 @@ def digests(rows: Iterator[dict[str, Any]]) -> dict[str, tuple[str, str]]:
             )
         out[key] = (fingerprint(row, ANSWER), fingerprint(row, CARRIED))
     return out
+
+
+@dataclasses.dataclass(frozen=True)
+class Projection:
+    """The slim file against the full one, row for row in stored order."""
+
+    full_rows: int
+    slim_rows: int
+    #: Rows whose answer fields differ, or that have no counterpart.
+    differ: int
+    columns: list[str]
+    examples: list[dict[str, str]]
+
+    @property
+    def agrees(self) -> bool:
+        return self.full_rows == self.slim_rows and self.differ == 0
+
+    def as_json(self) -> dict[str, Any]:
+        return dataclasses.asdict(self) | {"agrees": self.agrees}
+
+
+def projects(full: Path | str, slim: Path | str, *, examples: int = EXAMPLES) -> Projection:
+    """Is the slim file the full one with columns dropped, and nothing else?
+
+    The page should download `ANSWER` and no more: `_id` is two thirds of the
+    full file and nothing but this comparison reads it. But "dropping columns
+    cannot change a row" is an argument, and the reason this repository keeps
+    finding faults in its own instruments is that arguments of that shape are
+    where they hide — a different sort, a different dictionary encoding, a
+    `write` called with the rows in another order, and the slim file answers
+    a different question at 5.4 MB.
+
+    So it is compared instead, and **by position rather than by key**, which
+    is the stronger claim: the two files agree row for row in stored order,
+    so `pricer.lowest`'s tie-breaking by arrival resolves the same way in
+    both. Comparing by `smiles` would pass a slim file whose rows within a
+    molecule had been reordered, and that is exactly the difference that
+    changes which vendor a tied molecule is bought from.
+    """
+    import pyarrow.parquet as pq
+
+    slim_schema = pq.ParquetFile(slim).schema_arrow.names
+    shared = [name for name in ANSWER if name in slim_schema]
+    if not shared:
+        raise BuildError(
+            f"the slim file has none of {', '.join(ANSWER)}, so there is nothing to compare: "
+            f"it holds {', '.join(slim_schema) or 'no columns'}."
+        )
+    full_rows = pq.read_table(full, columns=shared)
+    slim_rows = pq.read_table(slim, columns=shared)
+    differ = 0
+    shown: list[dict[str, str]] = []
+    left = full_rows.to_pylist()
+    right = slim_rows.to_pylist()
+    if not left or not right:
+        raise BuildError(
+            f"the full file offered {len(left)} rows and the slim one {len(right)}: with either "
+            f"empty there is nothing to disagree about, and an empty comparison confirms "
+            f"whatever it is asked."
+        )
+    for position in range(min(len(left), len(right))):
+        if left[position] != right[position]:
+            differ += 1
+            if len(shown) < examples:
+                shown.append(
+                    {
+                        "row": str(position),
+                        "full": json.dumps(left[position], sort_keys=True),
+                        "slim": json.dumps(right[position], sort_keys=True),
+                    }
+                )
+    differ += abs(len(left) - len(right))
+    return Projection(
+        full_rows=len(left),
+        slim_rows=len(right),
+        differ=differ,
+        columns=shared,
+        examples=shown,
+    )
 
 
 def differences(

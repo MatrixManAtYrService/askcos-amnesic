@@ -134,12 +134,22 @@ class Reachable(BaseModel):
 
 
 class Converted(BaseModel):
-    """The catalogue as the port reads it, and what the conversion found."""
+    """The catalogue as the port reads it, and what the conversion found.
+
+    Two files. `path` is the verification artifact, which carries upstream's
+    `_id` so a difference against Mongo is attributable to a row; `slim` is
+    what the page downloads, holding only the three columns the pricer
+    answers with. `_id` is two thirds of the full file.
+    """
 
     path: str
     rows: int
     bytes: int
     census: dict[str, object]
+    slim: str
+    slim_bytes: int
+    #: The slim file against the full one, row for row in stored order.
+    projection: dict[str, object]
 
 
 class Matched(BaseModel):
@@ -551,12 +561,26 @@ def converted(start: Seeded, key: str, files: tuple[tuple[str, str], ...]) -> Co
             f"priced profile ({', '.join(sorted(datasets.PROFILES))})."
         )
     out = catalogue_path(key)
-    path, census = buyables.build(ordered, out)
+    rows, census = buyables.collapse(ordered)
+    path = buyables.write(rows, out)
+    # And the file a visitor fetches, which is the same rows without the
+    # columns only this comparison reads. Compared rather than argued: see
+    # `buyables.projects`.
+    slim = buyables.write(rows, catalogue_path(key, "buyables-slim"), columns=buyables.ANSWER)
+    projection = buyables.projects(path, slim)
+    if not projection.agrees:
+        raise Broken(
+            f"the slim catalogue is not the full one with columns dropped: "
+            f"{projection.differ} row(s) differ of {projection.full_rows}. It is built from the "
+            f"same rows by the same writer, so a difference here is the writer's and the full "
+            f"file cannot be trusted either."
+        )
     note(
         parquet=str(path),
         rows=census.rows,
         replaced=census.replaced,
         megabytes=f"{path.stat().st_size / 1e6:.1f}",
+        slim_megabytes=f"{slim.stat().st_size / 1e6:.1f}",
         unpriced=census.unpriced,
         empty_smiles=census.empty_smiles,
     )
@@ -565,6 +589,9 @@ def converted(start: Seeded, key: str, files: tuple[tuple[str, str], ...]) -> Co
         rows=census.rows,
         bytes=path.stat().st_size,
         census=census.as_json(),
+        slim=str(slim),
+        slim_bytes=slim.stat().st_size,
+        projection=projection.as_json(),
     )
 
 
@@ -820,6 +847,8 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         parquet=catalogue.path,
         parquet_rows=catalogue.rows,
         megabytes=f"{catalogue.bytes / 1e6:.1f}",
+        slim=catalogue.slim,
+        slim_megabytes=f"{catalogue.slim_bytes / 1e6:.1f}",
         why="the port's catalogue, from the same bytes the seed loaded",
     )
     rowwise = catalogue_matches(ready, key, catalogue.path)
@@ -827,8 +856,11 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         catalogue_agrees=rowwise.agrees,
         **{k: v for k, v in rowwise.difference.items() if k != "examples"},
     )
+    # The *slim* file, because that is the one the page will read. The full
+    # one's extra columns are for `catalogue_matches`, and an arm that read
+    # them would be claiming something about a file nobody downloads.
     parquet = parquet_answers(
-        ready, commit, drawn.digest, asked, catalogue.path, key, sources
+        ready, commit, drawn.digest, asked, catalogue.slim, key, sources
     )
 
     def judged(a: str, b: str) -> compare.PricerComparison:

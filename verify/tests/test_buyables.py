@@ -264,3 +264,76 @@ def test_an_empty_side_is_refused() -> None:
     assert "nothing to disagree about" in str(caught.value)
     with pytest.raises(buyables.BuildError):
         buyables.differences(whole, {})
+
+
+# -- the slim file the page downloads ----------------------------------------
+
+
+def test_the_slim_file_is_the_full_one_with_columns_dropped(tmp_path: Path) -> None:
+    """`_id` is 25.15 MB of the full file's 38.9 MB — upstream's sha256 per
+    row, random hex, incompressible — and nothing but the comparison against
+    Mongo reads it. The three columns the pricer answers with are 5.42 MB for
+    all 739,719 rows, which is what a visitor should have to fetch.
+
+    Compared rather than argued. "Dropping columns cannot change a row" is
+    the shape of argument this repository keeps finding its own faults in: a
+    different sort, a different encoding, `write` called with the rows in
+    another order, and the slim file answers a different question at 5.42 MB.
+    """
+    files = shelf(
+        tmp_path,
+        "a.json.gz",
+        [row("a", "CCO", 1.5, "MC"), row("b", "CCO", 9.0, "CS"), row("c", "CC", 46.0, "EM")],
+    )
+    rows, _ = buyables.collapse([files])
+    full = buyables.write(rows, tmp_path / "full.parquet")
+    slim = buyables.write(rows, tmp_path / "slim.parquet", columns=buyables.ANSWER)
+    found = buyables.projects(full, slim)
+    assert found.agrees and found.full_rows == 3 and found.differ == 0
+    assert found.columns == ["smiles", "ppg", "source"]
+    # And the lookup over either gives the same answer, ties included.
+    for smiles in ("CCO", "CC", "[Pu]"):
+        assert pricer.priced(smiles, buyables.matching(full, smiles)) == pricer.priced(
+            smiles, buyables.matching(slim, smiles)
+        )
+
+
+def test_a_reordered_slim_file_is_refused(tmp_path: Path) -> None:
+    """By position, not by key, which is the stronger claim.
+
+    `pricer.lowest` is `min`, which keeps the first of the equal minima, so
+    the order within a molecule decides a tie's `source`. A comparison by
+    `smiles` would pass a slim file whose rows had been reordered inside a
+    molecule — and that is exactly the difference that changes which vendor a
+    tied molecule is bought from.
+    """
+    files = shelf(
+        tmp_path,
+        "a.json.gz",
+        [row("a", "CCO", 5.0, "MC"), row("b", "CCO", 5.0, "CS")],
+    )
+    rows, _ = buyables.collapse([files])
+    full = buyables.write(rows, tmp_path / "full.parquet")
+    swapped = buyables.write(list(reversed(rows)), tmp_path / "slim.parquet", columns=buyables.ANSWER)
+    # `sorted_rows` is stable on (smiles, arrival), so reversing the input
+    # cannot reorder the output: the arrival numbers travel with the rows.
+    assert buyables.projects(full, swapped).agrees
+    # What a *wrong* writer would produce, built by hand: the same two rows
+    # with their arrival numbers exchanged, which is a different answer for
+    # the tie and must be caught.
+    first, second = rows
+    relabelled = [second[:7] + (first[7],), first[:7] + (second[7],)]
+    wrong = buyables.write(relabelled, tmp_path / "wrong.parquet", columns=buyables.ANSWER)
+    found = buyables.projects(full, wrong)
+    assert not found.agrees and found.differ == 2
+    assert pricer.priced("CCO", buyables.matching(full, "CCO")).source == "MC"
+    assert pricer.priced("CCO", buyables.matching(wrong, "CCO")).source == "CS"
+
+
+def test_a_catalogue_with_no_smiles_column_is_refused(tmp_path: Path) -> None:
+    files = shelf(tmp_path, "a.json.gz", [row("a", "CCO", 1.5, "MC")])
+    rows, _ = buyables.collapse([files])
+    with pytest.raises(buyables.BuildError, match="cannot be looked up in"):
+        buyables.write(rows, tmp_path / "x.parquet", columns=("ppg", "source"))
+    with pytest.raises(buyables.BuildError, match="no such column"):
+        buyables.write(rows, tmp_path / "x.parquet", columns=("smiles", "price"))
