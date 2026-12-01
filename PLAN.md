@@ -1119,6 +1119,25 @@ that only exists once the clone can make some.
   `results/*`, `banlist/`, `buyables/*`, `template/*`, `rdkit/*`, `draw/`.
   Unported paths return a clear "not available" response.
 - Two-layer cache with lazy module instantiation, export and import.
+- **The search's stopping rule has to be deterministic, or the replay is not a
+  replay.** Upstream bounds a search by `expansion_time`, a wall clock
+  defaulting to 30 seconds, so the same search on a faster machine runs more
+  iterations and builds a bigger tree. A cached search whose stop point came
+  from a clock cannot be replayed to the same tree — the rehearsal and the
+  demo would differ, which defeats this phase's exit condition. So the tab
+  bounds work deterministically: `max_iterations`, or a self-metered budget
+  counting expansions or callee calls.
+
+  WASM fuel is the obvious thought and is not available to us: fuel is an
+  engine feature (Wasmtime's `consume_fuel`, Wasmer's metering middleware),
+  not part of WebAssembly, and neither a browser nor node exposes anything
+  like it. A counter in our own Rust is coarser and is deterministic, which is
+  the property that matters here.
+
+  This is a *product* requirement and not an equivalence one. Phase 5's
+  comparison bounds both arms by `max_iterations`, upstream's own deterministic
+  bound, because a port that stopped by a better rule would be answering a
+  different question rather than the same question more tightly.
 - Exit: a rehearsed search replays instantly after closing and reopening the
   tab, without loading any model.
 
