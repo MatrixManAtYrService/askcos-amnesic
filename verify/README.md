@@ -383,3 +383,17 @@ ruff check askcos_verify --select E,W,F,I,UP,B,SIM --line-length 120
 `fermenter deploy NAME` pushes this checkout and restarts the VM's units, so an
 edit here is one command away from running there. `--ferment-src ~/src/ferment`
 pushes a ferment checkout too, for co-developing the two.
+
+**Type-check an experiment script before deploying it.** The fermenter runs
+`ruff` *and* `ty` over the script it is handed and refuses to run one that
+fails either, so a type error costs a deploy and a submit to find out:
+
+```
+nix develop ./verify -c ty check experiments/<name>.py
+```
+
+Run 39 was spent on four of them. The usual cause is a stage returning
+`dict[str, object]`: a stage's value crosses a process boundary as JSON and
+comes back typed only if something says what the type is, so return a small
+`BaseModel` instead and read its attributes. The wider tree, tests included,
+has diagnostics that predate this and are not gated — the gate is the script.

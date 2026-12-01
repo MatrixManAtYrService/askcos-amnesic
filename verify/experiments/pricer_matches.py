@@ -63,6 +63,7 @@ import urllib.request
 from pathlib import Path
 
 from ferment.flow import FlowExperiment, experiment, note, stage
+from pydantic import BaseModel
 
 from askcos_verify import compare, datasets, pricer, stack
 from askcos_verify.stages import (
@@ -79,6 +80,33 @@ from askcos_verify.stages import (
 )
 
 MONGO = "mongodb://127.0.0.1:27017"
+
+
+class Drawn(BaseModel):
+    """The corpus a run was built from. A model rather than a dict, because a
+    stage's value crosses a process boundary as JSON and comes back typed only
+    if something says what the type is."""
+
+    path: str
+    molecules: int
+    hits: int
+    #: The sampled catalogue rows, apart from the mangles: what `spellings`
+    #: may be asked about, since the mangles are absent on purpose.
+    sampled: list[str]
+
+
+class Ambiguous(BaseModel):
+    """The corpus molecules the catalogue prices ambiguously."""
+
+    molecules: list[str]
+
+
+class Reachable(BaseModel):
+    """How much of the sampled catalogue a canonical-SMILES lookup can reach."""
+
+    canonical: int
+    unreachable: int
+    examples: list[dict[str, str]]
 
 
 @dataclasses.dataclass
@@ -177,7 +205,7 @@ def comparison_works(commit: str) -> dict[str, str]:
 
 
 @stage("pricer-corpus-{key}", checkpoint=True, uses_stack=False, reads=True)
-def corpus(start: Seeded, key: str, hits: int, misses: int) -> dict[str, object]:
+def corpus(start: Seeded, key: str, hits: int, misses: int) -> Drawn:
     """Draw a corpus from the catalogue, straddling hit and miss by construction.
 
     Deterministic in the catalogue and in the counts, and in nothing else: the
@@ -242,12 +270,9 @@ def corpus(start: Seeded, key: str, hits: int, misses: int) -> dict[str, object]
             "no mangle of any sampled molecule was absent from the catalogue, so the corpus "
             "is all hits and the comparison would refuse it"
         )
-    return {
-        "path": str(path),
-        "molecules": len(molecules),
-        "hits": len(sampled),
-        "sampled": sampled,
-    }
+    return Drawn(
+        path=str(path), molecules=len(molecules), hits=len(sampled), sampled=sampled
+    )
 
 
 def _mangles(smiles: str) -> list[str]:
@@ -359,7 +384,7 @@ def rules_answers(
 
 
 @stage("pricer-ties-{key}", checkpoint=True, uses_stack=False, reads=True)
-def tied(start: Seeded, key: str, corpus_path: str) -> dict[str, object]:
+def tied(start: Seeded, key: str, corpus_path: str) -> Ambiguous:
     """Which corpus molecules the catalogue prices ambiguously.
 
     A property of the catalogue, read once and applied to both arms — see
@@ -379,11 +404,11 @@ def tied(start: Seeded, key: str, corpus_path: str) -> dict[str, object]:
         if pricer.tie_is_arbitrary(rows):
             ambiguous.append(smiles)
     note(tied=len(ambiguous), why="the lowest price is shared, so `source` is the cursor's order")
-    return {"molecules": ambiguous}
+    return Ambiguous(molecules=ambiguous)
 
 
 @stage("pricer-spellings-{key}", checkpoint=True, uses_stack=False, reads=True)
-def spellings(start: Seeded, key: str, sampled: tuple[str, ...]) -> dict[str, object]:
+def spellings(start: Seeded, key: str, sampled: tuple[str, ...]) -> Reachable:
     """How many sampled catalogue rows are stored as upstream's RDKit spells them.
 
     Not a comparison between arms: a reading of the data both arms share. MCTS
@@ -428,11 +453,7 @@ def spellings(start: Seeded, key: str, sampled: tuple[str, ...]) -> dict[str, ob
             if len(examples) < 10:
                 examples.append({"stored": smiles, "answered": str(answered)})
     note(canonical=canonical, unreachable=unreachable)
-    return {
-        "canonical": canonical,
-        "unreachable": unreachable,
-        "examples": examples,
-    }
+    return Reachable(canonical=canonical, unreachable=unreachable, examples=examples)
 
 
 def _molecules(path: Path) -> list[str]:
@@ -511,9 +532,8 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     x.note(buyables=ready.collections.get("askcos.buyables"), documents=ready.documents)
 
     drawn = corpus(ready, key, p.hits, p.misses)
-    corpus_path = str(drawn["path"])
-    sampled = tuple(drawn["sampled"])  # type: ignore[arg-type]
-    x.note(corpus=corpus_path, molecules=drawn["molecules"], hits=drawn["hits"])
+    corpus_path = drawn.path
+    x.note(corpus=corpus_path, molecules=drawn.molecules, hits=drawn.hits)
 
     service = upstream_answers(ready, commit, corpus_path, key, sources)
     rules = rules_answers(ready, commit, corpus_path, key, sources)
@@ -522,13 +542,13 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     # service cannot know it -- it returns one row and never says how many
     # matched -- so leaving it to the arms made the `catalogue` claim cover
     # different molecules on each side, which is run 38's refutation.
-    ambiguous = set(tied(ready, key, corpus_path)["molecules"])  # type: ignore[arg-type]
+    ambiguous = set(tied(ready, key, corpus_path).molecules)
     x.note(tied=len(ambiguous), why="left out of the `catalogue` claim, on both arms alike")
 
-    reach = spellings(ready, key, sampled)
+    reach = spellings(ready, key, tuple(drawn.sampled))
     x.note(
-        canonical_rows=reach["canonical"],
-        unreachable_rows=reach["unreachable"],
+        canonical_rows=reach.canonical,
+        unreachable_rows=reach.unreachable,
         why="a row upstream's own RDKit spells differently is unreachable for upstream too",
     )
 
@@ -542,9 +562,9 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
 
     return {
         "comparison_checked": checked,
-        "corpus": drawn,
+        "corpus": drawn.model_dump(exclude={"sampled"}),
         "arms": {"upstream-service": service, "rules": rules},
-        "reachability": reach,
+        "reachability": reach.model_dump(),
         "comparison": comparison.as_json(),
         "verdict": comparison.verdict,
         "params": dataclasses.asdict(p),
