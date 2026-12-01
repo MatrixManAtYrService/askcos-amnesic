@@ -2,11 +2,27 @@
 
 Increment 5 of FERMENT.md. The comparison this builds toward is the port's
 tree search against upstream's; the port has no tree search yet (PLAN.md phase
-5), so what runs today is the upstream arm, twice, and the claim that it is
-reproducible at all. That is not a placeholder: a search that does not agree
-with itself cannot be compared to anything, and finding that out is the
-cheapest possible way to learn that the whole comparison needs a different
-design.
+5), so what runs today is the upstream arm twice, the claim that it is
+reproducible at all, and a third arm that answers a question the port is not
+needed for. That is not a placeholder: a search that does not agree with
+itself cannot be compared to anything, and finding that out is the cheapest
+possible way to learn that the whole comparison needs a different design.
+
+**The third arm measures amplification.** A tree search feeds each
+expansion's scores back into what it explores next, so a difference far below
+any tolerance can reorder two expansions and send the trees structurally
+apart. Whether that happens at *our* error budget is phase 5's open risk, and
+upstream can answer it alone: run it again with the table's scores moved by
+exactly the difference the ports have been measured to have
+(`expander.Jitter`). The reproducibility claim must confirm; the amplification
+claim is allowed to refute and still be the run's result, because there it is
+the measurement rather than a fault.
+
+MCTS is deterministic, which is what makes this meaningful. `import random`
+appears in `mcts_controller.py` and its only use is commented out, there is no
+sampling in selection, and the bound here is `max_iterations` rather than the
+30-second wall clock upstream defaults to. So the same answers give the same
+tree bitwise, and any difference the third arm shows is the perturbation's.
 
 **The expander is a table, not a model** (`askcos_verify.expander`). Upstream's
 MCTS asks the gateway for one-step expansions, and the gateway asks whatever
@@ -118,6 +134,15 @@ class Params:
     # SMILES is still accepted, for a deliberately partial one.
     buyables: str = ""
     tolerance: float = trees.SCORE_TOLERANCE
+    # How far to nudge the table's scores for the third arm, and so what
+    # question that arm answers: *at the error budget the ports actually have,
+    # does this search still find the same routes?* The defaults are the
+    # measured worst differences, not guesses -- see `expander.Jitter`.
+    #
+    # Zero both and the perturbed arm becomes a third unperturbed one, which
+    # is a way to check that the arm's machinery adds nothing by itself.
+    jitter_model_score: float = 1e-4
+    jitter_plausibility: float = 3.9e-6
 
 
 class Searched(BaseModel):
@@ -258,7 +283,13 @@ def comparison_works(commit: str) -> dict[str, str]:
 
 
 @stage("tree-searched-{arm}-{commit}", uses_stack=False, reads=True)
-def searched(start: Seeded, commit: str, arm: str, p: Params) -> Searched:
+def searched(
+    start: Seeded,
+    commit: str,
+    arm: str,
+    p: Params,
+    jitter: expander.Jitter | None = None,
+) -> Searched:
     """Run one search against the standing stack and record the tree.
 
     `start` is the *seeded* handoff, not the deployed one: restoring it brings
@@ -272,8 +303,12 @@ def searched(start: Seeded, commit: str, arm: str, p: Params) -> Searched:
     """
     wait_until_up(start.modules)
     out = work_path(f"tree-{arch()}", f"{arm}-{_target_tag(p.target)}", commit).with_suffix(".tree.json")
-    with expander.FixedExpander(port=EXPANDER_PORT) as fake:
-        note(expander=fake.url, table=len(expander.TABLE))
+    with expander.FixedExpander(port=EXPANDER_PORT, jitter=jitter) as fake:
+        note(
+            expander=fake.url,
+            table=len(expander.TABLE),
+            jitter="none" if jitter is None else f"score={jitter.model_score} filter={jitter.plausibility}",
+        )
         response = _ask_mcts(start.ports.get("gateway", 9100), _request(p))
         asked = [call.smiles for call in fake.calls]
     if not asked:
@@ -362,7 +397,7 @@ def _target_tag(target: str) -> str:
 
 @experiment()
 def tree_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
-    """Record upstream's tree search twice and judge the pair."""
+    """Record upstream's tree search three times: twice alike, once perturbed."""
     commit = stack.pushed_commit(REPO)
     modules = tuple(m.strip() for m in p.modules.split(",") if m.strip())
     x.note(
@@ -395,12 +430,41 @@ def tree_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     restart_gateway(modules)
     second = searched(ready, commit, "upstream-b", p)
 
+    # The third arm: the same upstream, asked the same question, with the
+    # table's scores moved by the difference the ports have been *measured* to
+    # have. See `expander.Jitter` for why this does not need the port to exist.
+    #
+    # What it can and cannot say. MCTS's selection is
+    # `rxn_score_from_model * est_value / visits + weight * sqrt(...)`, and
+    # `rxn_score_from_model` is `average_model_score` -- so the model score is
+    # the one number that steers the search, and `plausibility` is stored on
+    # the node without entering the arithmetic. This arm therefore measures
+    # the retro model's budget faithfully and says nothing about the filter's,
+    # whose influence on a tree is membership rather than score: a reaction the
+    # filter rejects never reaches MCTS at all. That is why `fast_filter`'s
+    # claim is `passes` and not its score.
+    jitter = expander.Jitter(
+        model_score=p.jitter_model_score,
+        plausibility=p.jitter_plausibility,
+        salt="perturbed",
+    )
+    restart_gateway(modules)
+    perturbed = searched(ready, commit, "upstream-perturbed", p, jitter)
+
     comparison = compare.judge_trees(
         trees.read(first.path), trees.read(second.path), tolerance=p.tolerance
+    )
+    # Judged separately and reported separately: a difference here is not a
+    # fault, it is the measurement. The reproducibility claim above must
+    # confirm; this one is allowed to refute and still be the run's result.
+    amplification = compare.judge_trees(
+        trees.read(first.path), trees.read(perturbed.path), tolerance=p.tolerance
     )
     summary = compare.summarise([comparison])
     for claim in summary["claims"]:
         x.note(claim=claim)
+    for judgement in amplification.judgements:
+        x.note(amplification=f"{judgement.lens}: {judgement.verdict}", why=judgement.why)
 
     # The port's arm, named and not faked. When PLAN.md phase 5 lands, this is
     # where its recording joins, and the claims above are already written.
@@ -414,6 +478,18 @@ def tree_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         arch=arch(),
         comparison_checked=checked,
         expander=expander_url,
-        arms={"upstream-a": first.model_dump(), "upstream-b": second.model_dump(), "tab": None},
+        arms={
+            "upstream-a": first.model_dump(),
+            "upstream-b": second.model_dump(),
+            "upstream-perturbed": perturbed.model_dump(),
+            "tab": None,
+        },
+        amplification={
+            "budget": {"model_score": p.jitter_model_score, "plausibility": p.jitter_plausibility},
+            "claims": [
+                f"{j.lens}: {j.verdict}" for j in amplification.judgements
+            ],
+            "stats": amplification.stats,
+        },
         **summary,
     )
