@@ -222,11 +222,15 @@ fixture with `COPY ... TO ... (FORMAT PARQUET)` inside the nix sandbox, where
 there is no network at all.
 
 What is **not** claimed: that this answers as upstream does. The arm exists
-(`port_answers` in `pricer_matches.py`) and has not run on the fermenter,
-because the VM reaches the network only through an attached client's
-allowlist and `extensions.duckdb.org` is not on it yet. Until that run, the
-port's evidence is its own tests and the smoke check — which is evidence
-about the code, not about upstream.
+(`port_answers` in `pricer_matches.py`) and has not run on the fermenter.
+Run 46 reached it and stopped there with `curl: (22) ... 403` fetching the
+pinned extension: the VM has no egress of its own and reaches the network
+only through an attached client's allowlist, which does not yet name
+`extensions.duckdb.org`. Everything before that arm reproduced in the same
+run — 739,719 rows row-for-row, both earlier arms at 200 found and 50 missed —
+so the gap is one allowlist entry and not a problem with the port. Until the
+arm runs, the port's evidence is its own 16 tests and the offline smoke
+check, which is evidence about the code and not about upstream.
 
 ## What was set aside
 
