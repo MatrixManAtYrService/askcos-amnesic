@@ -420,10 +420,21 @@ that was never added. Two things now say whose list refused: the 403's body
 names the proxy's pid and when it started carrying, and a second `attach` to
 the same fermenter is told the pid of the first instead of failing on the
 port. One attach per fermenter is the rule; start it where you can see it. The pricer's `port`
-arm needs `extensions.duckdb.org`, because Parquet is an autoloaded extension
-at this duckdb-wasm version and `nix/duckdb` pins it rather than letting it be
-fetched at runtime. A missing entry shows up in that stage and nowhere else:
-the arms before it build nothing.
+and `tab` arms need `extensions.duckdb.org`, because Parquet is an autoloaded
+extension at this duckdb-wasm version and `nix/duckdb` pins it rather than
+letting it be fetched at runtime. A missing entry shows up in those stages and
+nowhere else: the arms before them build nothing. Neither arm fetches it at
+*run* time — the node one finds it under HOME, the page serves it from its own
+origin — so the host is needed to build the pin, not to use it.
+
+**Pre-flight an arm that needs a browser.** `tab pricer NAME` serves the
+pricer page in the VM, drives it in headless chromium and brings its answers
+back, over the six-row fixture the page ships: no Mongo, no catalogue to
+build, seconds. Whether chromium, the worker and the extension-over-HTTP work
+on that machine is not something the arm's code can be read for, and finding
+out inside a run costs the forty minutes the upstream arm spends re-recording
+whenever the deployed commit moves. `tab digest NAME` is the same idea for the
+retro page.
 
 **A new module under `askcos_verify` needs a deploy before the script that
 imports it will run.** The script is sent per run; the package it imports is

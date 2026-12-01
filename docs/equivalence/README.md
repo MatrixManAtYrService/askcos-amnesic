@@ -17,7 +17,7 @@ and says what was not checked.
 | [scscore.md](scscore.md) | synthetic complexity | within 5.2e-7 of the service, 76/76; upstream differs from itself by 4.3e-7 |
 | [fast_filter.md](fast_filter.md) | the plausibility filter | the same keep-or-discard decision 287/287; scores within 3.9e-6 |
 | [expand_one.md](expand_one.md) | one retrosynthetic step: the orchestration around the models | the port and its verification seam exist; **nothing measured yet**, and the three deliberate divergences are recorded |
-| [pricer.md](pricer.md) | the price lookup that ends a search | DuckDB-WASM and `modules/pricer` agree with the running service, 250/250 decisions and 200/200 prices exactly, over a 5.42 MB Parquet that holds what Mongo holds row for row (739,719 rows); **no browser arm yet** |
+| [pricer.md](pricer.md) | the price lookup that ends a search | a headless browser tab agrees with the running service, 250/250 decisions and 200/200 prices exactly, over a 5.42 MB Parquet it downloaded over HTTP and counted 739,719 rows in — the same rows the collection holds |
 
 ## What a page has to say
 

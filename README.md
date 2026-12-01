@@ -47,7 +47,7 @@ started · ⏸ deferred, with the reason in PLAN.md
 | `rdchiral_cpp` 1.1.2 (template application) | the same C++ under Emscripten, in the same module | compiled | ✅ | [rdchiral's 43 cases pass; precursors identical, 76/76](docs/equivalence/chemistry.md) |
 | PyTorch 1.12 under TorchServe | ONNX Runtime Web over a converted graph | converted + external | ✅ for template relevance | [logits within 6.3e-5 of PyTorch; browser within 5.7e-6 of that](docs/equivalence/inference.md) |
 | TensorFlow 2.7 (`fast_filter`) | a Rust port in WASM; `tf2onnx` was abandoned, see the page | ported | ✅ | [the model it served now runs with no TensorFlow and no ONNX in the tab](docs/equivalence/fast_filter.md) |
-| MongoDB, seeded with reference data | DuckDB-WASM over static Parquet, pinned in `nix/duckdb` | external | ◑ for the buyables | [the buyables as Parquet are row-for-row what the collection holds, 739,719 rows, and queried through DuckDB they answer as the service does](docs/equivalence/pricer.md) — the other collections are not converted yet ([775,812 documents seeded](FERMENT.md#the-reference-data-done-775812-documents-on-the-shelf)) |
+| MongoDB, seeded with reference data | DuckDB-WASM over static Parquet, pinned in `nix/duckdb` | external | ✅ for the buyables | [a tab reading the buyables as Parquet answers as the running service does, and the file holds what the collection holds row for row, 739,719 rows](docs/equivalence/pricer.md) — the other collections are not converted yet ([775,812 documents seeded](FERMENT.md#the-reference-data-done-775812-documents-on-the-shelf)) |
 | Celery, RabbitMQ, Redis | an in-page job runner speaking the same submit-then-poll protocol | ported | ☐ | — |
 | The FastAPI gateway (`askcos2_core`) | an in-page adapter answering `/api/*` | ported | ☐ | — |
 | The Vue frontend (`askcos-vue-nginx`) | built from source with a one-line API patch | upstream's own | ☐ | — |
@@ -79,7 +79,7 @@ directly. Most of it is lookups over the seeded Mongo.
 
 | Upstream | What it is | How | Status | Agreement with upstream |
 |---|---|---|---|---|
-| `buyables`, `pricer` | the catalogue, and the price lookup that ends a search | ported, over the reference data | ◑ | [DuckDB-WASM and `modules/pricer` match the running service: 250/250 decisions, 200/200 prices exactly, over a 5.42 MB Parquet that holds what the collection holds row for row, 739,719 rows](docs/equivalence/pricer.md) — ◑ rather than ✅ because the arm runs under node and no browser has read the catalogue yet |
+| `buyables`, `pricer` | the catalogue, and the price lookup that ends a search | ported, in a tab | ✅ | [a headless browser tab matches the running service: 250/250 decisions, 200/200 prices exactly, over a 5.42 MB Parquet it fetched over HTTP and counted 739,719 rows in — the rows the collection holds](docs/equivalence/pricer.md). The engine runs in a worker and the parquet extension is served by the page, so nothing reaches extensions.duckdb.org |
 | `historian` | how often a chemical appears in the corpora | ported, over the reference data | ☐ | — |
 | `template` | template lookup by id | ported, over the reference data | ☐ | — |
 | `reactions` | literature precedents from the reaction corpora | — | ⏸ | — |

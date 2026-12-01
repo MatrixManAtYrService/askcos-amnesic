@@ -1,23 +1,26 @@
 # The pricer: is this molecule purchasable?
 
-**Headline: the port agrees with the running service — 250/250 decisions,
-200/200 prices at a worst difference of 0, and the catalogue it reads holds
-what Mongo holds row for row, all 739,719 of them.**
+**Headline: a browser tab agrees with the running service — 250/250
+decisions, 200/200 prices at a worst difference of 0, over a 5.42 MB file the
+page downloaded over HTTP and counted 739,719 rows in for itself.**
 
-Four things are claimed below, each a different claim, and the point of having
-four is that they fail separately:
+Five things are claimed below, each a different claim, and the point of having
+five is that they fail separately:
 
 | | What it says | Status |
 |---|---|---|
-| `rules` | the sentences written after reading upstream's Python are true of the running service | ✅ run 48 |
-| `catalogue_matches` | the Parquet file holds every row the collection holds, and the same answers | ✅ run 48, all 739,719 rows |
-| `parquet` | those rules, over that file, answer as the service does | ✅ run 48 |
-| `port` | **DuckDB-WASM and `modules/pricer`** — the code the tab carries — answer as the service does | ✅ run 48 |
+| `rules` | the sentences written after reading upstream's Python are true of the running service | ✅ run 49 |
+| `catalogue_matches` | the Parquet file holds every row the collection holds, and the same answers | ✅ run 49, all 739,719 rows |
+| `parquet` | those rules, over that file, answer as the service does | ✅ run 49 |
+| `port` | **DuckDB-WASM and `modules/pricer`** — the code the tab carries — answer as the service does | ✅ run 49 |
+| `tab` | that same code **in a headless browser**: engine in a worker, extension over HTTP, catalogue over HTTP | ✅ run 49 |
 
-What is still not claimed is a *browser*: the port's arm runs under node, with
-the same engine and the same crate, which is not the same thing as a tab that
-downloaded 5.42 MB over HTTP. That is the next measurement, and the row in the
-README stays ◑ until it exists.
+The last two are the pair worth reading together. `port` runs under node, with
+the blocking API, the extension found in a HOME-shaped directory and the
+catalogue read off a local disk; `tab` changes all three of those and nothing
+else — same SQL file, same crate. So a difference between them would be about
+the place, and a difference between either and the service would be about the
+code.
 
 ## What replaces what
 
@@ -208,8 +211,14 @@ Three pieces, and the seams are deliberate:
 | | |
 |---|---|
 | `modules/pricer` | the rules, over rows handed to it. 16 tests, including rows a real catalogue is not allowed to contain |
-| `nix/pricer/catalogue.mjs` | the SQL, which takes a `query` function and does not know which DuckDB API ran it, so the page can pass the async one |
-| `nix/duckdb` | the engine, pinned, with Arrow and its dependencies bundled offline |
+| `nix/pricer/catalogue.mjs` | the SQL, which takes a `query` function and does not know which DuckDB API ran it: node passes the blocking one, the page the async one |
+| `nix/duckdb` | the engine, pinned, with Arrow and its dependencies bundled offline, in a node target and a browser one |
+| `nix/browser/pricer.{html,mjs}` | the page: the engine in a worker, the extension installed from this origin, the catalogue over HTTP |
+
+Everything in `catalogue.mjs` is `async` and awaits its `query`, which is the
+whole cost of serving both APIs from one copy of the SQL — an `await` on the
+blocking API's bare rows is a microtask, and a second copy of the SQL would
+have been a second thing to keep in step.
 
 **Batched, with no single-molecule entry point.** A scan costs the same
 whether it answers one molecule or a thousand, and a convenience function for
@@ -225,13 +234,32 @@ download. `nix build .#pricer-smoke` proves it offline: it writes its own
 fixture with `COPY ... TO ... (FORMAT PARQUET)` inside the nix sandbox, where
 there is no network at all.
 
-**Measured, run 48**: 250 molecules, 200 purchasable, 489 catalogue rows
+A browser has no HOME to search, so the page gets the same pinned file a
+different way: the static host that served the page also serves a
+repository-shaped directory, the page says `SET custom_extension_repository`
+and then `INSTALL parquet` **explicitly**, and autoinstall and autoload stay
+off exactly as under node. One fetch can happen and it goes to this origin;
+extensions.duckdb.org is not reached from either place. (It is still needed on
+the fermenter's outbound allowlist, because that is where the pin is *built*.)
+
+**Measured, run 49**: 250 molecules, 200 purchasable, 489 catalogue rows
 matched, every decision and every price the same as the service's, and the
-same 2 ties set aside. The engine took 4.7 s to come up and one query
-answered all 250 molecules in 1.7 s over the 5.42 MB file — printed because
-the numbers are free while the engine is loaded, and **not** a performance
-claim: it is one cold query on a box running three VMs, and the page has not
-been measured at all.
+same 2 ties set aside — on *both* runner arms, node and the tab, with
+identical statistics down to the cheapest price found (0.23).
+
+The numbers each printed while its engine was already loaded, and **not** as
+a performance claim — one cold query each on a box running three VMs:
+
+| | node (`port`) | a headless tab (`tab`) |
+|---|---|---|
+| engine up | 4,662 ms | 4,556 ms |
+| the catalogue in hand | read off disk | 104 ms over HTTP |
+| one query, all 250 molecules | 1,723 ms | 1,569 ms |
+| the rules over the rows | — | 44 ms |
+
+What the tab adds beyond agreeing: it counted **739,719 rows** in the file it
+had downloaded itself, so the catalogue claim is about the bytes that crossed
+the wire and not only about the file the conversion wrote.
 
 Three runs were spent getting here and the failures are worth more than the
 success. Run 45 died in the `parquet` arm with a bare `FileNotFoundError`,
@@ -243,6 +271,14 @@ and 47 then died in this arm with `curl: (22) ... 403` on the pinned
 extension — the second one *after* the host had been added to the allowlist,
 because an attach reads that list once when it starts and the one holding the
 tunnel was three days old.
+
+The browser arm cost one bug of its own, and it is the kind worth writing
+down: the worker fetches the engine, so a relative `./duckdb/duckdb.wasm` was
+resolved against `/duckdb/duckdb-worker.js` and asked the host for
+`/duckdb/duckdb/duckdb.wasm`. The 404 does not reject — the page simply never
+becomes ready — so the only evidence was one line in the server's log. The URL
+is absolute now, with the reason beside it, and `tab pricer` exists so that
+the next failure of this shape costs seconds instead of a run.
 
 ## What was set aside
 
@@ -316,15 +352,17 @@ RDKit read it and produced something else.
 
 ## What is not covered
 
-- **The page.** Nothing in a browser reads this catalogue yet: the arm runs
-  under node, with the same engine and the same crate, which is not the same
-  as a tab that downloaded 5.42 MB over HTTP. In the page the engine runs in a
-  worker through the async API and the extension is served by the page itself
-  rather than found in a HOME-shaped directory, so both of those are untested
-  paths.
-- **What any of it costs.** The timings above are one cold query. Page weight,
-  cold start and a bulk corpus are phase-9 measurements, and they are the ones
-  that would reopen PLAN.md's choice of engine.
+- **A page a person opens.** The `tab` arm is headless chromium driven over
+  the DevTools protocol, which is a browser but not a visit: no cache, one
+  profile created and thrown away, and `pricer.html` on its own rather than
+  the retro page beside it. The panel itself has been clicked through by hand
+  on a Mac over the fixture, which is a different, weaker thing.
+- **What any of it costs.** The timings above are one cold query each. Page
+  weight, cold start and a bulk corpus are phase-9 measurements, and they are
+  the ones that would reopen PLAN.md's choice of engine. The one number worth
+  writing down now: the pricer page's assets are **37 MB** served, of which 34
+  is the engine and 3.0 the parquet extension — against 5.42 MB for the whole
+  catalogue, which is the cost phase 3 knowingly accepted.
 - **`source` filtering.** Only `sources=None` — every catalogue — has been
   run. The empty list is a different input again: it short-circuits to
   "nothing is purchasable" before the catalogue is touched, mirrored in both
@@ -347,7 +385,18 @@ RDKit read it and produced something else.
 nix run ./verify# -- experiment run askcos verify/experiments/pricer_matches.py
 nix build .#pricer-smoke                      # the runner, over a fixture, offline
 nix run .#pricer-run -- <catalogue.parquet> <corpus.txt> <answers.jsonl>
+
+nix run ./verify# -- tab pricer askcos        # the page on the fermenter, over its fixture
+nix run .#browser-page -- 8098                # then open /pricer.html yourself
+nix run .#browser-pricer -- answers.json [catalogue.parquet] [corpus.txt]
 ```
+
+`tab pricer` is the pre-flight for the browser arm: six fixture rows, five
+molecules, no Mongo, seconds. It answers the question reading the code cannot
+— whether chromium, the worker and the extension-over-HTTP work on that
+machine — before a run spends forty minutes re-recording upstream to find out.
+`browser-pricer` with no catalogue reads the fixture the page ships, so
+opening the page is enough to see it work.
 
 The rules are covered by `verify/tests/test_pricer.py` and by
 `modules/pricer`'s own tests, both of which run in `nix flake check`, and

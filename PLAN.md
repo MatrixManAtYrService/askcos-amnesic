@@ -904,18 +904,31 @@ Where this repository can choose, it buys **less cognitive complexity at the
 price of some computational complexity**, and spends the other way only once a
 measurement says it must.
 
-**And it is measured, run 48**: DuckDB-WASM and `modules/pricer` answer the
-250-molecule corpus exactly as upstream's running service does, over the
-5.42 MB file that holds the collection row for row. The engine took 4.7 s to
-come up and one query answered all 250 molecules in 1.7 s, which is not a
-performance claim — one cold query on a box running three VMs — but is the
-first number of any kind for this engine in this repository.
+**And it is measured in the place it ships, run 49**: a headless browser tab
+answers the 250-molecule corpus exactly as upstream's running service does,
+over a 5.42 MB file it downloaded over HTTP and counted 739,719 rows in for
+itself — with the engine in a worker through the async API and the parquet
+extension installed from the page's own origin, since a browser has no HOME
+for DuckDB to search. Run 48 had made the same claim under node; the pair
+differ in those three things and in nothing else, same SQL file and same
+crate, so a difference between them would have been about the place rather
+than the code.
 
-**What landed with it, the same day.** `modules/pricer` (the rules in Rust, 16
-tests), `nix/pricer` (the SQL, which takes a `query` function and so does not
-know whether the blocking or the async DuckDB API ran it, plus a runner), and
-`nix/duckdb` (the engine, pinned, with Arrow and its three dependencies
-bundled offline by esbuild because duckdb-wasm ships none of them).
+The timings, which are not a performance claim — one cold query each on a box
+running three VMs — but are the first numbers of any kind for this engine
+here: the engine up in 4.6 s, the 5.42 MB catalogue fetched in 104 ms, one
+query over all 250 molecules in 1.6 s, the rules over the matched rows in
+44 ms. The pricer page serves **37 MB** in all, 34 of it engine and 3.0 the
+extension.
+
+**What landed with it.** `modules/pricer` (the rules in Rust, 16 tests),
+`nix/pricer` (the SQL, which is `async` throughout and awaits a `query`
+function, so it does not know whether the blocking or the async DuckDB API ran
+it — one copy serving both is what that `await` buys), `nix/duckdb` (the
+engine, pinned in a node target and a browser one, with Arrow and its three
+dependencies bundled offline by esbuild because duckdb-wasm ships none of
+them), and `nix/browser/pricer.html` (the page itself, with the extension
+served from its own origin).
 
 One surprise worth the line it takes: **Parquet is not in the engine.** At
 duckdb-wasm 1.32.0 `read_parquet` autoloads a 3.0 MB extension from
