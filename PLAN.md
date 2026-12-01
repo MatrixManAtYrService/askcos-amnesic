@@ -979,6 +979,47 @@ divergence names which of them moved. Its `SCORE_TOLERANCE = 1e-9` is right
 only for the table expander and will have to be revisited the moment a real
 model drives the search.
 
+**How much a search amplifies a rounding error, measured before the port
+exists.** `expander.Jitter` moves the table's scores by the difference the
+ports have been *measured* to have — 1e-4 for a model score
+(`retro_template_relevance` against the service), 3.9e-6 for a plausibility
+(`fast_filter`, run 33) — and `tree_search_matches` runs upstream a third
+time with them moved. The arm is meaningful only because MCTS is
+deterministic: `mcts_controller.py` imports `random` and its one use,
+`random.shuffle(self.paths)`, is commented out, so the same expander answers
+give the same tree. The bound must therefore be `max_iterations`, never the
+30-second `expansion_time`, or the comparison is nondeterministic for a
+trivial reason.
+
+What the arm can say is narrower than it looks. MCTS's selection is
+`rxn_score_from_model * est_value / visits + weight * sqrt(log(parent) /
+visits)`, and `rxn_score_from_model` is `average_model_score` — so the retro
+model's score is the only model number that steers the search, while
+`plausibility` is stored on the node (lines 300, 554) and never enters the
+arithmetic. The filter's influence on a tree is **membership**, not score: a
+reaction it rejects never reaches MCTS. The arm measures the retro budget
+faithfully and says nothing about the filter's, which is why `fast_filter`'s
+claim is `passes` rather than a number. And `est_value` starts at 0.0, so
+`q_sa` is zero until a terminal is found beneath a reaction — until then
+selection is pure integer visit-count arithmetic, insensitive to any
+perturbation at all, and the risk is concentrated in the later iterations.
+
+**Run 35 is the worked example of how this measurement fails.** It was
+launched with `buyables=leaves` against the priced `bkms` profile and
+confirmed all five lenses on all three arms — over a search one expansion
+deep. `is_terminal`'s `buyable()` is `bool(ppg) or smiles in
+custom_buyables`, an **or**, so naming the table's leaves cannot stop a
+seeded catalogue from terminating the precursors: salicylic acid was buyable
+at $0.23 and the search was over before UCB ever chose between siblings. An
+agreement computed over a set where no disagreement was possible is the
+saturated-probe failure, and it confirms just as loudly as a real one.
+`datasets.PROFILES` had already written the trap down; the parameters
+ignored it. Both halves are now guarded —
+`tree_search_matches._named_buyables` refuses the combination before the
+stack is built, and `trees.terminated_by` reads the nodes rather than the
+options, since it had reported `list` for a search the catalogue ended. The
+deep case is `--param buyables=leaves --param profile=bkms_unpriced`.
+
 #### What `expand_one` actually does, read at pin `9cb7a67`
 
 686 lines in one controller, no data files.
