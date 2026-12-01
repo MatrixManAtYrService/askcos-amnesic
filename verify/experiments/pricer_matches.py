@@ -714,6 +714,13 @@ def port_answers(
     port: if `parquet` confirms and this refutes, the file is right and the
     implementation is wrong, which is a much shorter thing to go and read.
 
+    **What this needs that the other arms do not**: a nix build, and therefore
+    an attached client, and therefore `extensions.duckdb.org` on that client's
+    outbound allowlist -- because Parquet is an extension at this duckdb-wasm
+    version and the engine's pin includes it. A run that has neither fails
+    here with a fetch error rather than with a difference, which is the right
+    way round: no claim is made about the port until the port actually ran.
+
     The corpus is written out here from the molecules this stage was handed,
     rather than taking a path from somewhere else. The runner needs a file and
     a file is a name; naming it after content that is already in this stage's

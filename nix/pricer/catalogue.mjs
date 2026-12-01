@@ -37,7 +37,20 @@ export const CATALOGUE = "buyables.parquet";
 export function openParquet(conn) {
   conn.query("SET autoinstall_known_extensions=false");
   conn.query("SET autoload_known_extensions=false");
-  conn.query("LOAD parquet");
+  try {
+    conn.query("LOAD parquet");
+  } catch (error) {
+    // DuckDB's own message names a path and a repository, which is accurate
+    // and says nothing about why this build refuses to fetch. Both halves are
+    // worth having, so the original is kept.
+    throw new Error(
+      "the pinned parquet extension was not found, and this build will not " +
+        "fetch one: see nix/duckdb for where it is meant to be, and note that " +
+        "a machine whose VM has no egress needs extensions.duckdb.org on its " +
+        "outbound allowlist to build it in the first place. DuckDB said: " +
+        String(error?.message ?? error)
+    );
+  }
 }
 
 /// A SQL string literal. SMILES have no quotes in them, and escaping is still
