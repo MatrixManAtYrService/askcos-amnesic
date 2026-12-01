@@ -208,12 +208,22 @@ RDKit calls the controller makes in its own process (`descriptors_util.py`).
 Two consequences, and they are the next pieces of work rather than
 difficulties:
 
-1. **The chemistry module does not expose them yet.** `GetNumHeavyAtoms`,
-   the non-aromatic-ring-bond sum, `FindMolChiralCenters`, `ExactMolWt` and
-   `GetRingInfo().NumRings()` all come straight from RDKit, so the WASM
-   module already contains them; none is currently on its surface
-   (`nix/chem/chem.cpp`). That is a prerequisite with its own small claim,
-   and [chemistry.md](chemistry.md)'s corpus is where it belongs.
+1. **The chemistry module now exposes them** — done 2026-12-01, and it was the
+   smaller half. `rmsMolwt`, `numRings` and `shape` are on the surface in
+   `nix/chem/chem.cpp`, mirroring `molecular_weight`'s fallback parse, the
+   signed boolean subtraction that makes benzene score zero for ring bonds,
+   and `FindMolChiralCenters`' assigned-centres-only default. Pinned by
+   `nix/chem/test.mjs` at both RDKit pins, written up in
+   [chemistry.md](chemistry.md), and **not yet compared against upstream**:
+   that comparison is part of this page's experiment, not of chemistry's.
+
+   One decision worth recording: the surface mirrors upstream's *function*
+   boundary (`rms_molecular_weight`), not RDKit's (`ExactMolWt`). So the
+   fragment split and the root-mean-square live in C++ beside the chemistry,
+   which keeps `Callees` as it was and keeps one seam rather than two. The
+   cost is that the arithmetic is not natively testable in the crate; it is
+   four lines, and the alternative was changing the recording's shape for
+   them.
 2. **Recording upstream's own answers for them needs upstream's own
    process**, not a gateway call. The alternative is to record what *our*
    chemistry module says, which would make a difference here either
