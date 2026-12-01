@@ -884,6 +884,34 @@ time, while 200,000 is three times slower per point lookup. 50,000 is the
 default, and the number to revisit is which columns ship rather than how they
 are grouped.
 
+**An open decision, not yet made: what reads the Parquet in the tab.** The
+measurements above change the trade-off this phase assumed.
+
+The buyables are 5.42 MB and want an exact-match lookup on one string
+column, which is a hash map. DuckDB-WASM is roughly 30 MB of WASM, and
+bringing in a SQL engine to serve `WHERE smiles = ?` over 5.42 MB would be
+six times the page weight of the data it reads. Three ways out, and the
+choice is about the *other* reference data rather than about the buyables:
+
+1. **DuckDB-WASM anyway**, because the historian and the template sets are
+   bigger and will want real queries. The buyables ride along for free once
+   the engine is there.
+2. **A small Parquet reader** and an index built once at load — the buyables
+   held whole in memory, as this phase already says. Then DuckDB appears
+   later, if the other collections turn out to need it, and the pricer never
+   depends on it.
+3. **A purpose-built format** for the buyables alone. Smallest and fastest,
+   and a third thing to keep in step with upstream's bytes, which is the
+   cost this repository is least willing to pay.
+
+Nothing here decides it, because the sizes of the historian and template
+collections as Parquet have not been measured and that is the number the
+decision turns on. What is settled: whatever reads it, the file it reads is
+the one `askcos_verify.buyables` writes, the lookup rules are the ones
+[the pricer's page](docs/equivalence/pricer.md) states, and the arm that
+checks it is already in `pricer_matches.py` waiting for a third
+implementation to point at.
+
 ### 4. The leaf models of `retro_minimal`
 
 Every model in the target set is a feed-forward network over fingerprints or
