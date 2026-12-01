@@ -38,7 +38,7 @@ from typing import Any, Protocol
 from ferment.flow.predict import Judgement, Verdict, overall
 from ferment.lab.lens import Changed, Delta, Lens, OnlyIn, as_json, diff, observe
 
-from askcos_verify import complexity, lenses, plausibility, trees
+from askcos_verify import complexity, lenses, plausibility, pricer, trees
 from askcos_verify import cut as cut_mod
 from askcos_verify.lenses import SCORE_TOLERANCE, Recording
 
@@ -812,6 +812,189 @@ def _undecided_plausibility_scores(arms: tuple[str, str], why: str) -> Judgement
     return Judgement(
         prediction=f"scores: within tolerance in {arms[0]} and {arms[1]}",
         lens="plausibility-scores",
+        arms=list(arms),
+        verdict="undecided",
+        why=why,
+    )
+
+
+# -- the pricer ---------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class PricerComparison:
+    arms: tuple[str, str]
+    molecules: int
+    judgements: list[Judgement]
+    stats: dict[str, Any]
+    prices: dict[str, Any] | None
+
+    @property
+    def verdict(self) -> Verdict:
+        return overall(self.judgements)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "arms": list(self.arms),
+            "molecules": self.molecules,
+            "verdict": self.verdict,
+            "stats": self.stats,
+            "prices": self.prices,
+            "claims": [j.model_dump() if hasattr(j, "model_dump") else j for j in self.judgements],
+        }
+
+
+# `Buyable` first, because it is what `is_terminal` reads: a difference there
+# is a search that stops somewhere else, while a difference in a price only
+# reaches a tree through `max_ppg` and the reported total. `Catalogue` last,
+# and over the molecules whose lowest price is not tied.
+PRICER_LENSES: tuple[type[Lens[Any, Any]], ...] = (pricer.Buyable, pricer.Catalogue)
+
+_PRICER_WHY = {
+    "buyable": (
+        "every molecule is purchasable or not alike, so a search would stop in the same places",
+        "a molecule one arm would stop at and the other would expand",
+    ),
+    "catalogue": (
+        "each answer came from the same catalogue, where the lowest price was not tied",
+        "the same molecule was answered from different catalogues",
+    ),
+}
+
+#: A price difference worth reporting. Prices are decimal currency amounts
+#: stored as doubles, so this is about representation rather than arithmetic:
+#: there is no model here to be approximately right.
+PRICE_TOLERANCE = 1e-9
+
+
+def judge_pricer(
+    a: pricer.Recording, b: pricer.Recording, *, tolerance: float = PRICE_TOLERANCE
+) -> PricerComparison:
+    """Judge two pricer recordings against each other.
+
+    The refusals are what this component needs beyond the usual pair, and both
+    of them are the same lesson from opposite ends. The pricer's answer space
+    is `{hit, miss}`:
+
+    - a corpus where **nothing** was found tests only the miss path, and two
+      arms answering `0.0` to everything agree for free — which is also
+      exactly what a pricer outage looks like, since upstream returns `0.0`
+      for a refused connection;
+    - a corpus where **everything** was found never exercises the miss path at
+      all, and the miss is what makes a node non-terminal and the search go
+      on.
+
+    So a corpus has to straddle. This is the saturated-probe rule applied to a
+    boolean: an agreement is only evidence over a set where disagreement was
+    possible, and for a two-valued answer that means both values have to occur.
+    """
+    names = (a.arm, b.arm)
+    molecules = pricer.covered(a, b)
+    count = len(a.cases)
+    stats = {
+        "molecules": {a.arm: len(a.cases), b.arm: len(b.cases)},
+        "found": {a.arm: a.found, b.arm: b.found},
+        "missed": {a.arm: a.missed, b.arm: b.missed},
+        # How many molecules the `catalogue` claim had to leave out, and so
+        # how much of the corpus it actually covers.
+        "ties": {a.arm: a.ties, b.arm: b.ties},
+        "unreadable": {
+            arm.arm: sum(1 for case in arm.cases if case.unreadable) for arm in (a, b)
+        },
+        "price_is_a_string": {
+            arm.arm: sum(1 for case in arm.cases if case.price_is_a_string) for arm in (a, b)
+        },
+        "cheapest": {a.arm: a.cheapest, b.arm: b.cheapest},
+        "catalogue": {a.arm: a.catalogue, b.arm: b.catalogue},
+        "sources": {a.arm: a.sources, b.arm: b.sources},
+    }
+
+    def refuse(why: str) -> PricerComparison:
+        claims = [_undecided(lens, names, why) for lens in PRICER_LENSES]
+        claims.append(_undecided_prices(names, why))
+        return PricerComparison(names, count, claims, stats, None)
+
+    if molecules is None:
+        return refuse("the arms priced different corpora, so there is nothing they both cover")
+    differing = pricer.inputs_differ(a, b)
+    if differing:
+        return refuse("the arms were given different inputs (" + "; ".join(differing) + ")")
+    for arm in (a, b):
+        if arm.cases and arm.found == 0:
+            return refuse(
+                f"{arm.arm} found nothing purchasable in {len(arm.cases)} molecules, so only the "
+                "miss path was tested — and a pricer that is down answers 0.0 to everything too"
+            )
+        if arm.cases and arm.missed == 0:
+            return refuse(
+                f"{arm.arm} found every one of {len(arm.cases)} molecules purchasable, so the "
+                "miss path was never tested, and a miss is what keeps a node non-terminal"
+            )
+
+    judgements = []
+    for lens in PRICER_LENSES:
+        deltas = _deltas(lens, a, b)
+        confirmed, refuted = _PRICER_WHY[lens.name]
+        judgements.append(
+            _same(
+                lens, names, deltas,
+                confirmed=confirmed, refuted=refuted, observed=_observed(lens, a, b),
+            )
+        )
+        if lens is pricer.Buyable and deltas:
+            # Every later claim is about molecules both arms agree are
+            # purchasable. Reporting the consequences separately would say
+            # two things happened when one did.
+            judgements.append(
+                _undecided(
+                    pricer.Catalogue, names, "the arms disagree about buyability: see `buyable`"
+                )
+            )
+            judgements.append(
+                _undecided_prices(names, "the arms disagree about buyability: see `buyable`")
+            )
+            return PricerComparison(names, count, judgements, stats, None)
+
+    worst, where = 0.0, None
+    mine = {case.smiles: case for case in a.cases}
+    for case in b.cases:
+        other = mine.get(case.smiles)
+        # Only where both found a price: a 0.0 against a 0.0 is two misses
+        # agreeing, which `buyable` has already claimed, and comparing them
+        # as numbers would pad this claim with cases it did not test.
+        if other is None or not (case.buyable and other.buyable):
+            continue
+        gap = abs(case.ppg - other.ppg)
+        if gap > worst:
+            worst, where = gap, case.smiles
+    compared = sum(1 for case in b.cases if case.buyable and mine.get(case.smiles, case).buyable)
+    prices = {"compared": compared, "worst": worst, "where": where, "tolerance": tolerance}
+    if compared:
+        judgements.append(
+            Judgement(
+                prediction=f"prices: within {tolerance} in {names[0]} and {names[1]}",
+                lens="prices",
+                arms=list(names),
+                verdict="confirmed" if worst <= tolerance else "refuted",
+                why=(
+                    f"{compared} prices compared, worst {worst:.3g}"
+                    if worst <= tolerance
+                    else f"{where} is priced {worst:.3g} apart"
+                ),
+                differences=0 if worst <= tolerance else 1,
+            )
+        )
+    else:
+        judgements.append(
+            _undecided_prices(names, "no molecule was priced by both arms, so no price was compared")
+        )
+    return PricerComparison(names, count, judgements, stats, prices)
+
+
+def _undecided_prices(arms: tuple[str, str], why: str) -> Judgement:
+    return Judgement(
+        prediction=f"prices: within tolerance in {arms[0]} and {arms[1]}",
+        lens="prices",
         arms=list(arms),
         verdict="undecided",
         why=why,

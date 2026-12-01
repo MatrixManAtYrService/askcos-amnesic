@@ -9,7 +9,7 @@ the answer then decides.
 
 from __future__ import annotations
 
-from askcos_verify import pricer
+from askcos_verify import compare, pricer
 
 
 def row(smiles: str, ppg: float, source: str = "emolecules", **extra: object) -> dict:
@@ -43,7 +43,7 @@ def test_an_empty_catalogue_is_a_miss_and_not_an_error() -> None:
     assert answer.ppg == pricer.MISSING
     assert answer.source is None
     assert answer.unreadable is False
-    assert answer.terminal is False
+    assert answer.buyable is False
 
 
 def test_the_lowest_price_wins() -> None:
@@ -51,7 +51,7 @@ def test_the_lowest_price_wins() -> None:
         "CCO", [row("CCO", 9.0, "sigma"), row("CCO", 1.5, "mcule"), row("CCO", 4.0)]
     )
     assert (answer.ppg, answer.source) == (1.5, "mcule")
-    assert answer.terminal is True
+    assert answer.buyable is True
 
 
 def test_only_rows_for_this_molecule_count() -> None:
@@ -82,7 +82,7 @@ def test_a_row_without_a_source_prices_as_zero() -> None:
     answering `0.0` for different reasons have not agreed about anything.
     """
     answer = pricer.priced("CCO", [{"smiles": "CCO", "ppg": 1.0}])
-    assert (answer.ppg, answer.terminal, answer.unreadable) == (0.0, False, True)
+    assert (answer.ppg, answer.buyable, answer.unreadable) == (0.0, False, True)
     null_source = pricer.priced("CCO", [{"smiles": "CCO", "ppg": 1.0, "source": None}])
     assert null_source.unreadable is True
 
@@ -106,7 +106,7 @@ def test_a_price_pydantic_will_coerce_is_not_rejected() -> None:
     """
     text = pricer.priced("CCO", [row("CCO", "1.0")])  # type: ignore[arg-type]
     assert (text.ppg, text.unreadable, text.price_is_a_string) == (1.0, False, True)
-    assert text.terminal is True
+    assert text.buyable is True
     # A bool passes validation too, and unlike a string it is harmless
     # downstream: `True < 2.0` is arithmetic Python will do.
     yes = pricer.priced("CCO", [row("CCO", True)])  # type: ignore[arg-type]
@@ -123,3 +123,112 @@ def test_an_unreadable_row_does_not_hide_a_cheaper_readable_one() -> None:
     rows = [{"smiles": "CCO", "ppg": 0.5}, row("CCO", 2.0, "mcule")]
     answer = pricer.priced("CCO", rows)
     assert (answer.ppg, answer.unreadable) == (0.0, True)
+
+
+# -- the comparison -----------------------------------------------------------
+
+
+def recording(arm: str = "upstream", cases=None, catalogue: str = "seed0", sources=None):
+    if cases is None:
+        cases = [
+            pricer.Case(smiles="CCO", ppg=1.5, buyable=True, source="mcule", rows=2),
+            pricer.Case(smiles="c1ccccc1", ppg=0.0, buyable=False, source=None, rows=0),
+            pricer.Case(smiles="CC(=O)O", ppg=15.0, buyable=True, source="sigma", rows=1),
+            # A second miss, so a test can flip one and still straddle: the
+            # comparison refuses a corpus that lands entirely on one side.
+            pricer.Case(smiles="[Pu]", ppg=0.0, buyable=False, source=None, rows=0),
+        ]
+    return pricer.Recording(arm=arm, catalogue=catalogue, sources=sources, cases=list(cases))
+
+
+def test_an_implementation_is_equivalent_to_itself() -> None:
+    judged = compare.judge_pricer(recording("a"), recording("b"))
+    assert judged.verdict == "confirmed"
+    assert judged.prices["compared"] == 2  # the miss is not compared as a number
+    assert judged.prices["worst"] == 0.0
+
+
+def test_a_molecule_one_arm_would_stop_at_is_refuted() -> None:
+    """The claim that matters. A difference here is not a price that is a
+    little off — it is a node one search calls terminal and the other expands,
+    and from there the trees are different shapes.
+    """
+    moved = list(recording().cases)
+    moved[1] = pricer.Case(smiles="c1ccccc1", ppg=4.0, buyable=True, source="sigma", rows=1)
+    judged = compare.judge_pricer(recording("a"), recording("b", moved))
+    assert judged.verdict == "refuted"
+    buyable = next(j for j in judged.judgements if j.lens == "buyable")
+    assert buyable.verdict == "refuted"
+    # And nothing downstream is reported as a second finding.
+    assert [j.verdict for j in judged.judgements if j.lens in ("catalogue", "prices")] == [
+        "undecided",
+        "undecided",
+    ]
+
+
+def test_a_price_that_moved_is_refuted_without_moving_the_decision() -> None:
+    dearer = list(recording().cases)
+    dearer[0] = pricer.Case(smiles="CCO", ppg=1.5001, buyable=True, source="mcule", rows=2)
+    judged = compare.judge_pricer(recording("a"), recording("b", dearer))
+    assert next(j for j in judged.judgements if j.lens == "buyable").verdict == "confirmed"
+    assert next(j for j in judged.judgements if j.lens == "prices").verdict == "refuted"
+    assert judged.prices["where"] == "CCO"
+
+
+def test_a_corpus_where_nothing_was_found_is_refused() -> None:
+    """Only the miss path tested — and a pricer that is down answers 0.0 to
+    everything too, so this is indistinguishable from an outage agreeing with
+    an outage.
+    """
+    nothing = [
+        pricer.Case(smiles=s, ppg=0.0, buyable=False, rows=0) for s in ("CCO", "c1ccccc1")
+    ]
+    judged = compare.judge_pricer(recording("a", nothing), recording("b", nothing))
+    assert judged.verdict == "undecided"
+    assert all("only the miss path" in j.why for j in judged.judgements)
+
+
+def test_a_corpus_where_everything_was_found_is_refused() -> None:
+    """The other end of the same rule: a miss is what keeps a node
+    non-terminal, so a corpus with no miss in it never tests the thing the
+    search depends on.
+    """
+    all_found = [
+        pricer.Case(smiles=s, ppg=2.0, buyable=True, source="mcule", rows=1)
+        for s in ("CCO", "c1ccccc1")
+    ]
+    judged = compare.judge_pricer(recording("a", all_found), recording("b", all_found))
+    assert judged.verdict == "undecided"
+    assert all("never tested" in j.why for j in judged.judgements)
+
+
+def test_two_arms_that_read_different_catalogues_are_not_compared() -> None:
+    judged = compare.judge_pricer(recording("a"), recording("b", catalogue="seed1"))
+    assert judged.verdict == "undecided"
+    assert all("different inputs" in j.why for j in judged.judgements)
+
+
+def test_a_tied_price_is_left_out_of_the_catalogue_claim() -> None:
+    """On a tie the source is whichever row Mongo's cursor yielded first, so a
+    claim about it would be a claim about storage layout. Left out rather than
+    excused, and counted in the stats so the reader knows how much was.
+    """
+    tied = list(recording().cases)
+    tied[0] = pricer.Case(
+        smiles="CCO", ppg=1.5, buyable=True, source="mcule", rows=2, tie=True
+    )
+    other_source = list(tied)
+    other_source[0] = pricer.Case(
+        smiles="CCO", ppg=1.5, buyable=True, source="chemspace", rows=2, tie=True
+    )
+    judged = compare.judge_pricer(recording("a", tied), recording("b", other_source))
+    assert judged.verdict == "confirmed"
+    assert judged.stats["ties"] == {"a": 1, "b": 1}
+    # The price is still claimed: the minimum is the minimum whoever sold it.
+    assert judged.prices["compared"] == 2
+
+
+def test_a_corpus_the_arms_do_not_share_is_refused() -> None:
+    judged = compare.judge_pricer(recording("a"), recording("b", recording().cases[:3]))
+    assert judged.verdict == "undecided"
+    assert all("different corpora" in j.why for j in judged.judgements)

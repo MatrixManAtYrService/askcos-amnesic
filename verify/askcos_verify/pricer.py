@@ -67,7 +67,11 @@ so four things are true of it, and all four are claims the port has to match:
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Iterator
 from typing import Any
+
+from ferment.lab.lens import Entry, Lens
+from pydantic import BaseModel
 
 #: What upstream answers when it cannot answer: not purchasable, no
 #: properties. The same value for a miss, a malformed row, a refused
@@ -98,49 +102,20 @@ def buyable(ppg: float | None) -> bool:
     return bool(ppg)
 
 
-@dataclasses.dataclass(frozen=True)
-class Priced:
-    """One molecule's answer, in the form the comparison judges.
-
-    `ppg` and `buyable` are separate fields on purpose. `buyable` is what
-    decides the tree and is the claim that must hold exactly; `ppg` is a
-    number that only enters the tree through `max_ppg` and the reported
-    price, and a difference in it is worth a tolerance.
-    """
-
-    smiles: str
-    ppg: float
-    source: str | None
-    #: True when the row was in the catalogue but `PricerResponse` could not
-    #: validate it — a missing or null `source`, a `ppg` pydantic will not
-    #: coerce. Upstream cannot tell this from a miss; the comparison can, and
-    #: should, because two arms agreeing on `0.0` for different reasons is
-    #: not agreement.
-    unreadable: bool = False
-    #: True when `ppg` was a *string* in the document. Pydantic's lax mode
-    #: validates it, and upstream then reads the price from the raw body
-    #: rather than from the validated model — so what it carries into the
-    #: tree is still the string: terminal, because `bool("1.0")`, and fatal
-    #: to `rxn["ppg"] < chem["ppg"]` further up, which raises `TypeError`
-    #: between `str` and `float`. A bool is not in this class: pydantic takes
-    #: it and Python's arithmetic takes it too. Recorded, not emulated.
-    price_is_a_string: bool = False
-
-    @property
-    def terminal(self) -> bool:
-        return buyable(self.ppg)
-
-
-def priced(smiles: str, documents: list[dict[str, Any]]) -> Priced:
+def priced(smiles: str, documents: list[dict[str, Any]]) -> Case:
     """Upstream's answer for `smiles`, given every catalogue row that matches it.
 
     The rows are the ones a `{"smiles": smiles}` find would yield, in cursor
     order — so the caller decides the order and this reproduces what `min`
     does with it.
+
+    Returns the same `Case` a recording is made of, rather than a type of its
+    own: the rules and the thing the comparison judges should not be two
+    shapes that have to be kept in step.
     """
     rows = [d for d in documents if d.get(KEY) == smiles]
     if not rows:
-        return Priced(smiles=smiles, ppg=MISSING, source=None)
+        return Case(smiles=smiles, ppg=MISSING, buyable=False, source=None, rows=0)
     best = lowest(rows)
     raw = best.get("ppg")
     source = best.get("source")
@@ -148,10 +123,25 @@ def priced(smiles: str, documents: list[dict[str, Any]]) -> Priced:
     # a miss. Recorded as unreadable rather than silently zeroed, so an arm
     # can say *why* it answered nothing.
     price = _as_pydantic_would(raw)
+    tie = tie_is_arbitrary(rows)
     if price is None or not isinstance(source, str):
-        return Priced(smiles=smiles, ppg=MISSING, source=None, unreadable=True)
-    return Priced(
-        smiles=smiles, ppg=price, source=source, price_is_a_string=isinstance(raw, str)
+        return Case(
+            smiles=smiles,
+            ppg=MISSING,
+            buyable=False,
+            source=None,
+            rows=len(rows),
+            tie=tie,
+            unreadable=True,
+        )
+    return Case(
+        smiles=smiles,
+        ppg=price,
+        buyable=buyable(price),
+        source=source,
+        rows=len(rows),
+        tie=tie,
+        price_is_a_string=isinstance(raw, str),
     )
 
 
@@ -201,3 +191,152 @@ def tie_is_arbitrary(rows: list[dict[str, Any]]) -> bool:
         return False
     prices = sorted(row.get("ppg", 0.0) for row in rows)
     return prices[0] == prices[1]
+
+
+# -- the recording, and the lenses a comparison reads it through --------------
+
+
+class Case(BaseModel):
+    """One molecule's answer, as the arm that recorded it saw it."""
+
+    smiles: str
+    ppg: float
+    buyable: bool
+    #: Which catalogue the kept row came from. `None` for a miss, and for an
+    #: arm that cannot say — upstream's own answer carries it, so both arms
+    #: here do.
+    source: str | None = None
+    #: How many catalogue rows matched. Recorded because it is what makes the
+    #: `source` claim decidable: at two or more rows sharing the lowest price
+    #: the answer is Mongo's cursor order, not the data's.
+    rows: int | None = None
+    tie: bool = False
+    unreadable: bool = False
+    price_is_a_string: bool = False
+
+
+class Recording(BaseModel):
+    """One arm's answers over one corpus of molecules.
+
+    `catalogue` and `sources` are inputs, not results: two arms that looked in
+    different catalogues are not two readings of one thing, and the seed
+    digest is the only fingerprint the 739,719 rows have here.
+    """
+
+    arm: str
+    #: The seed key the buyables were loaded under (`stages.seed_key`).
+    catalogue: str
+    #: What `buyables_source` was set to, since `source == []` short-circuits
+    #: the lookup to "nothing is purchasable" before Mongo is touched.
+    sources: list[str] | None = None
+    cases: list[Case]
+
+    @property
+    def found(self) -> int:
+        """How many molecules the catalogue answered for."""
+        return sum(1 for case in self.cases if case.buyable)
+
+    @property
+    def missed(self) -> int:
+        return len(self.cases) - self.found
+
+    @property
+    def ties(self) -> int:
+        return sum(1 for case in self.cases if case.tie)
+
+    @property
+    def cheapest(self) -> float | None:
+        prices = [case.ppg for case in self.cases if case.buyable]
+        return min(prices) if prices else None
+
+    def as_json(self) -> dict[str, Any]:
+        return self.model_dump()
+
+
+def covered(*recordings: Recording) -> list[str] | None:
+    """The molecules all the recordings cover, in order, or None if they differ."""
+    first = [case.smiles for case in recordings[0].cases]
+    for recording in recordings[1:]:
+        if [case.smiles for case in recording.cases] != first:
+            return None
+    return first
+
+
+def inputs_differ(a: Recording, b: Recording) -> list[str]:
+    """Which inputs the two arms were not given alike.
+
+    The catalogue is the input here, and its digest is the whole of its
+    identity: an arm that read a Mongo somebody re-seeded in between is not
+    comparable, and would otherwise report the reseed as a disagreement about
+    chemistry.
+    """
+    out = []
+    for field in ("catalogue", "sources"):
+        mine, theirs = getattr(a, field), getattr(b, field)
+        if mine != theirs:
+            out.append(f"{field}: {mine!r} in {a.arm}, {theirs!r} in {b.arm}")
+    return out
+
+
+@dataclasses.dataclass(frozen=True, order=True)
+class MoleculeKey:
+    smiles: str
+
+
+@dataclasses.dataclass(frozen=True)
+class _OnRecording:
+    recording: Recording
+
+
+@dataclasses.dataclass(frozen=True)
+class Buyable(_OnRecording, Lens[MoleculeKey, bool]):
+    """Whether each molecule is purchasable.
+
+    **The claim that matters**, and the reason this component is on the
+    critical path at all: it is what `is_terminal` reads, so a difference
+    here is a search that stops somewhere else. It is also a boolean, so no
+    tolerance applies to it and none can be argued for.
+    """
+
+    name = "buyable"
+
+    def read(self) -> Iterator[Entry[MoleculeKey, bool]]:
+        for case in self.recording.cases:
+            yield Entry(key=MoleculeKey(case.smiles), value=case.buyable)
+
+
+@dataclasses.dataclass(frozen=True)
+class Price(_OnRecording, Lens[MoleculeKey, float]):
+    """Each molecule's price.
+
+    Judged separately from `buyable` and after it: the number only reaches a
+    tree through `max_ppg` and the reported total, while the decision reaches
+    every node. Two arms can differ in the third decimal of a price and still
+    search identically.
+    """
+
+    name = "ppg"
+
+    def read(self) -> Iterator[Entry[MoleculeKey, float]]:
+        for case in self.recording.cases:
+            yield Entry(key=MoleculeKey(case.smiles), value=case.ppg)
+
+
+@dataclasses.dataclass(frozen=True)
+class Catalogue(_OnRecording, Lens[MoleculeKey, str]):
+    """Which catalogue each answer came from, where that is decidable.
+
+    Molecules whose lowest price is tied are **left out**, not compared and
+    excused: on a tie the answer is whichever row Mongo's unsorted cursor
+    yielded first, so a claim about them would be a claim about storage
+    layout. Leaving them out is what makes the rest of the claim mean
+    something, and `ties` in the stats says how much was left out.
+    """
+
+    name = "catalogue"
+
+    def read(self) -> Iterator[Entry[MoleculeKey, str]]:
+        for case in self.recording.cases:
+            if case.tie or case.source is None:
+                continue
+            yield Entry(key=MoleculeKey(case.smiles), value=case.source)
