@@ -38,9 +38,22 @@ from typing import Any, Protocol
 from ferment.flow.predict import Judgement, Verdict, overall
 from ferment.lab.lens import Changed, Delta, Lens, OnlyIn, as_json, diff, observe
 
-from askcos_verify import complexity, lenses, plausibility, pricer, trees
+from askcos_verify import complexity, expansions, lenses, plausibility, pricer, trees
 from askcos_verify import cut as cut_mod
 from askcos_verify.lenses import SCORE_TOLERANCE, Recording
+
+#: Any recording a lens in this module reads. A lens knows which kind it takes;
+#: the helpers below only need the pair to be of that kind, which is why they
+#: take the union rather than one of them. `pricer.Recording` was missing from
+#: it for as long as the list was written out four times.
+AnyRecording = (
+    Recording
+    | trees.Recording
+    | complexity.Recording
+    | plausibility.Recording
+    | pricer.Recording
+    | expansions.Recording
+)
 
 # Differences listed in a report. The whole count is always reported; this
 # bounds what is quoted, because a run where the arms disagree about
@@ -181,8 +194,8 @@ def judge(
 
 def _deltas(
     lens: type[Lens[Any, Any]],
-    a: Recording | trees.Recording | complexity.Recording | plausibility.Recording,
-    b: Recording | trees.Recording | complexity.Recording | plausibility.Recording,
+    a: AnyRecording,
+    b: AnyRecording,
 ) -> list[Delta[Any, Any]]:
     """Every difference two recordings show through one lens, in key order.
 
@@ -196,8 +209,8 @@ def _deltas(
 
 def _observed(
     lens: type[Lens[Any, Any]],
-    a: Recording | trees.Recording | complexity.Recording | plausibility.Recording,
-    b: Recording | trees.Recording | complexity.Recording | plausibility.Recording,
+    a: AnyRecording,
+    b: AnyRecording,
 ) -> int:
     """How many entries this lens saw, across both arms.
 
@@ -995,6 +1008,221 @@ def _undecided_prices(arms: tuple[str, str], why: str) -> Judgement:
     return Judgement(
         prediction=f"prices: within tolerance in {arms[0]} and {arms[1]}",
         lens="prices",
+        arms=list(arms),
+        verdict="undecided",
+        why=why,
+    )
+
+
+# -- one retrosynthetic expansion ---------------------------------------------
+#
+# The same order again, and here it is load-bearing in a new way: both arms are
+# driven by one recording of what upstream's callees answered, so every number
+# in play is an input. What is left to compare is the bookkeeping — which
+# precursor sets survived, in what order, carrying which of those numbers.
+# `askcos_verify.expansions` sets out why the seam is a recording.
+
+
+@dataclasses.dataclass(frozen=True)
+class ExpansionComparison:
+    arms: tuple[str, str]
+    molecules: int  # Molecules both arms answered usably, and so compared.
+    judgements: list[Judgement]
+    stats: dict[str, Any]
+    scores: dict[str, Any] | None
+
+    @property
+    def verdict(self) -> Verdict:
+        return overall(self.judgements)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "arms": list(self.arms),
+            "molecules_compared": self.molecules,
+            "verdict": self.verdict,
+            "stats": self.stats,
+            "scores": self.scores,
+            "claims": [j.model_dump() for j in self.judgements],
+        }
+
+
+# `Precursors` first: it is what a tree search reads, so a difference there is
+# a search that explores somewhere else and every later difference is
+# downstream of it. `Properties` and `Ranks` are exact — both arms replay one
+# recording — and the scores come last, with a tolerance, because they are the
+# only numbers either arm computes.
+EXPANSION_LENSES: tuple[type[Lens[Any, Any]], ...] = (
+    expansions.Precursors,
+    expansions.Properties,
+    expansions.Ranks,
+)
+
+_EXPANSION_WHY = {
+    "precursors": (
+        "every molecule kept the same precursor sets, in the same rank order, so a search "
+        "would expand the same things in the same order",
+        "a molecule whose surviving precursors, or their order, differ",
+    ),
+    "properties": (
+        "every surviving outcome carries the same plausibility, scscore, rms_molwt, ring "
+        "count and per-fragment prices",
+        "an outcome carrying different recorded numbers in the two arms",
+    ),
+    "ranks": (
+        "every outcome's contributors brought the same retro ranks, ties shared the same way",
+        "an outcome whose contributors' retro ranks differ",
+    ),
+}
+
+
+def judge_expansions(
+    a: expansions.Recording,
+    b: expansions.Recording,
+    *,
+    tolerance: float = expansions.SCORE_TOLERANCE,
+) -> ExpansionComparison:
+    """Judge two arms' expansions of one corpus against each other.
+
+    Three refusals before any claim, and each is a way this comparison could
+    confirm while testing nothing:
+
+    - **different inputs.** The callee recording is one of them, by digest: two
+      arms replaying different answers are not two implementations of one
+      thing, and the difference would be read as a disagreement about
+      chemistry.
+    - **nothing both arms answered.** A molecule one arm refused, or whose
+      recording came up short for the port, is nobody's disagreement
+      (`expansions.covered`). If that leaves nothing, there is nothing to
+      judge, and "the same precursors" over two empty corpora is true and
+      worthless.
+    - **every expansion a dead end.** An expansion with no outcomes is what a
+      search reads as "nothing can make this", and a corpus of them is the
+      saturated-probe fault in its expand_one shape: it would confirm just as
+      loudly if the filter had been down, or the retro backend, or if dedup had
+      dropped everything. The port says when the filter's answer was
+      substituted (`filter_was_substituted`), which is the only way to tell an
+      outage from chemistry here, and the stats carry it.
+    """
+    names = (a.arm, b.arm)
+    molecules = expansions.covered(a, b)
+    stats = {
+        "molecules": {arm.arm: len(arm.expansions) for arm in (a, b)},
+        "compared": len(molecules),
+        "outcomes": {arm.arm: arm.outcomes for arm in (a, b)},
+        "dead_ends": {arm.arm: arm.dead_ends for arm in (a, b)},
+        # Reported for both arms, decidable by neither: a hole in the recording
+        # and a refusal are the instrument's business, not a finding about
+        # either implementation. Named rather than counted, because which
+        # molecule it was is the whole of what makes it fixable.
+        "refused": {arm.arm: arm.refused for arm in (a, b)},
+        "incomplete": {arm.arm: arm.incomplete for arm in (a, b)},
+        # The port's own counts of what it dropped and why. Upstream drops in
+        # silence, so this is one-sided by construction and is never claimed.
+        "dropped": {
+            arm.arm: _dropped_totals(arm) for arm in (a, b) if any(e.dropped for e in arm.expansions)
+        },
+        "filter_outages": {
+            arm.arm: sum(1 for e in arm.expansions if e.filter_was_substituted) for arm in (a, b)
+        },
+        "callees": {arm.arm: arm.callees for arm in (a, b)},
+        "options": {arm.arm: arm.options.model_dump() for arm in (a, b)},
+    }
+
+    def refuse(why: str) -> ExpansionComparison:
+        claims = [_undecided(lens, names, why) for lens in EXPANSION_LENSES]
+        claims.append(_undecided_expansion_scores(names, why))
+        return ExpansionComparison(names, len(molecules), claims, stats, None)
+
+    differing = expansions.inputs_differ(a, b)
+    if differing:
+        return refuse("the arms were given different inputs (" + "; ".join(differing) + ")")
+    if not molecules:
+        return refuse(
+            "no molecule was answered usably by both arms: "
+            f"{a.arm} refused {len(a.refused)} and was short of {len(a.incomplete)}, "
+            f"{b.arm} refused {len(b.refused)} and was short of {len(b.incomplete)}"
+        )
+    left, right = a.only(molecules), b.only(molecules)
+    if not left.outcomes and not right.outcomes:
+        return refuse(
+            f"every one of the {len(molecules)} expansions both arms answered is a dead end, so "
+            "there is no surviving precursor to agree about — which is also what a filter "
+            "outage, a retro backend that answered nothing, and a dedup that dropped "
+            "everything all look like"
+        )
+
+    judgements = []
+    for lens in EXPANSION_LENSES:
+        deltas = _deltas(lens, left, right)
+        confirmed, refuted = _EXPANSION_WHY[lens.name]
+        judgements.append(
+            _same(
+                lens, names, deltas,
+                confirmed=confirmed,
+                refuted=f"{refuted}: {_why_expansions(deltas)}",
+                observed=_observed(lens, left, right),
+            )
+        )
+        if lens is expansions.Precursors and deltas:
+            # Everything after this is keyed on (molecule, outcome), so two
+            # arms that kept different outcomes would have every later claim
+            # report the same disagreement again under another name.
+            for later in EXPANSION_LENSES[1:]:
+                judgements.append(
+                    _undecided(
+                        later, names,
+                        "the arms kept different precursors: see `precursors`",
+                    )
+                )
+            judgements.append(
+                _undecided_expansion_scores(
+                    names, "the arms kept different precursors: see `precursors`"
+                )
+            )
+            return ExpansionComparison(names, len(molecules), judgements, stats, None)
+
+    drift = expansions.score_deltas(left, right, tolerance)
+    scores = {**dataclasses.asdict(drift), "tolerance": tolerance}
+    judgements.append(
+        Judgement(
+            prediction=f"scores: no computed score moved by more than {tolerance:g} relative, "
+            f"between {names[0]} and {names[1]}",
+            lens="scores",
+            arms=list(names),
+            verdict="confirmed" if drift.within else "refuted",
+            why=(
+                f"{drift.compared:,} scores compared, worst {drift.worst:.3g} "
+                f"({drift.worst_relative:.3g} relative)"
+                + (f" at {drift.where}" if drift.where else "")
+            ),
+            differences=0 if drift.within else 1,
+        )
+    )
+    return ExpansionComparison(names, len(molecules), judgements, stats, scores)
+
+
+def _dropped_totals(recording: expansions.Recording) -> dict[str, int]:
+    totals: dict[str, int] = {}
+    for expansion in recording.expansions:
+        for reason, count in (expansion.dropped or {}).items():
+            totals[reason] = totals.get(reason, 0) + int(count)
+    return totals
+
+
+def _why_expansions(deltas: Sequence[Delta[Any, Any]]) -> str:
+    molecules = {getattr(d.key, "smiles", "?") for d in deltas}
+    changed = sum(1 for d in deltas if isinstance(d, Changed))
+    only = len(deltas) - changed
+    return (
+        f"{len(deltas)} differences across {len(molecules)} molecules; {changed} that both arms "
+        f"have and disagree about, {only} that only one arm has"
+    )
+
+
+def _undecided_expansion_scores(arms: tuple[str, str], why: str) -> Judgement:
+    return Judgement(
+        prediction=f"scores: within tolerance in {arms[0]} and {arms[1]}",
+        lens="scores",
         arms=list(arms),
         verdict="undecided",
         why=why,

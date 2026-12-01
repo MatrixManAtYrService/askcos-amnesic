@@ -1,0 +1,35 @@
+# A short corpus for shaking out the expand_one recording, not for claiming
+# anything with.
+#
+# The full run uses corpus/template_relevance.txt — the molecules whose
+# expansions this repository has already looked at from the retro model's
+# side. This file exists because that run costs an upstream recording of a
+# hundred expansions, and the recording's *seam* can be wrong in ways that are
+# found in one minute: a patched callee that is not the one the controller
+# calls, a key the port looks under and the recorder spells differently, a
+# gateway route that moved.
+#
+# So these seven are chosen for what they exercise rather than for coverage:
+#
+#   - molecules a metabolic template set should expand, so the comparison has
+#     surviving precursors to be about at all;
+#   - one that nothing should match, so a dead end is in the recording (a
+#     corpus of nothing but dead ends is refused, and so is a corpus with none
+#     at all going untested);
+#   - one carrying atom maps, which the recorder has to skip: upstream
+#     canonicalises the product twice under one name and only the second form
+#     keeps the maps, so a mapped input is outside what the port models. The
+#     skip is the thing being checked.
+
+# Should expand under bkms_metabolic.
+CCO
+CC(=O)Oc1ccccc1C(=O)O
+O=C(O)c1ccccc1O
+C[C@H](N)C(=O)O
+Cn1cnc2c1c(=O)n(C)c(=O)n2C
+
+# A dead end: no template should reach it.
+C
+
+# Skipped, deliberately: the two canonical forms differ here.
+[CH3:1][C:2](=[O:3])[OH:4]

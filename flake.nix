@@ -99,7 +99,8 @@
           fast-filter-weights = weights.fastFilter.weights;
           scscore-run = scscoreRun;
           fast-filter-run = fastFilterRun;
-          expand-one-run = expandOneRun;
+          expand-one-run = expandOneRun.run;
+          expand-one-smoke = expandOneRun.check;
           pricer-run = pricerRun.run;
           pricer-smoke = pricerRun.check;
           duckdb-wasm-node = duckdb.node;
@@ -120,11 +121,14 @@
           (name: drv: { type = "app"; program = "${drv}/bin/${name}"; })
           (harness.apps // browser.apps));
 
-      checks = forAllSystems ({ harness, modules, pricerRun, ... }:
+      checks = forAllSystems ({ harness, modules, pricerRun, expandOneRun, ... }:
         harness.checks // {
           modules = modules.native;
           # Builds the runner and runs it over a fixture catalogue.
           pricer-smoke = pricerRun.check;
+          # The same for the expansion runner, over a fixture recording: the
+          # one shape two languages have to agree on by hand.
+          expand-one-smoke = expandOneRun.check;
         });
 
       # The written contract per module, so other tooling can read it.

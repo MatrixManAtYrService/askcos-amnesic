@@ -7,3 +7,6 @@ golden/logits_*.json
 # nix build symlinks
 /result
 /result-*
+
+# Python bytecode, from the test suite and from scripts run by hand.
+__pycache__/

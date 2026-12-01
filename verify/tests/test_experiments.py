@@ -269,3 +269,59 @@ def test_the_empty_source_filter_is_spelled_so_the_runner_can_tell(pricer_experi
 
     source = inspect.getsource(pricer_experiment.port_answers.fn)
     assert '"[]" if sources == [] else' in source
+
+
+@pytest.fixture(scope="module")
+def expand_one():
+    return load("expand_one_matches")
+
+
+def test_the_expansion_comparison_can_tell_things_apart(expand_one) -> None:
+    """`comparison_works` is five assertions about one instrument, run before
+    the stack is built. Running it here too costs nothing and means a change
+    that blunts it fails in the suite rather than after upstream has spent half
+    an hour recording."""
+    assert expand_one.comparison_works("test") == {
+        "confirmed": "confirmed",
+        "reordered": "refuted",
+        "moved_property": "refuted",
+        "incomplete_recording": "undecided",
+        "all_dead_ends": "undecided",
+    }
+
+
+def test_the_recorder_stage_is_handed_the_molecules_it_records(expand_one) -> None:
+    """Run 42's rule, on this flow: a stage that is handed the molecules has
+    them in its fingerprint by construction, and the digest is then for
+    reading the logs rather than for keeping anything in step by hand."""
+    import inspect
+
+    parameters = inspect.signature(expand_one.recorded.fn).parameters
+    assert "molecules" in parameters
+    assert parameters["molecules"].annotation == "tuple[str, ...]"
+    assert not [p for p in parameters if p.endswith("_path")]
+
+
+def test_the_port_arm_replays_the_recording_and_recomputes_nothing(expand_one) -> None:
+    """The port's whole claim is that it reshapes recorded answers the way
+    upstream does. An arm that called anything itself would be comparing two
+    models as well as two implementations -- which is the design
+    `modules/expand_one/src/recorded.rs` exists to avoid."""
+    import inspect
+
+    source = inspect.getsource(expand_one.replayed.fn)
+    assert "nix run .#expand-one-run" in source
+    assert "callees.jsonl" in source
+
+
+def test_the_port_arm_is_given_upstreams_inputs_rather_than_asserting_its_own(
+    expand_one,
+) -> None:
+    """`expand-one-run`'s answers do not echo the options or the recording they
+    were produced from, so an arm that filled those in from its own parameters
+    would make `inputs_differ` vacuous exactly when it matters: when the two
+    arms were driven by different recordings."""
+    import inspect
+
+    source = inspect.getsource(expand_one.expand_one_matches.script_fn)
+    assert "options=held.options" in source and "callees=held.callees" in source
