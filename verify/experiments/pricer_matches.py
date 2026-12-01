@@ -7,27 +7,35 @@ changes the *shape* of the tree — the hardest kind of divergence to read
 backwards, because the two searches then ask different questions and every
 later difference is downstream of this one.
 
-**Built before the implementation, on purpose.** The tab's pricer will be
-DuckDB over Parquet and does not exist yet. What does exist is upstream's
-service and `askcos_verify.pricer`, the rules read off upstream's source — so
-the comparison that runs today is *the rules against the service they were
-read from*, over upstream's own 739,719-row catalogue. That is worth running
-on its own account: every rule in that module is a sentence I wrote after
-reading Python, and this is the first thing that can say whether the sentences
-are true of the running system. When the port lands it plugs into claims that
-are already written, as `tree_search_matches` does for the search.
-
-The two arms, and what the difference between them is:
+**The comparison was built before the implementation, on purpose**, and the
+implementation has since landed beside it. Three arms now, and the point of
+having three is that each pair differs in exactly one thing:
 
 - **`upstream-service`** asks the gateway's `/api/pricer/lookup-smiles` the
   way MCTS does — `canonicalize=False`, `source` from `buyables_source` — and
   reads the answer through `PricerAPI`'s own semantics, including the part
   where a refused connection and a catalogue miss are both `0.0`.
 - **`rules`** asks Mongo directly for every row matching the same string, in
-  cursor order, and hands them to `pricer.priced`. Cursor order matters and is
-  kept: `min` over an unsorted `find` resolves a tie by whichever row came
-  first, so an arm that sorted would disagree with upstream on the common
-  solvents, where several catalogues list the same price.
+  cursor order, and hands them to `pricer.priced`, the rules read off
+  upstream's source. Against the service this asks: *are the sentences I
+  wrote after reading the Python true of the running system?* Cursor order
+  matters and is kept: `min` over an unsorted `find` resolves a tie by
+  whichever row came first, so an arm that sorted would disagree with
+  upstream on the common solvents, where several catalogues list the same
+  price.
+- **`parquet`** asks the file the tab will read — `askcos_verify.buyables`,
+  built from the same four `json.gz` the seed loaded, collapsed by the same
+  upsert-on-`_id` rule — and hands *those* rows to the same `pricer.priced`.
+  Against `rules` it differs in one thing only, where the rows came from, so
+  a disagreement is attributable to the conversion or to the query and not to
+  a second transcription of `lookup_smiles`.
+
+Beside the three arms is a claim the corpus cannot make: `catalogue_matches`
+compares **every** row of the file against every row of the collection, by
+`_id`. A corpus drawn from the catalogue cannot contain a row the conversion
+never wrote, so the cheap version of this comparison is precisely the one
+that cannot see a dropped row — and a dropped row is a molecule the port
+calls unpurchasable, which is a node the search walks past.
 
 **What the corpus has to do, and why it is built rather than written.** The
 pricer's answer space is `{hit, miss}`, so a corpus that lands entirely on one
@@ -65,12 +73,14 @@ from pathlib import Path
 from ferment.flow import FlowExperiment, experiment, note, stage
 from pydantic import BaseModel
 
-from askcos_verify import compare, datasets, pricer, stack
+from askcos_verify import buyables, compare, datasets, pricer, stack
 from askcos_verify.stages import (
     REPO,
     Broken,
     Seeded,
     arch,
+    catalogue_path,
+    data_root,
     present,
     seed_key,
     seeded,
@@ -107,6 +117,22 @@ class Reachable(BaseModel):
     canonical: int
     unreachable: int
     examples: list[dict[str, str]]
+
+
+class Converted(BaseModel):
+    """The catalogue as the port reads it, and what the conversion found."""
+
+    path: str
+    rows: int
+    bytes: int
+    census: dict[str, object]
+
+
+class Matched(BaseModel):
+    """The file against the collection, row for row."""
+
+    difference: dict[str, object]
+    agrees: bool
 
 
 @dataclasses.dataclass
@@ -194,6 +220,37 @@ def comparison_works(commit: str) -> dict[str, str]:
     ):
         raise Broken("a corpus where everything was found was believed")
 
+    # And the catalogue comparison, which is a different instrument with the
+    # same failure available to it: it is a set difference, and a set
+    # difference over an empty side finds nothing wrong with anything.
+    shelf = [
+        {"_id": "a", "smiles": "CCO", "ppg": 1.5, "source": "MC", "lead_time": "", "properties": []},
+        {"_id": "b", "smiles": "CCO", "ppg": 9.0, "source": "CS", "lead_time": "", "properties": []},
+        {"_id": "c", "smiles": "c1ccccc1", "ppg": 46.0, "source": "EM", "lead_time": "", "properties": []},
+    ]
+    whole = buyables.digests(iter(shelf))
+    if not buyables.differences(whole, dict(whole)).agrees:
+        raise _blunt("a catalogue is not identical to itself")
+    dropped = buyables.differences(whole, {k: v for k, v in whole.items() if k != "b"})
+    if dropped.agrees or dropped.only_in_collection != 1:
+        raise _blunt("a row missing from the file was not reported")
+    dearer = buyables.digests(iter([{**shelf[0], "ppg": 1.6}, *shelf[1:]]))
+    moved = buyables.differences(whole, dearer)
+    if moved.agrees or moved.answers_differ != 1:
+        raise _blunt("a row whose price moved was not reported")
+    aside = buyables.digests(iter([{**shelf[0], "lead_time": "3weeks"}, *shelf[1:]]))
+    carried = buyables.differences(whole, aside)
+    if not carried.agrees or carried.carried_differs != 1:
+        raise _blunt(
+            "a field the search never reads was counted as a disagreement about a price"
+        )
+    try:
+        buyables.differences({}, dict(whole))
+    except buyables.BuildError:
+        pass
+    else:
+        raise _blunt("a comparison against an empty collection was believed")
+
     note(self_equivalent=same.verdict, flipped=decision.verdict, moved_price=priced.verdict)
     return {
         "confirmed": same.verdict,
@@ -201,7 +258,17 @@ def comparison_works(commit: str) -> dict[str, str]:
         "moved_price": priced.verdict,
         "nothing_found": "refused",
         "everything_found": "refused",
+        "catalogue_identical": "confirmed",
+        "dropped_row": "refuted",
+        "moved_row": "refuted",
+        "carried_field": "set aside",
+        "empty_collection": "refused",
     }
+
+
+def _blunt(said: str) -> Broken:
+    """A failure of the catalogue comparison rather than of the pricer's."""
+    return Broken(f"the catalogue comparison cannot tell things apart: {said}")
 
 
 @stage("pricer-corpus-{key}", checkpoint=True, uses_stack=False, reads=True)
@@ -228,7 +295,12 @@ def corpus(start: Seeded, key: str, hits: int, misses: int) -> Drawn:
     client: MongoClient = MongoClient(MONGO, serverSelectionTimeoutMS=30_000)
     rows = client["askcos"]["buyables"]
 
-    total = rows.estimated_document_count()
+    # `count_documents`, not `estimated_document_count`: the estimate reads
+    # collection metadata and can lag. Run 40 drew its sample against 719,250
+    # when the catalogue holds 739,719, which moved the sampling step by 3%
+    # and is harmless — but a number this stage reports as the size of the
+    # catalogue should be the size of the catalogue.
+    total = rows.count_documents({})
     if total < hits:
         raise Broken(f"the catalogue holds {total} rows, fewer than the {hits} asked for")
     # Every `step`th molecule of a sorted scan: spread across the catalogue
@@ -372,6 +444,123 @@ def rules_answers(
         cases.append(pricer.priced(smiles, rows))
     recording = pricer.Recording(arm="rules", catalogue=catalogue, sources=sources, cases=cases)
     path = work_path("pricer-rules", "answers", commit)
+    path.write_text(json.dumps(recording.as_json(), indent=2))
+    note(
+        arm=recording.arm,
+        molecules=len(cases),
+        found=recording.found,
+        missed=recording.missed,
+        ties=recording.ties,
+    )
+    return str(path)
+
+
+@stage(
+    "buyables-parquet-{key}",
+    checkpoint=True,
+    uses_stack=False,
+    reads=True,
+    code=(buyables,),
+)
+def converted(start: Seeded, key: str, files: tuple[tuple[str, str], ...]) -> Converted:
+    """Build the catalogue the port reads, from the files Mongo was seeded from.
+
+    The same bytes, read by the same parser (`seed.documents`) and collapsed
+    by the same rule (upsert on `_id`, last writer wins, in load order), so
+    that a difference between the file and the collection is a difference in
+    the *conversion* and cannot be a difference in what was converted. `key`
+    is the seed digest, which is why both arms may claim the same catalogue.
+
+    `code=(buyables,)` because the fingerprint has to include the conversion:
+    this stage's own source would not change if the collapse rule did.
+    """
+    root = data_root()
+    ordered = [(name, root / name) for name, _ in files]
+    if not ordered:
+        raise Broken(
+            f"the profile named no buyables files, so the catalogue would be empty and every "
+            f"molecule unpurchasable. This experiment is about the catalogue: run it with a "
+            f"priced profile ({', '.join(sorted(datasets.PROFILES))})."
+        )
+    out = catalogue_path(key)
+    path, census = buyables.build(ordered, out)
+    note(
+        parquet=str(path),
+        rows=census.rows,
+        replaced=census.replaced,
+        megabytes=f"{path.stat().st_size / 1e6:.1f}",
+        unpriced=census.unpriced,
+        empty_smiles=census.empty_smiles,
+    )
+    return Converted(
+        path=str(path),
+        rows=census.rows,
+        bytes=path.stat().st_size,
+        census=census.as_json(),
+    )
+
+
+@stage("buyables-match-{key}", checkpoint=True, uses_stack=False, reads=True, code=(buyables,))
+def catalogue_matches(start: Seeded, key: str, parquet: str) -> Matched:
+    """Every row of the file against every row of the collection, by `_id`.
+
+    The whole catalogue, not a corpus, because here the whole thing is
+    affordable: both sides are local and a row reduces to two eight-byte
+    digests. A corpus would be a weaker claim for no saving, and it would miss
+    the failure that matters most by construction — a corpus drawn *from the
+    catalogue* cannot contain a row the conversion never wrote, so the
+    comparison that is cheap to do badly is exactly the one that cannot see a
+    dropped row.
+
+    Two claims, kept apart: the fields the pricer answers with (`smiles`,
+    `ppg`, `source`) and the fields it carries but the search never reads
+    (`lead_time`, `properties`). A difference in the second is reported as
+    itself rather than as a disagreement about a price.
+    """
+    from pymongo import MongoClient
+
+    wait_until_up(start.modules)
+    client: MongoClient = MongoClient(MONGO, serverSelectionTimeoutMS=30_000)
+    collection = client["askcos"]["buyables"]
+    wanted = {field: 1 for field in (*buyables.ANSWER, *buyables.CARRIED)}
+    mongo = buyables.digests(collection.find({}, wanted))
+    file = buyables.digests(buyables.rows_of(parquet))
+    difference = buyables.differences(mongo, file)
+    note(
+        collection=difference.collection_rows,
+        file=difference.file_rows,
+        only_in_collection=difference.only_in_collection,
+        only_in_file=difference.only_in_file,
+        answers_differ=difference.answers_differ,
+        carried_differs=difference.carried_differs,
+    )
+    return Matched(difference=difference.as_json(), agrees=difference.agrees)
+
+
+@stage("pricer-parquet-{commit}", checkpoint=True, uses_stack=False, reads=True, code=(buyables,))
+def parquet_answers(
+    start: Seeded, commit: str, parquet: str, corpus_path: str, catalogue: str,
+    sources: list[str] | None,
+) -> str:
+    """The third arm: the port's catalogue, asked the way MCTS asks.
+
+    **`pricer.priced` on purpose, the same function the `rules` arm uses.**
+    That makes this arm differ from `rules` in exactly one thing — where the
+    rows came from — so a disagreement is attributable to the file or to the
+    query against it, and not to a second transcription of upstream's
+    `lookup_smiles`. The lookup rules themselves are already claimed, against
+    the service, by the `rules` arm.
+
+    What this exercises beyond `catalogue_matches`: the query path. Predicate
+    pushdown on a sorted `smiles` column, row-group pruning, and string
+    equality as Parquet does it rather than as Mongo does it. The data being
+    identical does not make the *question* identical.
+    """
+    cases = []
+    for smiles in _molecules(Path(corpus_path)):
+        cases.append(pricer.priced(smiles, buyables.matching(parquet, smiles, sources)))
+    recording = pricer.Recording(arm="parquet", catalogue=catalogue, sources=sources, cases=cases)
+    path = work_path("pricer-parquet", "answers", commit)
     path.write_text(json.dumps(recording.as_json(), indent=2))
     note(
         arm=recording.arm,
@@ -552,20 +741,49 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         why="a row upstream's own RDKit spells differently is unreachable for upstream too",
     )
 
-    comparison = compare.judge_pricer(
-        pricer.with_ties(pricer.Recording(**json.loads(Path(service).read_text())), ambiguous),
-        pricer.with_ties(pricer.Recording(**json.loads(Path(rules).read_text())), ambiguous),
-        tolerance=p.tolerance,
+    # The port's catalogue: built from the files the seed loaded, compared
+    # against the collection row for row, then asked the corpus.
+    catalogue = converted(ready, key, tuple(found))
+    x.note(
+        parquet=catalogue.path,
+        parquet_rows=catalogue.rows,
+        megabytes=f"{catalogue.bytes / 1e6:.1f}",
+        why="the port's catalogue, from the same bytes the seed loaded",
     )
+    rowwise = catalogue_matches(ready, key, catalogue.path)
+    x.note(
+        catalogue_agrees=rowwise.agrees,
+        **{k: v for k, v in rowwise.difference.items() if k != "examples"},
+    )
+    parquet = parquet_answers(ready, commit, catalogue.path, corpus_path, key, sources)
+
+    def judged(a: str, b: str) -> compare.PricerComparison:
+        return compare.judge_pricer(
+            pricer.with_ties(pricer.Recording(**json.loads(Path(a).read_text())), ambiguous),
+            pricer.with_ties(pricer.Recording(**json.loads(Path(b).read_text())), ambiguous),
+            tolerance=p.tolerance,
+        )
+
+    comparison = judged(service, rules)
     for judgement in comparison.judgements:
         x.note(claim=f"{judgement.verdict}: {judgement.prediction}", why=judgement.why)
+
+    # The claim that is about the port rather than about the rules: upstream's
+    # own service against the file the tab will read.
+    ported = judged(service, parquet)
+    for judgement in ported.judgements:
+        x.note(port=f"{judgement.verdict}: {judgement.prediction}", why=judgement.why)
 
     return {
         "comparison_checked": checked,
         "corpus": drawn.model_dump(exclude={"sampled"}),
-        "arms": {"upstream-service": service, "rules": rules},
+        "arms": {"upstream-service": service, "rules": rules, "parquet": parquet},
         "reachability": reach.model_dump(),
+        "catalogue": catalogue.model_dump(),
+        "catalogue_matches": rowwise.model_dump(),
         "comparison": comparison.as_json(),
+        "port_comparison": ported.as_json(),
         "verdict": comparison.verdict,
+        "port_verdict": ported.verdict,
         "params": dataclasses.asdict(p),
     }

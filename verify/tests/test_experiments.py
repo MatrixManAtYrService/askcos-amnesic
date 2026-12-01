@@ -75,9 +75,11 @@ def pricer_experiment():
 
 
 def test_the_pricer_comparison_can_tell_things_apart(pricer_experiment) -> None:
-    """`comparison_works` is five assertions about the instrument, run before
-    the stack is built. Running it here too costs nothing and means a change
-    that blunts the comparison fails in the suite rather than on the box."""
+    """`comparison_works` is ten assertions about two instruments, run before
+    the stack is built: the pricer's comparison, and the row-for-row one
+    between the port's file and the collection. Running it here too costs
+    nothing and means a change that blunts either fails in the suite rather
+    than on the box."""
     checked = pricer_experiment.comparison_works("test")
     assert checked == {
         "confirmed": "confirmed",
@@ -85,6 +87,11 @@ def test_the_pricer_comparison_can_tell_things_apart(pricer_experiment) -> None:
         "moved_price": "refuted",
         "nothing_found": "refused",
         "everything_found": "refused",
+        "catalogue_identical": "confirmed",
+        "dropped_row": "refuted",
+        "moved_row": "refuted",
+        "carried_field": "set aside",
+        "empty_collection": "refused",
     }
 
 

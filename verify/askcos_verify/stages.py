@@ -280,6 +280,21 @@ def data_root() -> Path:
     return ASKCOS_STATE / "data" / "db"
 
 
+def catalogue_path(key: str, name: str = "buyables") -> Path:
+    """Where a converted reference catalogue goes, on the volume beside the
+    seed files it was built from.
+
+    Not under `recordings`, which is where a run's answers go: this is the
+    data itself, and the thing the page will eventually be built from. Named
+    by the seed digest rather than by a commit, because what it holds is
+    decided by the files and the conversion, and `code=` carries the
+    conversion into the stage's fingerprint.
+    """
+    out = ASKCOS_STATE / "catalogue"
+    out.mkdir(parents=True, exist_ok=True)
+    return out / f"{name}-{key}.parquet"
+
+
 def digest_of(path: Path, chunk: int = 1 << 20) -> str:
     import hashlib
 
