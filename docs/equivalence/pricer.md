@@ -50,7 +50,36 @@ Upstream has two others, and neither is claimed here:
 
 - `lookup_smiles_list` is a different query — a `$match` with `$in` and a
   `$group` that sorts by `smiles` then `ppg` — and the search does not use it.
-- `lookup_smarts` is substructure search, off the search path entirely.
+- `lookup_smarts` is substructure search. Off the search path **for every
+  retro model but one**: `expand_one`'s `_price_fragment` takes it when
+  `use_smarts and abs_group_api.has_abs_groups(smiles)`, and `use_smarts` is
+  `uses_higher_level`, which is true exactly when a retro model name is in
+  `config.HIGHER_LEVEL_MODEL_NAMES` — a set whose one member is
+  `uspto_higher_level`. With `reaxys`, `bkms_metabolic` or anything else, the
+  exact-match path is the only one. This page's earlier wording said "off the
+  search path entirely", which was right about the models that matter here and
+  wrong as a statement about the code.
+
+### There are two pricer clients, not one, and they differ
+
+`expand_one` ships its **own** `api/pricer_api.py`, separate from the one in
+`mcts`, and the two are not the same client:
+
+| | `mcts`'s | `expand_one`'s |
+|---|---|---|
+| Returns | `(ppg, source)` | `ppg` alone, typed `-> float` |
+| On an empty body or any exception | `0.0, None` | `0.0` |
+| What the caller does with `source` | reads it | **discards it**: `_price_fragment` sets `source = ""` on the exact-match branch |
+
+Both read the price from the **raw body** (`response.get("ppg", 0.0)`) after
+validating with a `PricerResponse` that pydantic's lax mode will coerce, so
+the string-price fragility below is reachable from either.
+
+The consequence for this page: the `prices` and `buyable` claims bind both
+callers, while the **`catalogue` claim binds only callers that read `source`**
+— which `expand_one` is not. That makes the tie exclusion below less costly
+than its 0.9% suggests for the expansion path, and no less necessary for the
+search path.
 
 ## The bound, and why it is that size
 

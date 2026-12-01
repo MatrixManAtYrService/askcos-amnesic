@@ -59,6 +59,19 @@ nothing.
   catches `ValidationError` by returning `None`. MCTS then has no precursors
   for that chemical, which is indistinguishable from a molecule nothing can
   make. A malformed answer and an unmakeable molecule are the same event.
+- **`rms_molecular_weight` raises on a fragment RDKit cannot read.**
+  `molecular_weight` returns `None` for one, and `np.square` of a list
+  containing `None` is an object array that numpy refuses. So an unreadable
+  precursor does not score badly, it ends the expansion — and the exception
+  propagates to the service, whose `/get_outcomes` catches it and returns
+  `status: FAIL`, which `ExpandOneAPI` turns into `None`, which MCTS reads as
+  a chemical with no precursors. Three layers, one dead end.
+- **`molecular_weight` has a second chance and `number_of_rings` has none.**
+  The first falls back to `MolFromSmiles(smiles, sanitize=False)` plus
+  `UpdatePropertyCache(strict=False)`, so it answers for molecules a strict
+  parse rejects; the second calls `mol.GetRingInfo()` straight and raises on
+  `None`. The port's chemistry has to be wrong in the same two ways in the
+  same two places.
 - **`max_num_for_clustering: int = 100,`** in `expand_one_server.py` — the
   trailing comma makes the declared default a tuple. It is unreachable from
   the search path, because clustering is off, and it is the kind of thing
@@ -174,6 +187,39 @@ replayed as such:
 The runner is `nix run .#expand-one-run -- requests.jsonl answers.jsonl`:
 one JSON request per line, one answer per line, no chemistry module and no
 weights, because everything the port would have asked for is in the request.
+
+### What has to exist before the recording can be made
+
+Reading `expand_one_controller.py` for the call sites turned up a split that
+decides how much work the comparison is. Four of the six callees are HTTP,
+all through the gateway, and recording them is a matter of asking the same
+thing:
+
+| Callee | Route |
+|---|---|
+| retro | `POST /api/retro/call-sync` |
+| fast_filter, batched | `POST /api/fast-filter/batch/call-sync` |
+| scscore, batched | `POST /api/scscore/batch/call-sync` |
+| pricer | `POST /api/pricer/lookup-smiles` — already driven, see [the pricer's page](pricer.md) |
+
+The other two are **not services**. `canonicalize_smiles`,
+`rms_molecular_weight`, `number_of_rings` and the three shape numbers are
+RDKit calls the controller makes in its own process (`descriptors_util.py`).
+Two consequences, and they are the next pieces of work rather than
+difficulties:
+
+1. **The chemistry module does not expose them yet.** `GetNumHeavyAtoms`,
+   the non-aromatic-ring-bond sum, `FindMolChiralCenters`, `ExactMolWt` and
+   `GetRingInfo().NumRings()` all come straight from RDKit, so the WASM
+   module already contains them; none is currently on its surface
+   (`nix/chem/chem.cpp`). That is a prerequisite with its own small claim,
+   and [chemistry.md](chemistry.md)'s corpus is where it belongs.
+2. **Recording upstream's own answers for them needs upstream's own
+   process**, not a gateway call. The alternative is to record what *our*
+   chemistry module says, which would make a difference here either
+   orchestration or chemistry — and chemistry is a verified component, so
+   that is a defensible scope rather than a hole. It is a weaker claim and
+   the page will say which one was made.
 
 ## What is not covered
 
