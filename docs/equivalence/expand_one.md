@@ -231,6 +231,32 @@ difficulties:
    that is a defensible scope rather than a hole. It is a weaker claim and
    the page will say which one was made.
 
+### What the recorder has to patch, read off the controller
+
+Written down now, while the source is open, because every line of it is a
+place to get the seam wrong. `GATEWAY_URL` has to be set first: the module
+builds its clients at import time from it, defaulting to
+`http://0.0.0.0:9100`.
+
+| What upstream calls | Where the name lives | Patch |
+|---|---|---|
+| retro | module global `retro_controller`, bound to `self.retro_controller` in `__init__` | the module attribute, before the controller is constructed |
+| fast_filter, batched | module global `fast_filter_batch`, likewise bound | the module attribute |
+| scscore, batched | module global `scscorer_batch`, likewise bound | the module attribute |
+| pricer | module globals `pricer` and `pricer_smarts`, used **directly** by the module-level `_price_fragment`, not through `self` | the module attributes, which covers both users since the name resolves at call time |
+| canonicalize | module function `canonicalize_smiles`; the dedup step also calls `Chem.MolToSmiles(mol, isomericSmiles=True)` inline on the target | the module function, and the inline call recorded by canonicalising the target the same way |
+| rms_molwt, num_rings | imported **into** the controller's namespace from `descriptors_util` | the controller module's attributes, not `descriptors_util`'s |
+
+**The shape numbers cannot be patched at all, and that is the one real
+wrinkle.** `_get_relevance` runs in a `multiprocessing.Pool` created in
+`__init__`, so the heavy-atom, ring-bond and chiral-centre reads happen in a
+child process and nothing a patch collects there comes back. They are pure
+functions of the fragment in a given RDKit, so the recorder computes them in
+its own process for every fragment it saw priced — with upstream's own RDKit,
+which is the thing being recorded. That is a weaker recording than the other
+six and the page will say so: it records what upstream's RDKit answers for
+that string, not that upstream's child process asked about that string.
+
 ## What is not covered
 
 Everything, so far. Specifically:
