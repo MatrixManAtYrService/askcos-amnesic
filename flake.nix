@@ -43,8 +43,12 @@
             modulesWasm = modules.wasm;
           };
           browser = import ./nix/browser {
-            inherit pkgs lib chem weights;
+            inherit pkgs lib chem weights duckdb;
             modulesWasm = modules.wasm;
+            # The page serves the same SQL and the same fixture the node arm
+            # reads, rather than a second copy of either.
+            pricerFiles = pricerRun.runner;
+            pricerFixture = pricerRun.fixture;
           };
           scscoreRun = import ./nix/scscore {
             inherit pkgs lib chem weights;
@@ -99,6 +103,8 @@
           pricer-run = pricerRun.run;
           pricer-smoke = pricerRun.check;
           duckdb-wasm-node = duckdb.node;
+          duckdb-wasm-browser = duckdb.browser;
+          pricer-fixture = pricerRun.fixture;
         } // browser.packages);
 
       apps = forAllSystems ({ system, harness, browser, ... }:

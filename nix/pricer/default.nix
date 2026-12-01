@@ -10,6 +10,20 @@ let
     mkdir -p $out
     cp ${./run.mjs} $out/run.mjs
     cp ${./catalogue.mjs} $out/catalogue.mjs
+    cp ${./fixture.mjs} $out/fixture.mjs
+  '';
+
+  # The fixture catalogue as a file, and the molecules to ask about, so
+  # anything that wants a Parquet to read can have one without an engine of its
+  # own. The page ships both, which is how the panel answers something before
+  # there is a real catalogue to hand.
+  fixture = pkgs.runCommand "pricer-fixture"
+    {
+      nativeBuildInputs = [ pkgs.nodejs ];
+    } ''
+    export HOME=${duckdb.home}
+    mkdir -p $out
+    node ${runner}/fixture.mjs ${duckdb.node} $out
   '';
 
   run = pkgs.writeShellScriptBin "pricer-run" ''
@@ -38,5 +52,5 @@ let
   '';
 in
 {
-  inherit run check runner;
+  inherit run check runner fixture;
 }

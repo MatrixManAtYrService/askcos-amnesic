@@ -20,14 +20,18 @@
 #    verify, so the four packages are pinned individually by hash and esbuild
 #    bundles them offline into one file per target.
 # 2. **node and the browser load the engine differently.** duckdb-wasm's async
-#    API runs it in a worker, which is what a page wants and what node needs a
-#    shim for; its blocking API needs no worker and is the documented node
-#    path. This builds the blocking one, because the first thing that needs an
-#    engine is a comparison arm under node.
+#    API runs it in a worker, which is what a page wants; its blocking API
+#    needs no worker and is the documented node path. Both are built here --
+#    `node` for the comparison arm that runs under node, `browser` for the
+#    page -- and they are two targets rather than one because they are two
+#    different entry points in the published package, not because the repo
+#    wants two.
 #
 #    The split costs nothing where it matters: the SQL and the row handling
 #    live in `nix/pricer/catalogue.mjs`, which takes a `query` function and
-#    does not know which API produced it. The page will pass the async one.
+#    does not know which API produced it. Everything there is `async` and
+#    awaits that function, so the blocking API's bare rows and the async API's
+#    promises both go through one copy of the SQL.
 # 3. **Parquet is an extension, and it is not in the engine.** At this version
 #    `read_parquet` autoloads `parquet.duckdb_extension.wasm` from
 #    extensions.duckdb.org on first use -- 3.0 MB fetched at runtime, from a
@@ -43,6 +47,13 @@
 #    `LOAD parquet` -- so a missing extension is an error at the second
 #    statement instead of a silent download. A read-only store path works;
 #    DuckDB only reads from there.
+#
+#    A browser has no HOME to search, so the page gets the same file a
+#    different way: `extensionRepository` is a repository-shaped tree the
+#    page's own static host serves, and the page says
+#    `SET custom_extension_repository` and then `INSTALL parquet` explicitly,
+#    with autoinstall and autoload off exactly as under node. The bytes are
+#    the same pinned `fetchurl`; only who hands them over changes.
 { pkgs, lib }:
 let
   version = "1.32.0";
@@ -142,12 +153,55 @@ let
     echo "${version}" > $out/version
     echo "${duckdbVersion}" > $out/duckdb-version
   '';
+
+  # The same engine, laid out for a static host: three files a page fetches by
+  # URL, no bundler on the page's side, nothing resolved at runtime.
+  browser = pkgs.runCommand "duckdb-wasm-browser-${version}"
+    {
+      nativeBuildInputs = [ pkgs.esbuild ];
+    } ''
+    mkdir -p $out
+    export NODE_PATH=${modules}
+
+    # The async API, as ESM because that is what a module script imports. Only
+    # Arrow and its three dependencies are bundled in; the engine itself stays
+    # a separate .wasm the page fetches, and the worker stays a separate file
+    # because `new Worker(url)` needs a URL.
+    esbuild ${duckdbWasm}/dist/duckdb-browser.mjs \
+      --bundle --platform=browser --format=esm --packages=bundle \
+      --outfile=$out/duckdb.mjs \
+      --log-level=warning
+
+    # Already a self-contained IIFE in the published package -- no imports to
+    # resolve -- so it is copied rather than rebundled. A classic worker, which
+    # is what duckdb-wasm's `selectBundle` expects and what works without
+    # cross-origin isolation.
+    cp ${duckdbWasm}/dist/duckdb-browser-eh.worker.js $out/duckdb-worker.js
+
+    # `eh` for the same reason as the node target: current browsers have
+    # exception handling, `mvp` is the fallback nothing here needs, and `coi`
+    # wants COOP/COEP headers a static host may not send.
+    cp ${duckdbWasm}/dist/duckdb-eh.wasm $out/duckdb.wasm
+
+    cp ${duckdbWasm}/LICENSE $out/LICENSE.duckdb-wasm || true
+    echo "${version}" > $out/version
+    echo "${duckdbVersion}" > $out/duckdb-version
+    du -sh $out | cut -f1 > $out/.total-size
+  '';
+
+  # An extension repository, shaped the way DuckDB asks for one, for a static
+  # host to serve: `<repository>/v<duckdb>/wasm_eh/<name>.duckdb_extension.wasm`
+  # is the path the autoload error named when it tried extensions.duckdb.org,
+  # and the path `INSTALL` asks a custom repository for.
+  extensionRepository = pkgs.runCommand "duckdb-wasm-extensions-${duckdbVersion}" { } ''
+    dir=$out/v${duckdbVersion}/wasm_eh
+    mkdir -p "$dir"
+    cp ${parquetExtension} "$dir/parquet.duckdb_extension.wasm"
+  '';
 in
 {
-  inherit version duckdbVersion node home;
-  # The extension on its own, for the page: there a static host serves it and
-  # `SET custom_extension_repository` points at the page's own origin, since a
-  # browser has no HOME to search.
+  inherit version duckdbVersion node browser home extensionRepository;
+  # The extension on its own, for anything that wants to lay it out itself.
   extensions = { parquet = parquetExtension; };
   # The unbundled packages, for a browser target to bundle differently.
   sources = { inherit duckdbWasm arrow flatbuffers jsonBignum tslib modules; };

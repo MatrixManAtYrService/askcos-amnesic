@@ -1,6 +1,15 @@
 // Drive the page in a real headless browser and keep what it answers.
 //
-// usage: node headless.mjs <chromium> <page dir> [out.json] [port]
+// usage: node headless.mjs <chromium> <page dir> [out.json] [port] \
+//          [--path /index.html] [--ready __ready] [--call __runCorpus] \
+//          [--overlay served/name=file ...]
+//
+// The four options exist because the page is not one page: the retro step and
+// the pricer boot different things and are asked different questions, and a
+// second driver would be a second copy of the CDP handling, the boot poll and
+// the shutdown dance. What stays fixed is the shape -- serve the directory,
+// open one page, wait for a flag the page sets itself, call one function, keep
+// what it returns.
 //
 // This is the piece phase 2c was missing: the page and both halves of the
 // comparison existed, but only a person clicking a button produced the
@@ -18,9 +27,28 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const [chromium, pageDir, outPath = "-", portArg] = process.argv.slice(2);
-if (!chromium || !pageDir) {
-  console.error("usage: node headless.mjs <chromium> <page dir> [out.json] [port]");
+const argv = process.argv.slice(2);
+const options = { path: "/", ready: "__ready", call: "__runCorpus", overlay: [] };
+const positional = [];
+for (let at = 0; at < argv.length; at += 1) {
+  const name = argv[at].startsWith("--") ? argv[at].slice(2) : null;
+  if (name === "overlay") options.overlay.push(argv[++at]);
+  else if (name !== null && name in options) options[name] = argv[++at];
+  else if (name !== null) {
+    console.error(`headless: no such option as --${name}`);
+    process.exit(2);
+  } else positional.push(argv[at]);
+}
+const [chromium, pageDir, outPath = "-", portArg] = positional;
+if (
+  !chromium ||
+  !pageDir ||
+  Object.values(options).flat().some((value) => value === undefined)
+) {
+  console.error(
+    "usage: node headless.mjs <chromium> <page dir> [out.json] [port] " +
+      "[--path /index.html] [--ready __ready] [--call __runCorpus] [--overlay name=file ...]"
+  );
   process.exit(2);
 }
 const port = Number(portArg ?? 8099);
@@ -44,7 +72,7 @@ const serverDir = new URL(".", import.meta.url).pathname;
 const digestPath = outPath === "-" ? join(mkdtempSync(join(tmpdir(), "digest-")), "d.json") : outPath;
 const server = spawn(
   process.execPath,
-  [join(serverDir, "serve.mjs"), pageDir, String(port), digestPath],
+  [join(serverDir, "serve.mjs"), pageDir, String(port), digestPath, ...options.overlay],
   { stdio: ["ignore", "pipe", "inherit"] }
 );
 server.stdout.setEncoding("utf8");
@@ -139,7 +167,9 @@ const send = (method, params = {}, sessionId) => {
   });
 };
 
-const { targetId } = await send("Target.createTarget", { url: `http://127.0.0.1:${port}/` });
+const { targetId } = await send("Target.createTarget", {
+  url: `http://127.0.0.1:${port}${options.path}`,
+});
 const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
 await send("Runtime.enable", {}, sessionId);
 await send("Inspector.enable", {}, sessionId);
@@ -176,7 +206,7 @@ const transient = (error) =>
     error.message
   );
 
-log("waiting for the page to load its model...");
+log(`waiting for ${options.path} to set window.${options.ready}...`);
 const bootDeadline = Date.now() + BOOT_TIMEOUT_MS;
 let booted;
 while (!booted) {
@@ -185,7 +215,8 @@ while (!booted) {
   }
   try {
     booted = await evaluate(
-      "window.__error ? { error: String(window.__error) } : window.__ready ? { ready: true } : null",
+      `window.__error ? { error: String(window.__error) } : ` +
+        `window.${options.ready} ? { ready: true } : null`,
       30_000
     );
   } catch (error) {
@@ -195,17 +226,26 @@ while (!booted) {
   if (!booted) await new Promise((resolve) => setTimeout(resolve, 500));
 }
 if (booted.error) throw new Error(`the page failed to boot: ${booted.error}`);
-log("page ready; running the corpus");
+log(`page ready; calling window.${options.call}()`);
 
-const digest = await evaluate("window.__runCorpus()", RUN_TIMEOUT_MS);
-if (!digest?.cases?.length) throw new Error("the page returned no cases");
+const answered = await evaluate(`window.${options.call}()`, RUN_TIMEOUT_MS);
+// Every page here answers with a list of per-molecule results under some key,
+// and an empty one means the page ran and found nothing to say -- which is
+// never what was asked for and would otherwise be written out as a file the
+// comparison reads as "no disagreements".
+const listed = Object.entries(answered ?? {}).find(([, value]) => Array.isArray(value));
+if (!listed || listed[1].length === 0) {
+  throw new Error(`window.${options.call}() returned nothing to compare`);
+}
 
-const serialised = JSON.stringify(digest, null, 1);
+const serialised = JSON.stringify(answered, null, 1);
 if (outPath === "-") process.stdout.write(serialised + "\n");
 else writeFileSync(outPath, serialised + "\n");
 log(
-  `${digest.cases.length} cases, RDKit ${digest.rdkit_version}, ` +
-    `ONNX Runtime Web ${digest.ort_version}` +
+  `${listed[1].length} ${listed[0]}` +
+    (answered.rdkit_version ? `, RDKit ${answered.rdkit_version}` : "") +
+    (answered.ort_version ? `, ONNX Runtime Web ${answered.ort_version}` : "") +
+    (answered.duckdb_version ? `, DuckDB-WASM ${answered.duckdb_version}` : "") +
     (outPath === "-" ? "" : ` -> ${outPath}`)
 );
 

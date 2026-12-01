@@ -85,11 +85,13 @@ const bytes = readFileSync(resolve(cataloguePath));
 db.registerFileBuffer(CATALOGUE, new Uint8Array(bytes));
 
 const conn = db.connect();
-openParquet(conn);
 
 /// Rows as plain objects. Arrow hands back struct rows whose values may be
 /// dictionary-encoded -- `source` is, in the file this reads -- so every value
 /// is converted here rather than left for the rules to wonder about.
+///
+/// Not async, though `catalogue.mjs` awaits it: this is the blocking API, and
+/// an `await` on its return value costs a microtask.
 const query = (sql) => {
   const table = conn.query(sql);
   const rows = [];
@@ -103,6 +105,10 @@ const query = (sql) => {
   return rows;
 };
 
+// Under node the extension is found under HOME rather than installed from a
+// repository, so there is no repository to name: see `nix/duckdb`.
+await openParquet(query);
+
 // -- the rules ----------------------------------------------------------------
 
 const pricer = await load(`${moduleDir}/pricer/pricer.js`);
@@ -111,7 +117,7 @@ await pricer.default({
 });
 
 const askedAt = Date.now();
-const cases = casesFor(query, molecules, sources);
+const cases = await casesFor(query, molecules, sources);
 const queried = Date.now() - askedAt;
 
 const answered = JSON.parse(pricer.priced(JSON.stringify({ cases })));

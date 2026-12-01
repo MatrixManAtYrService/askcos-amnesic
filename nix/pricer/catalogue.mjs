@@ -7,6 +7,10 @@
 // engine for uniformity's sake, and a second copy of the SQL would give that
 // back immediately.
 //
+// Everything here is `async` and every `query` is awaited, including under
+// node where the blocking API returns rows directly: `await` on a plain value
+// is free, and paying that is cheaper than two copies of the SQL that drift.
+//
 // What the rules are lives in `modules/pricer`, not here. This file's job ends
 // when the rows are in hand.
 
@@ -30,24 +34,41 @@ export const CATALOGUE = "buyables.parquet";
 /// extension error and nothing would say why.
 ///
 /// So autoinstall and autoload go **off first**, which turns a missing
-/// extension into an error on the `LOAD` rather than a download. Where the
-/// extension comes from is the caller's business: under node it is a pinned
-/// file in a HOME-shaped tree (`nix/duckdb`), and in the page it will be a
-/// file the page itself serves.
-export function openParquet(conn) {
-  conn.query("SET autoinstall_known_extensions=false");
-  conn.query("SET autoload_known_extensions=false");
+/// extension into an error on the `LOAD` rather than a download. Nothing is
+/// ever loaded implicitly, in either place.
+///
+/// Where the extension comes from is the one thing the two differ about, and
+/// `repository` is that difference spelled out:
+///
+///   node    `repository === null`. HOME points at a tree holding the pinned
+///           file (`nix/duckdb`), which DuckDB searches before the network,
+///           so `LOAD parquet` finds it with no install step at all.
+///   a page   a URL on the page's own origin. A browser has no HOME, so the
+///           extension has to be installed from somewhere; `INSTALL` is
+///           explicit and the repository is the static host that served the
+///           page, which keeps the file as pinned as it is under node.
+export async function openParquet(query, repository = null) {
+  await query("SET autoinstall_known_extensions=false");
+  await query("SET autoload_known_extensions=false");
   try {
-    conn.query("LOAD parquet");
+    if (repository !== null) {
+      await query(`SET custom_extension_repository=${quoted(repository)}`);
+      await query("INSTALL parquet");
+    }
+    await query("LOAD parquet");
   } catch (error) {
     // DuckDB's own message names a path and a repository, which is accurate
     // and says nothing about why this build refuses to fetch. Both halves are
     // worth having, so the original is kept.
     throw new Error(
       "the pinned parquet extension was not found, and this build will not " +
-        "fetch one: see nix/duckdb for where it is meant to be, and note that " +
-        "a machine whose VM has no egress needs extensions.duckdb.org on its " +
-        "outbound allowlist to build it in the first place. DuckDB said: " +
+        "fetch one from extensions.duckdb.org: see nix/duckdb for where it is " +
+        (repository === null
+          ? "meant to be under HOME, and note that a machine whose VM has no " +
+            "egress needs extensions.duckdb.org on its outbound allowlist to " +
+            "build it in the first place"
+          : `meant to be served from, which here is ${repository}`) +
+        ". DuckDB said: " +
         String(error?.message ?? error)
     );
   }
@@ -77,7 +98,7 @@ export const CHUNK = 1000;
 ///
 /// A molecule nothing matched gets an empty list rather than no entry, because
 /// "nobody sells it" is an answer and a missing key is a question.
-export function rowsFor(query, molecules, sources = null) {
+export async function rowsFor(query, molecules, sources = null) {
   const found = new Map(molecules.map((smiles) => [smiles, []]));
   if (molecules.length === 0) return found;
   // `source == []` short-circuits upstream before Mongo is touched, and the
@@ -94,7 +115,7 @@ export function rowsFor(query, molecules, sources = null) {
     const sql =
       `SELECT ${ANSWER_COLUMNS.join(", ")} FROM read_parquet(${quoted(CATALOGUE)}) ` +
       `WHERE smiles IN (${chunk.map(quoted).join(", ")})${filter}`;
-    for (const row of query(sql)) {
+    for (const row of await query(sql)) {
       // A molecule asked about twice is one entry, and the duplicate does not
       // get its own rows: upstream would have looked it up twice and got the
       // same answer.
@@ -106,7 +127,7 @@ export function rowsFor(query, molecules, sources = null) {
 }
 
 /// The cases a batch of molecules becomes, in the order they were asked.
-export function casesFor(query, molecules, sources = null) {
-  const rows = rowsFor(query, molecules, sources);
+export async function casesFor(query, molecules, sources = null) {
+  const rows = await rowsFor(query, molecules, sources);
   return molecules.map((smiles) => ({ smiles, rows: rows.get(smiles) ?? [] }));
 }

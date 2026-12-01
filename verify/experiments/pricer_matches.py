@@ -8,8 +8,8 @@ backwards, because the two searches then ask different questions and every
 later difference is downstream of this one.
 
 **The comparison was built before the implementation, on purpose**, and the
-implementation has since landed beside it. Four arms now, and the point of
-having four is that each pair differs in exactly one thing:
+implementation has since landed beside it. Five arms now, and the point of
+having five is that each pair differs in exactly one thing:
 
 - **`upstream-service`** asks the gateway's `/api/pricer/lookup-smiles` the
   way MCTS does — `canonicalize=False`, `source` from `buyables_source` — and
@@ -35,8 +35,15 @@ having four is that each pair differs in exactly one thing:
   ran, so the two together say whether a difference is in the file or in the
   code that reads it. Everything before this arm was a claim about a
   description; this is the first claim about the thing.
+- **`tab`** is that same implementation in a headless browser: DuckDB-WASM's
+  async API with the engine in a worker, the parquet extension installed from
+  the page's own origin because a browser has no HOME to search, and the
+  catalogue arriving over HTTP. Against `port` it differs in those three
+  things and in nothing else — same SQL file, same crate — so the pair says
+  whether a difference is in the code or in the place it runs. This is the arm
+  that makes the pricer's claim about the thing that ships.
 
-Beside the three arms is a claim the corpus cannot make: `catalogue_matches`
+Beside the arms is a claim the corpus cannot make: `catalogue_matches`
 compares **every** row of the file against every row of the collection, by
 `_id`. A corpus drawn from the catalogue cannot contain a row the conversion
 never wrote, so the cheap version of this comparison is precisely the one
@@ -770,19 +777,107 @@ def port_answers(
             # reopen the decision to use DuckDB here at all.
             note(timings=line.removeprefix("pricer: ").strip())
     cases = [pricer.Case(**json.loads(line)) for line in answers.read_text().splitlines() if line]
+    _in_order(cases, molecules, "the ported pricer")
+    recording = pricer.Recording(arm="port", catalogue=catalogue, sources=sources, cases=cases)
+    path = work_path("pricer-port-recording", corpus, commit)
+    path.write_text(json.dumps(recording.as_json(), indent=2))
+    note(
+        arm=recording.arm,
+        molecules=len(cases),
+        found=recording.found,
+        missed=recording.missed,
+        ties=recording.ties,
+    )
+    return str(path)
+
+
+def _in_order(cases: list[pricer.Case], molecules: tuple[str, ...], who: str) -> None:
+    """Refuse answers that are not one per molecule, in the order asked.
+
+    Both runner arms write a file and both are read positionally, so a batch
+    reshaped anywhere between the corpus and the file would hand the comparison
+    a record whose nth answer is about some other molecule — which reads as a
+    disagreement about chemistry rather than as a bug in the plumbing.
+    """
     if len(cases) != len(molecules):
         raise Broken(
-            "the ported pricer answered a different number of molecules than it was asked "
-            f"about: {len(cases)} answers for {len(molecules)} molecules"
+            f"{who} answered a different number of molecules than it was asked about: "
+            f"{len(cases)} answers for {len(molecules)} molecules"
         )
     for case, smiles in zip(cases, molecules, strict=True):
         if case.smiles != smiles:
             raise Broken(
-                "the ported pricer's answers are not in the order they were asked: "
+                f"{who}'s answers are not in the order they were asked: "
                 f"expected {smiles!r}, got {case.smiles!r}"
             )
-    recording = pricer.Recording(arm="port", catalogue=catalogue, sources=sources, cases=cases)
-    path = work_path("pricer-port-recording", corpus, commit)
+
+
+@stage(
+    "pricer-tab-{commit}-{corpus}",
+    checkpoint=True,
+    uses_stack=False,
+    reads=True,
+)
+def tab_answers(
+    start: Seeded,
+    commit: str,
+    corpus: str,
+    molecules: tuple[str, ...],
+    parquet: str,
+    catalogue: str,
+    sources: list[str] | None,
+) -> str:
+    """The fifth arm: **the implementation in a tab**, which is where it ships.
+
+    The same Parquet file and the same Rust crate as the `port` arm, and three
+    differences from it, all of them the point:
+
+    - the **async** DuckDB API, with the engine in a worker, rather than the
+      blocking one that needs no worker and only exists for node;
+    - the parquet extension **installed from the page's own origin**, because a
+      browser has no HOME-shaped directory for DuckDB to search;
+    - the catalogue arriving as 5.42 MB **over HTTP**, registered as a buffer.
+
+    Nothing else changes: `nix/pricer/catalogue.mjs` is the same file both arms
+    import, which is what makes the pair readable. If `port` confirms and this
+    refutes, the difference is in one of those three things and not in the SQL
+    or the rules.
+
+    `source` is not filtered here. The page's panel asks the catalogue for
+    every source, as MCTS does with `buyables_source` unset, and an arm that
+    quietly took the filter would make the comparison's `sources` field a
+    fiction. A run that sets one gets the parameter refused rather than
+    ignored.
+
+    **What this needs that the other arms do not**: chromium, hence a Linux
+    fermenter — `nix run .#browser-pricer` is Linux-only, for the same reason
+    the retro page's headless arm is.
+    """
+    if sources is not None:
+        raise Broken(
+            "the tab arm asks the catalogue for every source; it has no way to pass "
+            f"a `source` filter to the page, and {sources!r} would be silently dropped"
+        )
+    _written(parquet, "the converted catalogue")
+    listing = work_path("pricer-corpus-tab", corpus, commit, suffix=".txt")
+    listing.write_text("\n".join(molecules) + "\n")
+    answered = work_path("pricer-tab", corpus, commit)
+    run_fetching(
+        f"nix run .#browser-pricer -- {answered} {parquet} {listing}",
+        what="asking the pricer in a headless tab about every molecule",
+    )
+    reported = json.loads(answered.read_text())
+    note(
+        duckdb=reported.get("duckdb_version"),
+        catalogue_rows=reported.get("catalogue_rows"),
+        megabytes=f"{(reported.get('catalogue_bytes') or 0) / 1e6:.2f}",
+        timings=reported.get("ms"),
+        why="read from the page, which counted the rows in the file it downloaded",
+    )
+    cases = [pricer.Case(**answer) for answer in reported["answers"]]
+    _in_order(cases, molecules, "the pricer in a tab")
+    recording = pricer.Recording(arm="tab", catalogue=catalogue, sources=sources, cases=cases)
+    path = work_path("pricer-tab-recording", corpus, commit)
     path.write_text(json.dumps(recording.as_json(), indent=2))
     note(
         arm=recording.arm,
@@ -981,6 +1076,17 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     # And the implementation itself, over the same file: DuckDB-WASM and the
     # Rust crate, through the same entry point a person would run.
     port = port_answers(ready, commit, drawn.digest, asked, catalogue.slim, key, sources)
+    # And the same implementation where it ships: a headless tab, the engine in
+    # a worker, the catalogue over HTTP. Only when no `source` filter is asked
+    # for -- the page has no way to take one, and `tab_answers` refuses rather
+    # than quietly answering a different question.
+    tab = (
+        tab_answers(ready, commit, drawn.digest, asked, catalogue.slim, key, None)
+        if sources is None
+        else None
+    )
+    if tab is None:
+        x.note(tab="skipped", why="the page asks for every source and this run filters by one")
 
     def judged(a: str, b: str) -> compare.PricerComparison:
         return compare.judge_pricer(
@@ -1006,6 +1112,14 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     for judgement in ported.judgements:
         x.note(port=f"{judgement.verdict}: {judgement.prediction}", why=judgement.why)
 
+    # The claim about the **tab**: upstream's own service against the page a
+    # visitor would open. Judged against the service rather than against the
+    # `port` arm, so that a confirmed tab is a statement about upstream and not
+    # about node agreeing with a browser.
+    tabbed = judged(service, tab) if tab is not None else None
+    for judgement in tabbed.judgements if tabbed is not None else []:
+        x.note(tab=f"{judgement.verdict}: {judgement.prediction}", why=judgement.why)
+
     return {
         "comparison_checked": checked,
         "corpus": drawn.model_dump(exclude={"sampled", "molecules"}),
@@ -1014,6 +1128,7 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
             "rules": rules,
             "parquet": parquet,
             "port": port,
+            **({"tab": tab} if tab is not None else {}),
         },
         "reachability": reach.model_dump(),
         "catalogue": catalogue.model_dump(),
@@ -1025,8 +1140,10 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         # that one reports the older meaning under the older name.
         "file_comparison": filed.as_json(),
         "port_comparison": ported.as_json(),
+        "tab_comparison": tabbed.as_json() if tabbed is not None else None,
         "verdict": comparison.verdict,
         "file_verdict": filed.verdict,
         "port_verdict": ported.verdict,
+        "tab_verdict": tabbed.verdict if tabbed is not None else "skipped",
         "params": dataclasses.asdict(p),
     }

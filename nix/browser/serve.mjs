@@ -1,6 +1,6 @@
 // A static file server for the page, with the MIME types WASM needs.
 //
-// usage: node serve.mjs <directory> [port]
+// usage: node serve.mjs <directory> [port] [digest.json] [served/name=file ...]
 //
 // Written out rather than borrowed because the page's whole claim is that a
 // host serving static files is enough, and that claim is only as good as the
@@ -26,6 +26,25 @@ const root = resolve(process.argv[2] ?? ".");
 const port = Number(process.argv[3] ?? 8099);
 const digestPath = resolve(process.argv[4] ?? "browser-digest.json");
 
+// Files that are not in the page's own directory, laid over it by path.
+//
+// The page directory is a store path, so it holds what a visitor downloads and
+// nothing a run decides. The pricer's real catalogue and the molecules a
+// particular comparison asks about are both decided by a run -- the catalogue
+// is built from Mongo, the corpus is drawn per seed -- so they arrive here
+// instead. The page fetches the same URLs either way, and what it ships is a
+// fixture that answers when nothing is laid over it.
+const overlay = new Map(
+  process.argv.slice(5).map((pair) => {
+    const at = pair.indexOf("=");
+    if (at < 1) {
+      console.error(`serve: expected served/name=file, got ${pair}`);
+      process.exit(2);
+    }
+    return ["/" + pair.slice(0, at).replace(/^\/+/, ""), resolve(pair.slice(at + 1))];
+  })
+);
+
 const types = {
   ".html": "text/html; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
@@ -35,6 +54,7 @@ const types = {
   ".txt": "text/plain; charset=utf-8",
   ".wasm": "application/wasm",
   ".onnx": "application/octet-stream",
+  ".parquet": "application/vnd.apache.parquet",
   ".map": "application/json; charset=utf-8",
 };
 
@@ -53,9 +73,11 @@ createServer((request, response) => {
   }
 
   const path = url.pathname === "/" ? "/index.html" : url.pathname;
+  const laid = overlay.get(normalize(decodeURIComponent(path)));
   // Keep the request inside the served directory.
-  const file = join(root, normalize(decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, ""));
-  if (!file.startsWith(root)) {
+  const file =
+    laid ?? join(root, normalize(decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, ""));
+  if (!laid && !file.startsWith(root)) {
     response.writeHead(403).end("outside the served directory");
     return;
   }

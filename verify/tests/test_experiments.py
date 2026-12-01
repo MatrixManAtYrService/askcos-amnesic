@@ -143,6 +143,7 @@ def test_every_stage_that_reads_the_corpus_is_handed_the_corpus(pricer_experimen
         "tied",
         "parquet_answers",
         "port_answers",
+        "tab_answers",
     )
     for name in consumers:
         stage = getattr(pricer_experiment, name)
@@ -215,16 +216,49 @@ def test_the_port_arm_runs_the_implementation_and_not_a_description(pricer_exper
     assert "pricer.priced(" not in source, "the port arm must not recompute the answer in Python"
 
 
-def test_the_port_arm_checks_the_order_it_got_back(pricer_experiment) -> None:
+def test_both_runner_arms_check_the_order_they_got_back(pricer_experiment) -> None:
     """A runner that answered in some other order would make every claim a
     claim about the wrong molecule, and `judge_pricer` keys on SMILES so it
-    would never notice. Cheap to check, and the check is what lets the arm
-    read answers positionally at all."""
+    would never notice. Cheap to check, and the check is what lets an arm read
+    answers positionally at all.
+
+    Both arms read a file a subprocess wrote, so both need it, and they share
+    one `_in_order` rather than two copies that could drift apart."""
     import inspect
 
-    source = inspect.getsource(pricer_experiment.port_answers.fn)
-    assert "strict=True" in source
-    assert "are not in the order they were asked" in source
+    helper = inspect.getsource(pricer_experiment._in_order)
+    assert "strict=True" in helper
+    assert "are not in the order they were asked" in helper
+    for arm in ("port_answers", "tab_answers"):
+        source = inspect.getsource(getattr(pricer_experiment, arm).fn)
+        assert "_in_order(" in source, f"{arm} reads a file positionally without checking it"
+
+
+def test_the_tab_arm_opens_the_page_and_recomputes_nothing(pricer_experiment) -> None:
+    """The fifth arm's whole content is *where* it ran.
+
+    It has to drive the page -- `nix run .#browser-pricer`, chromium, the
+    engine in a worker, the extension from the page's own origin -- because an
+    arm that read the Parquet any other way would be the `port` arm under a
+    second name, and the pricer's status would claim a browser it never
+    opened.
+    """
+    import inspect
+
+    source = inspect.getsource(pricer_experiment.tab_answers.fn)
+    assert "nix run .#browser-pricer" in source
+    assert "pricer.priced(" not in source, "the tab arm must not recompute the answer in Python"
+
+
+def test_the_tab_arm_refuses_a_source_filter_rather_than_dropping_it(pricer_experiment) -> None:
+    """The page asks the catalogue for every source. A run that filters by one
+    would otherwise get a recording whose `sources` field says something the
+    arm never did, and `judge_pricer` compares recordings, not intentions."""
+    import inspect
+
+    source = inspect.getsource(pricer_experiment.tab_answers.fn)
+    assert "if sources is not None:" in source
+    assert "Broken(" in source
 
 
 def test_the_empty_source_filter_is_spelled_so_the_runner_can_tell(pricer_experiment) -> None:
