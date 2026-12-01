@@ -197,17 +197,35 @@ lose a route to reordering, whatever the scores do. So the result says
 "nothing observable moved", not yet "the search is insensitive at this
 budget"; the instrument has no room to be sensitive. Distinguishing the two
 needs a search the *iteration bound* stops, where the order decides which
-part of the tree was reached before the budget ran out. That is
-`--param max_iterations=2`, below the three iterations this table takes to
-exhaust.
+part of the tree was reached before the budget ran out.
 
-Two parameter choices have now each produced a confirmation that measured
-less than it appeared to, and in the same way: run 35's search was one
-expansion deep (see PLAN phase 5) and run 36's was exhaustive. Both confirm
-as loudly as a real result. The lesson is the repository's oldest one — an
-agreement over a set where no disagreement was possible is not evidence —
-and the defence is to state the bound a claim was computed under, which is
-why `bound` and `terminated_by` are in every recording.
+Run 37 tried exactly that, `--param max_iterations=2`, and found **the table
+is too small to ask the question**. At two iterations the search is
+`bound: iterations` as intended, and `explored` and `asked` become real
+order-sensitive claims — six chemicals, three reactions, two expansions in a
+particular order — but `paths` is 0, because no complete route to a leaf
+exists yet. At three it is exhaustive. Route discovery goes straight from
+none to all, with no budget in between where some routes are found and
+others are missed, which is the only regime in which route-level
+amplification can show up at all.
+
+So this is a **named gap, not a result**: measuring route-level amplification
+needs a wider and deeper table, one whose routes appear progressively across
+a range of iteration budgets. `expander.TABLE` is four molecules and
+`expander.leaves()` is computed from it, so growing it is safe; what it costs
+is a new recording for every fixture keyed to the old one. Deferred under
+PLAN phase 5's strategy — reach the milestone, then let end-to-end failures
+say which gaps are worth closing — and written down here so that the
+`routes: confirmed` above is never read as more than it is.
+
+Three parameter choices have now each produced a confirmation that measured
+less than it appeared to, each in a different way: run 35's search was one
+expansion deep (see PLAN phase 5), run 36's was exhaustive, run 37's had no
+routes to compare. All three confirm as loudly as a real result. Run 37's
+version is now impossible — `compare._same` refuses to decide a lens that
+saw nothing on either side — and the general defence is to state the bound a
+claim was computed under, which is why `bound` and `terminated_by` are in
+every recording.
 
 ## The two leaf models the search calls
 
