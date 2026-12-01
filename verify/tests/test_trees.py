@@ -228,13 +228,42 @@ def test_arms_given_different_inputs_are_not_compared() -> None:
     assert trees.inputs_differ(recording(), recording("other")) == []
 
 
-def test_which_input_stopped_the_search_is_recorded() -> None:
-    # The depth of the tree follows from this, so a reader never has to work
-    # out why one recording is shallower than another.
-    # OPTIONS carries a list, as run 15's searches did.
-    assert recording().terminated_by == "list"
+def test_which_input_stopped_the_search_is_read_off_the_nodes() -> None:
+    """The depth of the tree follows from this, so a reader never has to work
+    out why one recording is shallower than another — and it has to be read
+    off the evidence, because the two inputs are an `or`.
+
+    This fixture's one terminal chemical is *both* named in `custom_buyables`
+    and priced at 15.0, so the catalogue is what stopped it: `bool(ppg)` is
+    the first operand and decides alone. The earlier version of this property
+    tested whether the list was non-empty and so called this `list`, which is
+    how run 35 reported a search the catalogue had ended after one expansion
+    as one the list had shaped.
+    """
+    both = recording()
+    assert both.terminated_by == "catalogue"
+    assert both.terminations == (0, 1)
+
     seeded = trees.Options(**{**dict(OPTIONS), "custom_buyables": []})
     from_data = trees.from_response(
         response(), arm="from-data", target=TARGET, options=seeded, expansions=[TARGET]
     )
     assert from_data.terminated_by == "catalogue"
+
+    # Nothing priced, and the one terminal chemical named: the list did it,
+    # which is the configuration `profile=bkms_unpriced` produces.
+    unpriced = response()
+    unpriced["uds"]["node_dict"]["CC(=O)O"]["purchase_price"] = 0.0
+    only_named = trees.from_response(
+        unpriced, arm="named", target=TARGET, options=OPTIONS, expansions=[TARGET]
+    )
+    assert only_named.terminated_by == "list"
+    assert only_named.terminations == (1, 0)
+
+    # A terminal chemical with neither a price nor a name is a contradiction,
+    # and is reported as one rather than attributed to whichever input was
+    # supplied.
+    nothing = trees.from_response(
+        unpriced, arm="nothing", target=TARGET, options=seeded, expansions=[TARGET]
+    )
+    assert nothing.terminated_by == "nothing"

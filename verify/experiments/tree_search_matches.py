@@ -162,17 +162,43 @@ class Searched(BaseModel):
     terminated_by: str
 
 
+def _named_buyables(p: Params) -> list[str]:
+    """The `custom_buyables` the parameters ask for, with the one combination
+    that cannot mean what it says refused.
+
+    `is_terminal`'s `buyable()` is `bool(ppg) or smiles in custom_buyables`:
+    an **or**, so a list is additive and cannot stop a seeded catalogue from
+    terminating anything. Naming the table's leaves while `bkms` is seeded
+    therefore does not deepen the search — it leaves it exactly as the
+    catalogue would have it, and run 35 spent fifteen minutes confirming two
+    one-expansion searches and a perturbed third that had nothing to reorder.
+    The combination is a contradiction in the request rather than a surprise
+    in the result, so it belongs here, before the stack is built.
+    """
+    asked = p.buyables.strip()
+    if not asked:
+        return []
+    priced = [name for name in datasets.PROFILES.get(p.profile, ()) if "buyables/" in name]
+    if priced:
+        raise Broken(
+            f"buyables={asked!r} with profile={p.profile!r} cannot deepen the search: "
+            f"upstream's `is_terminal` reads `bool(ppg) or smiles in custom_buyables`, "
+            f"so the {len(priced)} seeded catalogue(s) terminate the precursors anyway. "
+            f"Use `--param profile=bkms_unpriced` for the deep case, or drop "
+            f"`buyables` to compare over the catalogue."
+        )
+    if asked == "leaves":
+        return list(expander.leaves())
+    return [s.strip() for s in asked.split(",") if s.strip()]
+
+
 def _options(p: Params) -> trees.Options:
     return trees.Options(
         max_iterations=p.max_iterations,
         expansion_time=p.expansion_time,
         max_depth=p.max_depth,
         max_branching=p.max_branching,
-        custom_buyables=(
-            list(expander.leaves())
-            if p.buyables.strip() == "leaves"
-            else [s.strip() for s in p.buyables.split(",") if s.strip()]
-        ),
+        custom_buyables=_named_buyables(p),
     )
 
 

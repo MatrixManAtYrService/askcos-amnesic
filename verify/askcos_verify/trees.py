@@ -166,8 +166,48 @@ class Recording(BaseModel):
         other — what would be dishonest is not saying which one a recording
         used, since the trees differ in depth and a reader would otherwise
         read the difference as the search's.
+
+        **Read off the nodes, not off the options**, because the two inputs
+        are an `or`: `is_terminal`'s `buyable()` is `bool(ppg) or smiles in
+        custom_buyables`, so naming a list cannot *stop* the catalogue from
+        terminating anything. Run 35 was launched with `buyables=leaves` and
+        the priced `bkms` profile, and this property — then a test of whether
+        the list was non-empty — reported `list` for a search that the
+        catalogue had ended after one expansion: salicylic acid was terminal
+        at $0.23, not because it was named. The misattribution is the part
+        worth guarding against, since a reader who trusts it reads the depth
+        of the tree as the list's choice.
         """
-        return "list" if self.options.custom_buyables else "catalogue"
+        by_list, by_catalogue = self.terminations
+        if by_list and by_catalogue:
+            return "both"
+        if by_list:
+            return "list"
+        if by_catalogue:
+            return "catalogue"
+        return "nothing"
+
+    @property
+    def terminations(self) -> tuple[int, int]:
+        """How many terminal chemicals each input accounts for: (list, catalogue).
+
+        A node with a price was terminated by the catalogue, whether or not it
+        was also named — `bool(ppg)` is the first operand of the `or` and
+        decides on its own. A node that is terminal with no price can only
+        have been named. The two therefore partition the terminal chemicals,
+        and a node that is terminal with neither would be a contradiction this
+        would show as neither.
+        """
+        named = set(self.options.custom_buyables)
+        by_list = by_catalogue = 0
+        for node in self.nodes:
+            if not node.terminal:
+                continue
+            if node.ppg:
+                by_catalogue += 1
+            elif node.smiles in named:
+                by_list += 1
+        return by_list, by_catalogue
 
     @property
     def priced(self) -> int:
