@@ -8,8 +8,8 @@ backwards, because the two searches then ask different questions and every
 later difference is downstream of this one.
 
 **The comparison was built before the implementation, on purpose**, and the
-implementation has since landed beside it. Three arms now, and the point of
-having three is that each pair differs in exactly one thing:
+implementation has since landed beside it. Four arms now, and the point of
+having four is that each pair differs in exactly one thing:
 
 - **`upstream-service`** asks the gateway's `/api/pricer/lookup-smiles` the
   way MCTS does — `canonicalize=False`, `source` from `buyables_source` — and
@@ -29,6 +29,12 @@ having three is that each pair differs in exactly one thing:
   Against `rules` it differs in one thing only, where the rows came from, so
   a disagreement is attributable to the conversion or to the query and not to
   a second transcription of `lookup_smiles`.
+- **`port`** is the implementation: DuckDB-WASM over that same file, with
+  `modules/pricer` — the Rust crate the tab will carry — deciding what the
+  rows mean. Against `parquet` it differs in one thing only, which *rules*
+  ran, so the two together say whether a difference is in the file or in the
+  code that reads it. Everything before this arm was a claim about a
+  description; this is the first claim about the thing.
 
 Beside the three arms is a claim the corpus cannot make: `catalogue_matches`
 compares **every** row of the file against every row of the collection, by
@@ -83,6 +89,7 @@ from askcos_verify.stages import (
     catalogue_path,
     data_root,
     present,
+    run_fetching,
     seed_key,
     seeded,
     upstream_up,
@@ -678,6 +685,83 @@ def parquet_answers(
     return str(path)
 
 
+@stage(
+    "pricer-port-{commit}-{corpus}",
+    checkpoint=True,
+    uses_stack=False,
+    reads=True,
+)
+def port_answers(
+    start: Seeded,
+    commit: str,
+    corpus: str,
+    molecules: tuple[str, ...],
+    parquet: str,
+    catalogue: str,
+    sources: list[str] | None,
+) -> str:
+    """The fourth arm: **the implementation**, not a transcription of it.
+
+    DuckDB-WASM over the same Parquet file, and `modules/pricer` — the Rust
+    crate — deciding what the rows mean. `nix run .#pricer-run`, the same
+    entry point a person can run by hand, so what is judged here is the code
+    the tab will carry rather than a Python restatement of its intent.
+
+    This is the arm the page's "the port does not exist" sentence was waiting
+    for, and what separates it from the `parquet` arm is which *rules* ran:
+    `parquet` is `pricer.priced` over rows read by pyarrow, this is
+    `pricer::priced` over rows read by SQL. So the pair of them bracket the
+    port: if `parquet` confirms and this refutes, the file is right and the
+    implementation is wrong, which is a much shorter thing to go and read.
+
+    The corpus is written out here from the molecules this stage was handed,
+    rather than taking a path from somewhere else. The runner needs a file and
+    a file is a name; naming it after content that is already in this stage's
+    fingerprint is what keeps run 42's mistake from coming back by a different
+    door.
+    """
+    listing = work_path("pricer-corpus-port", corpus, commit, suffix=".txt")
+    listing.write_text("\n".join(molecules) + "\n")
+    answers = work_path("pricer-port", corpus, commit, suffix=".jsonl")
+    # `[]` rather than the empty string, because the runner cannot tell "every
+    # source" from "no source" otherwise -- and they are opposite answers.
+    wanted = "[]" if sources == [] else ",".join(sources or [])
+    printed = run_fetching(
+        f"nix run .#pricer-run -- {parquet} {listing} {answers} {wanted}",
+        what="asking the ported pricer, through DuckDB-WASM, about every molecule",
+    )
+    for line in printed.splitlines():
+        if line.startswith("pricer: engine"):
+            # The engine's load time and the query's, printed while the
+            # numbers are free. Not a performance claim: the page has not been
+            # measured, and PLAN.md's phase 3 says which measurement would
+            # reopen the decision to use DuckDB here at all.
+            note(timings=line.removeprefix("pricer: ").strip())
+    cases = [pricer.Case(**json.loads(line)) for line in answers.read_text().splitlines() if line]
+    if len(cases) != len(molecules):
+        raise Broken(
+            "the ported pricer answered a different number of molecules than it was asked "
+            f"about: {len(cases)} answers for {len(molecules)} molecules"
+        )
+    for case, smiles in zip(cases, molecules, strict=True):
+        if case.smiles != smiles:
+            raise Broken(
+                "the ported pricer's answers are not in the order they were asked: "
+                f"expected {smiles!r}, got {case.smiles!r}"
+            )
+    recording = pricer.Recording(arm="port", catalogue=catalogue, sources=sources, cases=cases)
+    path = work_path("pricer-port-recording", corpus, commit)
+    path.write_text(json.dumps(recording.as_json(), indent=2))
+    note(
+        arm=recording.arm,
+        molecules=len(cases),
+        found=recording.found,
+        missed=recording.missed,
+        ties=recording.ties,
+    )
+    return str(path)
+
+
 @stage("pricer-ties-{key}-{corpus}", checkpoint=True, uses_stack=False, reads=True)
 def tied(start: Seeded, key: str, corpus: str, molecules: tuple[str, ...]) -> Ambiguous:
     """Which corpus molecules the catalogue prices ambiguously.
@@ -862,6 +946,9 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     parquet = parquet_answers(
         ready, commit, drawn.digest, asked, catalogue.slim, key, sources
     )
+    # And the implementation itself, over the same file: DuckDB-WASM and the
+    # Rust crate, through the same entry point a person would run.
+    port = port_answers(ready, commit, drawn.digest, asked, catalogue.slim, key, sources)
 
     def judged(a: str, b: str) -> compare.PricerComparison:
         return compare.judge_pricer(
@@ -874,22 +961,40 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     for judgement in comparison.judgements:
         x.note(claim=f"{judgement.verdict}: {judgement.prediction}", why=judgement.why)
 
-    # The claim that is about the port rather than about the rules: upstream's
-    # own service against the file the tab will read.
-    ported = judged(service, parquet)
+    # The claim about the *file*: upstream's own service against the rules
+    # applied to the Parquet the tab will read.
+    filed = judged(service, parquet)
+    for judgement in filed.judgements:
+        x.note(file=f"{judgement.verdict}: {judgement.prediction}", why=judgement.why)
+
+    # The claim about the *implementation*: upstream's own service against
+    # DuckDB-WASM and `modules/pricer`. The two together say where a
+    # difference is -- the file, or the code that reads it.
+    ported = judged(service, port)
     for judgement in ported.judgements:
         x.note(port=f"{judgement.verdict}: {judgement.prediction}", why=judgement.why)
 
     return {
         "comparison_checked": checked,
         "corpus": drawn.model_dump(exclude={"sampled", "molecules"}),
-        "arms": {"upstream-service": service, "rules": rules, "parquet": parquet},
+        "arms": {
+            "upstream-service": service,
+            "rules": rules,
+            "parquet": parquet,
+            "port": port,
+        },
         "reachability": reach.model_dump(),
         "catalogue": catalogue.model_dump(),
         "catalogue_matches": rowwise.model_dump(),
         "comparison": comparison.as_json(),
+        # Renamed in the run that first had a fourth arm: what used to be
+        # `port_comparison` is the *file* against the service, and
+        # `port_comparison` is now the implementation against it. A run before
+        # that one reports the older meaning under the older name.
+        "file_comparison": filed.as_json(),
         "port_comparison": ported.as_json(),
         "verdict": comparison.verdict,
+        "file_verdict": filed.verdict,
         "port_verdict": ported.verdict,
         "params": dataclasses.asdict(p),
     }

@@ -58,11 +58,20 @@
             inherit pkgs lib;
             modulesWasm = modules.wasm;
           };
+          duckdb = import ./nix/duckdb { inherit pkgs lib; };
+          pricerRun = import ./nix/pricer {
+            inherit pkgs lib duckdb;
+            modulesWasm = modules.wasm;
+          };
         in
-        f { inherit system pkgs upstream weights chem modules harness browser scscoreRun fastFilterRun expandOneRun; });
+        f {
+          inherit system pkgs upstream weights chem modules harness browser scscoreRun fastFilterRun
+            expandOneRun duckdb pricerRun;
+        });
     in
     {
-      packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun, expandOneRun, ... }:
+      packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun
+        , expandOneRun, duckdb, pricerRun, ... }:
         upstream.packages // {
           default = upstream.packages.upstream-stack;
 
@@ -87,6 +96,9 @@
           scscore-run = scscoreRun;
           fast-filter-run = fastFilterRun;
           expand-one-run = expandOneRun;
+          pricer-run = pricerRun.run;
+          pricer-smoke = pricerRun.check;
+          duckdb-wasm-node = duckdb.node;
         } // browser.packages);
 
       apps = forAllSystems ({ system, harness, browser, ... }:
@@ -102,8 +114,12 @@
           (name: drv: { type = "app"; program = "${drv}/bin/${name}"; })
           (harness.apps // browser.apps));
 
-      checks = forAllSystems ({ harness, modules, ... }:
-        harness.checks // { modules = modules.native; });
+      checks = forAllSystems ({ harness, modules, pricerRun, ... }:
+        harness.checks // {
+          modules = modules.native;
+          # Builds the runner and runs it over a fixture catalogue.
+          pricer-smoke = pricerRun.check;
+        });
 
       # The written contract per module, so other tooling can read it.
       interfaces = {

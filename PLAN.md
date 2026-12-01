@@ -872,11 +872,14 @@ with zstd, sorted by `smiles`. The sizes per column say what to ship:
 | `arrival`, `ppg`, `source`, `file`, `lead_time` | 4.71 MB | |
 
 So the three columns the pricer answers with — `smiles`, `ppg`, `source` —
-are **5.4 MB for the whole catalogue**, and the rest is there to make a
-difference against Mongo attributable to a row. The page should get the slim
-file; the full one is the verification artifact. That is not yet built,
-because a second artifact wants its own claim rather than an argument that a
-difference cannot enter.
+are **5.42 MB for the whole catalogue**, and the rest is there to make a
+difference against Mongo attributable to a row. The page gets the slim file;
+the full one is the verification artifact. Both are written, and the slim one
+did not get an argument that a difference cannot enter: `buyables.projects`
+compares the two files **row by row by position**, so a dropped column that
+quietly reordered rows — and so moved a tied molecule's vendor — would be a
+refutation rather than a thing nobody looked at. Run 44: 739,719 rows both
+sides, 0 differ.
 
 Row-group size turned out not to be the lever the guidance suggests: 10,000
 and 50,000 rows give the same size to two decimal places and the same lookup
@@ -884,33 +887,34 @@ time, while 200,000 is three times slower per point lookup. 50,000 is the
 default, and the number to revisit is which columns ship rather than how they
 are grouped.
 
-**An open decision, not yet made: what reads the Parquet in the tab.** The
-measurements above change the trade-off this phase assumed.
+**Decided, 2026-12-01: DuckDB-WASM reads it, for every collection including
+this one.** The measurements above made the question worth asking, and the
+answer came back the other way from what they suggest on their own.
 
-The buyables are 5.42 MB and want an exact-match lookup on one string
-column, which is a hash map. DuckDB-WASM is roughly 30 MB of WASM, and
-bringing in a SQL engine to serve `WHERE smiles = ?` over 5.42 MB would be
-six times the page weight of the data it reads. Three ways out, and the
-choice is about the *other* reference data rather than about the buyables:
+The buyables are 5.42 MB and want an exact-match lookup on one string column,
+which is a hash map. DuckDB-WASM is roughly 30 MB of WASM, so on the pricer
+alone it is six times the page weight of the data it reads, and two cheaper
+options existed: a small Parquet reader with an index built once at load, or a
+purpose-built format for the buyables. **Neither was chosen.** The decision was
+made on uniformity rather than on bytes: one engine and one access pattern
+across every component costs less to hold in your head than three, and the
+historian and the template sets are bigger and will want real queries anyway.
+Where this repository can choose, it buys **less cognitive complexity at the
+price of some computational complexity**, and spends the other way only once a
+measurement says it must.
 
-1. **DuckDB-WASM anyway**, because the historian and the template sets are
-   bigger and will want real queries. The buyables ride along for free once
-   the engine is there.
-2. **A small Parquet reader** and an index built once at load — the buyables
-   held whole in memory, as this phase already says. Then DuckDB appears
-   later, if the other collections turn out to need it, and the pricer never
-   depends on it.
-3. **A purpose-built format** for the buyables alone. Smallest and fastest,
-   and a third thing to keep in step with upstream's bytes, which is the
-   cost this repository is least willing to pay.
-
-Nothing here decides it, because the sizes of the historian and template
-collections as Parquet have not been measured and that is the number the
-decision turns on. What is settled: whatever reads it, the file it reads is
-the one `askcos_verify.buyables` writes, the lookup rules are the ones
-[the pricer's page](docs/equivalence/pricer.md) states, and the arm that
-checks it is already in `pricer_matches.py` waiting for a third
-implementation to point at.
+So the optimisation is deliberately deferred rather than ruled out, and this is
+the shape the later measurement would attack: the pricer reads three columns of
+one table by equality, which is the one query in the system that needs nothing
+a SQL engine provides. If page weight or cold start turns out to matter — both
+are phase-9 measurements, not guesses to make now — the thing to try is
+dropping DuckDB **for the buyables only**, keeping the file and the rules
+exactly as they are. That is cheap to try precisely because of what is already
+settled: the file is the one `askcos_verify.buyables` writes, the lookup rules
+are the ones [the pricer's page](docs/equivalence/pricer.md) states and
+`verify/tests/test_pricer.py` pins, and the arm that judges an implementation
+is already in `pricer_matches.py` — a replacement reader points at the same
+three claims and either confirms them or does not.
 
 ### 4. The leaf models of `retro_minimal`
 

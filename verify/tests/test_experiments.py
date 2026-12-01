@@ -137,7 +137,13 @@ def test_every_stage_that_reads_the_corpus_is_handed_the_corpus(pricer_experimen
     """
     import inspect
 
-    consumers = ("upstream_answers", "rules_answers", "tied", "parquet_answers")
+    consumers = (
+        "upstream_answers",
+        "rules_answers",
+        "tied",
+        "parquet_answers",
+        "port_answers",
+    )
     for name in consumers:
         stage = getattr(pricer_experiment, name)
         parameters = inspect.signature(stage.fn).parameters
@@ -187,3 +193,45 @@ def test_only_the_buyables_files_reach_the_catalogue_build(pricer_experiment) ->
     # different order is a different catalogue wherever an `_id` repeats.
     assert len(chosen) < len(found)
     assert all("historian" not in name and "templates" not in name for name, _ in chosen)
+
+
+def test_the_port_arm_runs_the_implementation_and_not_a_description(pricer_experiment) -> None:
+    """The fourth arm has to be the thing itself.
+
+    Every arm before it was a sentence about upstream's pricer: the service's
+    own answers, the rules read off its source, and those rules over the
+    Parquet. This one runs `nix run .#pricer-run`, which is DuckDB-WASM and
+    the Rust crate — so a confirmation here is about code the tab carries. A
+    test, because the easy mistake is to let this arm quietly become a fifth
+    way of calling `pricer.priced`.
+    """
+    import inspect
+
+    source = inspect.getsource(pricer_experiment.port_answers.fn)
+    assert "nix run .#pricer-run" in source
+    # The call, not the name: the docstring says what this arm is *not*, and
+    # a test that could not tell those apart would have to be deleted the
+    # first time somebody explained the arm properly.
+    assert "pricer.priced(" not in source, "the port arm must not recompute the answer in Python"
+
+
+def test_the_port_arm_checks_the_order_it_got_back(pricer_experiment) -> None:
+    """A runner that answered in some other order would make every claim a
+    claim about the wrong molecule, and `judge_pricer` keys on SMILES so it
+    would never notice. Cheap to check, and the check is what lets the arm
+    read answers positionally at all."""
+    import inspect
+
+    source = inspect.getsource(pricer_experiment.port_answers.fn)
+    assert "strict=True" in source
+    assert "are not in the order they were asked" in source
+
+
+def test_the_empty_source_filter_is_spelled_so_the_runner_can_tell(pricer_experiment) -> None:
+    """`sources=[]` and `sources=None` are opposite answers -- nothing is
+    purchasable, versus every catalogue -- and a comma-joined list spells both
+    as the empty string."""
+    import inspect
+
+    source = inspect.getsource(pricer_experiment.port_answers.fn)
+    assert '"[]" if sources == [] else' in source

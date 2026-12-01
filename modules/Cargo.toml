@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["template_relevance", "scscore", "fast_filter", "expand_one"]
+members = ["template_relevance", "scscore", "fast_filter", "expand_one", "pricer"]
 
 [workspace.package]
 version = "0.1.0"
