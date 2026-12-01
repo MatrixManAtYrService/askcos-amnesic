@@ -128,6 +128,7 @@ def judge(
             inputs,
             confirmed="both arms put the same canonical SMILES and the same Morgan bits to the model",
             refuted="the arms asked the model different questions, so nothing after this is comparable",
+            observed=_observed(lenses.ModelInput, left, right),
         )
     ]
 
@@ -139,7 +140,8 @@ def judge(
     else:
         judgements.append(_same(lenses.Answers, names, answers,
                           confirmed="every applied template and precursor set agrees, in rank order",
-                          refuted=_why_answers(answers, boundary_only)))  # fmt: skip
+                          refuted=_why_answers(answers, boundary_only),
+                          observed=_observed(lenses.Answers, left, right)))  # fmt: skip
 
     scores = None
     # "Does this arm record scores at all", not "does every molecule have
@@ -192,6 +194,20 @@ def _deltas(
     return list(diff(lens, left.entries(lens), right.entries(lens)))
 
 
+def _observed(
+    lens: type[Lens[Any, Any]],
+    a: Recording | trees.Recording | complexity.Recording | plausibility.Recording,
+    b: Recording | trees.Recording | complexity.Recording | plausibility.Recording,
+) -> int:
+    """How many entries this lens saw, across both arms.
+
+    Zero means neither side had anything to show, and a lens with nothing to
+    show cannot confirm anything — see `_same`.
+    """
+    left, right = observe(lens(a)), observe(lens(b))  # type: ignore[call-arg]
+    return len(list(left.entries(lens))) + len(list(right.entries(lens)))
+
+
 def _same(
     lens: type[Lens[Any, Any]],
     arms: tuple[str, str],
@@ -199,7 +215,27 @@ def _same(
     *,
     confirmed: str,
     refuted: str,
+    observed: int | None = None,
 ) -> Judgement:
+    """One lens's verdict: confirmed when nothing differs, refuted when
+    something does — unless the lens saw nothing at all, which is neither.
+
+    **An empty lens is undecided, not confirmed.** Two arms that each
+    enumerated no routes have equal route lists, and a claim of "the same
+    routes" over two empty lists is true and worthless. Run 26 reported
+    exactly that and called it evidence; run 37 did it again from the other
+    direction, stopping the search at two iterations so that no complete
+    route existed yet, and `routes` confirmed over `paths: 0`. The guard is
+    here rather than in the experiment because every lens is exposed to it
+    and the experiments are many.
+    """
+    if observed == 0:
+        return _undecided(
+            lens,
+            arms,
+            f"neither arm showed anything through `{lens.name}`, so there was nothing "
+            "to agree about: an empty comparison confirms whatever it is asked",
+        )
     return Judgement(
         prediction=f"{lens.name}: the same in {arms[0]} and {arms[1]}",
         lens=lens.name,
@@ -398,7 +434,16 @@ def judge_trees(
     for lens in TREE_LENSES:
         deltas = _deltas(lens, a, b)
         confirmed, refuted = _TREE_WHY[lens.name]
-        judgements.append(_same(lens, names, deltas, confirmed=confirmed, refuted=refuted))
+        judgements.append(
+            _same(
+                lens,
+                names,
+                deltas,
+                confirmed=confirmed,
+                refuted=refuted,
+                observed=_observed(lens, a, b),
+            )
+        )
         if lens is trees.Explored and deltas:
             # The graph is what every later claim is about. Reporting the
             # consequences as findings of their own would say five things
@@ -552,7 +597,12 @@ def judge_complexity(
     for lens in COMPLEXITY_LENSES:
         deltas = _deltas(lens, a, b)
         confirmed, refuted = _COMPLEXITY_WHY[lens.name]
-        judgements.append(_same(lens, names, deltas, confirmed=confirmed, refuted=refuted))
+        judgements.append(
+            _same(
+                lens, names, deltas,
+                confirmed=confirmed, refuted=refuted, observed=_observed(lens, a, b),
+            )
+        )
         if deltas:
             # Which molecules were scored at all decides what a score
             # difference would even be about, so the numbers are not compared
@@ -719,7 +769,12 @@ def judge_plausibility(
     for lens in lenses_used:
         deltas = _deltas(lens, a, b)
         confirmed, refuted = _PLAUSIBILITY_WHY[lens.name]
-        judgements.append(_same(lens, names, deltas, confirmed=confirmed, refuted=refuted))
+        judgements.append(
+            _same(
+                lens, names, deltas,
+                confirmed=confirmed, refuted=refuted, observed=_observed(lens, a, b),
+            )
+        )
     # No `readable` claim when only one arm reports its fingerprints, and not
     # even an undecided one: upstream's service returns a score and never a
     # fingerprint, so this is not a prediction that failed to be decided but a

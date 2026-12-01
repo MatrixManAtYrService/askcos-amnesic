@@ -267,3 +267,36 @@ def test_which_input_stopped_the_search_is_read_off_the_nodes() -> None:
         unpriced, arm="nothing", target=TARGET, options=seeded, expansions=[TARGET]
     )
     assert nothing.terminated_by == "nothing"
+
+
+def test_a_lens_with_nothing_to_show_is_undecided_not_confirmed() -> None:
+    """Two arms that enumerated no routes have equal route lists.
+
+    "The same routes" over two empty lists is true and worthless. Run 26
+    reported exactly that and called it evidence — a `custom_buyables` list
+    that named three of the table's five leaves left every route ending at a
+    dead end. Run 37 did it again from the other direction: `max_iterations=2`
+    stopped the search before any complete route existed, `paths` was 0, and
+    `routes` confirmed. The guard lives in `compare._same`, so it covers
+    every lens rather than the one that has embarrassed us twice.
+    """
+    no_routes = response()
+    no_routes["uds"]["pathways"] = []
+    no_routes["stats"]["total_paths"] = 0
+    a, b = (
+        trees.from_response(no_routes, arm=arm, target=TARGET, options=OPTIONS, expansions=[TARGET])
+        for arm in ("a", "b")
+    )
+    judged = compare.judge_trees(a, b)
+    routes = next(j for j in judged.judgements if j.lens == "routes")
+    assert routes.verdict == "undecided"
+    assert "nothing to agree about" in routes.why
+    # The lenses that did see something still decide, so one empty lens does
+    # not take the whole run down with it.
+    explored = next(j for j in judged.judgements if j.lens == "explored")
+    assert explored.verdict == "confirmed"
+
+
+def test_a_lens_that_saw_something_still_confirms() -> None:
+    judged = compare.judge_trees(recording("a"), recording("b"))
+    assert [j.verdict for j in judged.judgements if j.lens == "routes"] == ["confirmed"]
