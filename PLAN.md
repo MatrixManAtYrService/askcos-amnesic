@@ -904,6 +904,13 @@ Where this repository can choose, it buys **less cognitive complexity at the
 price of some computational complexity**, and spends the other way only once a
 measurement says it must.
 
+**And it is measured, run 48**: DuckDB-WASM and `modules/pricer` answer the
+250-molecule corpus exactly as upstream's running service does, over the
+5.42 MB file that holds the collection row for row. The engine took 4.7 s to
+come up and one query answered all 250 molecules in 1.7 s, which is not a
+performance claim — one cold query on a box running three VMs — but is the
+first number of any kind for this engine in this repository.
+
 **What landed with it, the same day.** `modules/pricer` (the rules in Rust, 16
 tests), `nix/pricer` (the SQL, which takes a `query` function and so does not
 know whether the blocking or the async DuckDB API ran it, plus a runner), and

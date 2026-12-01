@@ -1,25 +1,29 @@
 # The pricer: is this molecule purchasable?
 
-**Headline: the catalogue the tab will read holds what Mongo holds, row for
-row — 739,719 rows, 0 differences — and the rules match the running service
-exactly, 250/250 decisions and 200/200 prices at a worst difference of 0. The
-implementation exists now, and has not yet been measured against upstream.**
+**Headline: the port agrees with the running service — 250/250 decisions,
+200/200 prices at a worst difference of 0, and the catalogue it reads holds
+what Mongo holds row for row, all 739,719 of them.**
 
-That last clause is the whole of this page's honesty, so it comes first. Three
-different things are claimed below and they are not the same claim:
+Four things are claimed below, each a different claim, and the point of having
+four is that they fail separately:
 
 | | What it says | Status |
 |---|---|---|
-| `rules` | the sentences written after reading upstream's Python are true of the running service | ✅ run 44 |
-| `catalogue_matches` | the Parquet file holds every row the collection holds, and the same answers | ✅ run 44, all 739,719 rows |
-| `parquet` | those rules, over that file, answer as the service does | ✅ run 44 |
-| `port` | **DuckDB-WASM and `modules/pricer`** — the code the tab carries — answer as the service does | ☐ built, locally checked, not yet run on the fermenter |
+| `rules` | the sentences written after reading upstream's Python are true of the running service | ✅ run 48 |
+| `catalogue_matches` | the Parquet file holds every row the collection holds, and the same answers | ✅ run 48, all 739,719 rows |
+| `parquet` | those rules, over that file, answer as the service does | ✅ run 48 |
+| `port` | **DuckDB-WASM and `modules/pricer`** — the code the tab carries — answer as the service does | ✅ run 48 |
+
+What is still not claimed is a *browser*: the port's arm runs under node, with
+the same engine and the same crate, which is not the same thing as a tab that
+downloaded 5.42 MB over HTTP. That is the next measurement, and the row in the
+README stays ◑ until it exists.
 
 ## What replaces what
 
 | Upstream | In the tab |
 |---|---|
-| `Pricer` / `MongoPricer` (`askcos2_core/utils/pricer.py`) over a Mongo `buyables` collection | **built**: DuckDB-WASM over a 5.42 MB Parquet file, with the lookup rules in `modules/pricer` |
+| `Pricer` / `MongoPricer` (`askcos2_core/utils/pricer.py`) over a Mongo `buyables` collection | **ported**: DuckDB-WASM over a 5.42 MB Parquet file, with the lookup rules in `modules/pricer` |
 
 So the "how" is **ported**, and the reason it is on the critical path is not
 difficulty — the lookup is a few lines of Python with no model in it — but
@@ -95,8 +99,8 @@ search path.
 
 ## The bound, and why it is that size
 
-**Zero.** Worst price difference 0.0 over 200 prices, tolerance 1e-9, on both
-the `rules` and the `parquet` arm.
+**Zero.** Worst price difference 0.0 over 200 prices, tolerance 1e-9, on all
+three of the `rules`, `parquet` and `port` arms.
 
 The tolerance is not a float-accumulation argument, because there is no
 arithmetic here: a price is a decimal currency amount stored as a double and
@@ -113,7 +117,7 @@ difference could have entered, and it did not.
 | File | 38.88 MB with every column; **5.42 MB** for the three the pricer answers with |
 | Corpus | 250 molecules: 200 sampled from the catalogue, 50 deliberate misses |
 | Machine | x86_64, upstream's own stack at upstream's own pins |
-| Run | 44 (`pricer_matches.py`, no parameters), commit `a55cb6a` |
+| Run | 48 (`pricer_matches.py`, no parameters), commit `4b15a3c` |
 
 **The corpus is built, not written, and it has to straddle.** The pricer's
 answer space is `{hit, miss}`, so a corpus landing entirely on one side is a
@@ -221,22 +225,30 @@ download. `nix build .#pricer-smoke` proves it offline: it writes its own
 fixture with `COPY ... TO ... (FORMAT PARQUET)` inside the nix sandbox, where
 there is no network at all.
 
-What is **not** claimed: that this answers as upstream does. The arm exists
-(`port_answers` in `pricer_matches.py`) and has not run on the fermenter.
-Run 46 reached it and stopped there with `curl: (22) ... 403` fetching the
-pinned extension: the VM has no egress of its own and reaches the network
-only through an attached client's allowlist, which does not yet name
-`extensions.duckdb.org`. Everything before that arm reproduced in the same
-run — 739,719 rows row-for-row, both earlier arms at 200 found and 50 missed —
-so the gap is one allowlist entry and not a problem with the port. Until the
-arm runs, the port's evidence is its own 16 tests and the offline smoke
-check, which is evidence about the code and not about upstream.
+**Measured, run 48**: 250 molecules, 200 purchasable, 489 catalogue rows
+matched, every decision and every price the same as the service's, and the
+same 2 ties set aside. The engine took 4.7 s to come up and one query
+answered all 250 molecules in 1.7 s over the 5.42 MB file — printed because
+the numbers are free while the engine is loaded, and **not** a performance
+claim: it is one cold query on a box running three VMs, and the page has not
+been measured at all.
+
+Three runs were spent getting here and the failures are worth more than the
+success. Run 45 died in the `parquet` arm with a bare `FileNotFoundError`,
+because the conversion wrote its files on the workload's volume: the stage is
+keyed on the seed digest, so a later run *reused* it, and the checkpoint
+restore every run does had already rolled those files away. Keyed reuse and a
+rollback-able output are a contradiction; the files moved to `state/`. Runs 46
+and 47 then died in this arm with `curl: (22) ... 403` on the pinned
+extension — the second one *after* the host had been added to the allowlist,
+because an attach reads that list once when it starts and the one holding the
+tunnel was three days old.
 
 ## What was set aside
 
 | Set aside | Count | Cause |
 |---|---|---|
-| Molecules excluded from the `catalogue` claim | 2 of 250 | the lowest price is shared by two or more rows |
+| Molecules excluded from the `catalogue` claim | 2 of 250 | the lowest price is shared by two or more rows, on every arm alike |
 
 `MongoPricer.lookup_smiles` is `min(cursor, key=...)` over an **unsorted**
 `find`, and `min` keeps the first of the equal minima — so for a tied molecule
@@ -304,11 +316,15 @@ RDKit read it and produced something else.
 
 ## What is not covered
 
-- **The port against upstream.** Built, tested locally, not measured. The one
-  thing in the way is an allowlist entry, named above.
 - **The page.** Nothing in a browser reads this catalogue yet: the arm runs
   under node, with the same engine and the same crate, which is not the same
-  as a tab that downloaded 5.42 MB over HTTP.
+  as a tab that downloaded 5.42 MB over HTTP. In the page the engine runs in a
+  worker through the async API and the extension is served by the page itself
+  rather than found in a HOME-shaped directory, so both of those are untested
+  paths.
+- **What any of it costs.** The timings above are one cold query. Page weight,
+  cold start and a bulk corpus are phase-9 measurements, and they are the ones
+  that would reopen PLAN.md's choice of engine.
 - **`source` filtering.** Only `sources=None` — every catalogue — has been
   run. The empty list is a different input again: it short-circuits to
   "nothing is purchasable" before the catalogue is touched, mirrored in both
