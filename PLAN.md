@@ -981,8 +981,50 @@ model drives the search.
 
 #### What `expand_one` actually does, read at pin `9cb7a67`
 
-686 lines in one controller, no data files. Fourteen things the port has to
-match that are not visible from the endpoint's shape:
+686 lines in one controller, no data files.
+
+**Most of it is dead on the search path, and that is checked against the
+caller rather than assumed.** `mcts/api/expand_one_api.py` builds the request
+itself, and sends `"return_reacting_atoms": False` **hardcoded**, with the
+comment "Tree search always disables atom mapping / reacting-atom computation
+regardless of `expand_one_options.return_reacting_atoms`". With
+`mcts/options.py`'s defaults — `extract_template` False, `selectivity_check`
+False, `cluster_precursors` False — four of the controller's blocks never run
+on the search path:
+
+| Block | Lines | Why it is dead |
+|---|---|---|
+| template extraction | 382–423 | `extract_template` and `selectivity_check` both false |
+| reacting atoms, with the `_smilesAtomOutputOrder` remapping | 425–526 | `return_reacting_atoms` hardcoded false by the caller |
+| selectivity check | 528–563 | `selectivity_check` false |
+| clustering | 580–598 | `cluster_precursors` false |
+
+That takes **`atom_map_rxnmapper` (an ALBERT transformer, ⏸) and `cluster`
+off the critical path entirely** — they are reachable from the UI, not from
+the search. Likewise `HIGHER_LEVEL_MODEL_NAMES` is `{"uspto_higher_level"}`,
+which is not one of `template_relevance`'s five model names, so
+`uses_higher_level` is always false here and the `abs_group` handler and
+`pricer_smarts` are dead too. `retro_rerank_backend` arrives as `None`, gets
+stripped from the payload by the API's own `if v is not None` filter, and so
+takes the controller's default `"relevance_heuristic"`.
+
+What is left live is: canonicalise, retro call per backend option with tie-
+sharing ranks, dedup with the banned lists, fast_filter batch and the
+threshold, per-fragment pricing, scscore/`rms_molwt`/`num_rings`, the
+relevance-heuristic rerank, and the final key reshuffle. Every callee on that
+list is already ported except the pricer.
+
+**Two silent failures that mirror each other, and both end a search quietly.**
+`PricerAPI` returns `0.0` for a connection error, for any other exception, and
+for a genuine miss — all three indistinguishable — and `0.0` is what makes a
+node non-buyable, so a pricer outage means no search ever terminates on price.
+`fast_filter`'s outage substitutes `0.5` and so discards every precursor,
+making every node a dead end. One failure gives infinite search, the other
+gives none, and neither raises. The recordings have to distinguish both from
+the legitimate result they imitate.
+
+Fourteen things the port has to match that are not visible from the
+endpoint's shape:
 
 1. **Only the batch routes are live.** `FastFilterAPI` and `SCScorerAPI` are
    *commented out* in upstream's own source; only `FastFilterBatchAPI` and
@@ -1044,6 +1086,17 @@ match that are not visible from the endpoint's shape:
     purchasable — which is also what makes a node terminal. Exact-match
     lookup; the DuckDB side has to agree exactly or the trees are a different
     shape rather than a different score.
+15. **`fast_filter` is asked about the *raw* product, not the canonical one.**
+    On the default path `processed_product = smiles`, the controller's
+    unmodified argument, while the precursor side is canonical. So the reaction
+    handed to the filter is `canonical_precursors>>raw_product`. The existing
+    `fast_filter` runner fingerprints raw SMILES without canonicalising, which
+    is why it matches — but it matches by coincidence of design rather than by
+    construction, and the port must keep the asymmetry deliberately.
+16. **`rms_molwt` is a root-mean-square over fragments of `ExactMolWt`** —
+    monoisotopic, not average, mass; `num_rings` is `GetRingInfo().NumRings()`,
+    the SSSR count. Both come straight from RDKit, so the WASM chemistry module
+    already has them; neither is currently exposed by it.
 
 ### 6. UI, cache, telemetry
 
