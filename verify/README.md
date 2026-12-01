@@ -183,6 +183,32 @@ bitwise. A wall-clock bound would make the whole comparison nondeterministic
 for a trivial reason, which is also why the tab will need a deterministic
 budget of its own — see PLAN's phase 6.
 
+**What it has measured so far.** Run 36, over the table at depth three with
+`--param buyables=leaves --param profile=bkms_unpriced`: three iterations,
+eight chemicals, five reactions, four routes. Upstream against itself
+confirmed on every lens with a worst score difference of exactly 0. Upstream
+against upstream-perturbed confirmed `routes`, `explored`, `joins`, `asked`
+and `totals`; only `tree-scores` refuted, which is the perturbation itself
+and not a finding.
+
+**And the limit that reading still has.** Run 36's `bound` is `tree` — the
+search exhausted the table — and a search that explores everything cannot
+lose a route to reordering, whatever the scores do. So the result says
+"nothing observable moved", not yet "the search is insensitive at this
+budget"; the instrument has no room to be sensitive. Distinguishing the two
+needs a search the *iteration bound* stops, where the order decides which
+part of the tree was reached before the budget ran out. That is
+`--param max_iterations=2`, below the three iterations this table takes to
+exhaust.
+
+Two parameter choices have now each produced a confirmation that measured
+less than it appeared to, and in the same way: run 35's search was one
+expansion deep (see PLAN phase 5) and run 36's was exhaustive. Both confirm
+as loudly as a real result. The lesson is the repository's oldest one — an
+agreement over a set where no disagreement was possible is not evidence —
+and the defence is to state the bound a claim was computed under, which is
+why `bound` and `terminated_by` are in every recording.
+
 ## The two leaf models the search calls
 
 ```
