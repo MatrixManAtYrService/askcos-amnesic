@@ -398,6 +398,15 @@ comes back typed only if something says what the type is, so return a small
 `BaseModel` instead and read its attributes. The wider tree, tests included,
 has diagnostics that predate this and are not gated — the gate is the script.
 
+**An arm that builds something needs the hosts it fetches from.** The VM has
+no egress of its own, so a stage that runs `nix build` or `nix run` needs an
+attached client *and* every host it fetches from on that client's `outbound`
+list (`~/.config/ferment/config.toml`, see ../FERMENT.md). The pricer's `port`
+arm needs `extensions.duckdb.org`, because Parquet is an autoloaded extension
+at this duckdb-wasm version and `nix/duckdb` pins it rather than letting it be
+fetched at runtime. A missing entry shows up in that stage and nowhere else:
+the arms before it build nothing.
+
 **A new module under `askcos_verify` needs a deploy before the script that
 imports it will run.** The script is sent per run; the package it imports is
 the pushed checkout, so `ty` on the fermenter reports `Module askcos_verify

@@ -746,7 +746,8 @@ checkpoints are intact, but worth knowing before restarting it.
                "raw.githubusercontent.com", "gitlab.com", "conda.anaconda.org", "repo.anaconda.com",
                "fastdl.mongodb.org", "download.pytorch.org", "huggingface.co", "cdn-lfs.huggingface.co",
                "pypi.org", "files.pythonhosted.org", "www.dropbox.com", "dl.dropboxusercontent.com",
-               "uc*.dl.dropboxusercontent.com", "registry.npmjs.org"]
+               "uc*.dl.dropboxusercontent.com", "registry.npmjs.org",
+               "extensions.duckdb.org"]
 
    [hosts.amd64-askcos.cache_locations]
    shelf = "/srv/ferment-askcos/shelf"
@@ -759,7 +760,12 @@ checkpoints are intact, but worth knowing before restarting it.
    `fastdl.mongodb.org` (mongodb-ce's own download) were found exactly that
    way; conda, PyPI, PyTorch and Hugging Face are in the list above for the
    module environments, but expect to add more as each module is first
-   started.
+   started. `extensions.duckdb.org` was the latest: at duckdb-wasm 1.32.0
+   Parquet is an autoloaded extension rather than part of the engine, so
+   `nix/duckdb` pins the extension too and the VM has to be able to fetch it
+   once. Until it is on the list, the pricer's `port` arm fails with a fetch
+   error -- which is the right failure, since nothing should claim the port
+   agrees with upstream on a run where the port never built.
 
 4. Switching back is the same in reverse: stop your VMs
    (`LIMA_HOME=/home/ferment/lima-askcos limactl stop ...`), then
