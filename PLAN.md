@@ -859,6 +859,31 @@ historian's counts.
   files the Parquet is built from); sizes, request counts and latencies
   recorded.
 
+**The buyables are done, and the measurement changed what should ship.**
+`askcos_verify.buyables` converts upstream's four seed files into one Parquet
+(see [the pricer's page](docs/equivalence/pricer.md)): 739,719 rows, 38.9 MB
+with zstd, sorted by `smiles`. The sizes per column say what to ship:
+
+| Column | Compressed | |
+|---|---|---|
+| `_id` | 25.15 MB | upstream's sha256 per row: random hex, so it does not compress, and **two thirds of the file** |
+| `properties` | 5.56 MB | vendor links; nothing on the default search path reads them |
+| `smiles` | 3.44 MB | |
+| `arrival`, `ppg`, `source`, `file`, `lead_time` | 4.71 MB | |
+
+So the three columns the pricer answers with — `smiles`, `ppg`, `source` —
+are **5.4 MB for the whole catalogue**, and the rest is there to make a
+difference against Mongo attributable to a row. The page should get the slim
+file; the full one is the verification artifact. That is not yet built,
+because a second artifact wants its own claim rather than an argument that a
+difference cannot enter.
+
+Row-group size turned out not to be the lever the guidance suggests: 10,000
+and 50,000 rows give the same size to two decimal places and the same lookup
+time, while 200,000 is three times slower per point lookup. 50,000 is the
+default, and the number to revisit is which columns ship rather than how they
+are grouped.
+
 ### 4. The leaf models of `retro_minimal`
 
 Every model in the target set is a feed-forward network over fingerprints or

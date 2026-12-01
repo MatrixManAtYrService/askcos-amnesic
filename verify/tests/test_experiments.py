@@ -118,3 +118,72 @@ def test_no_sources_means_every_source(pricer_experiment) -> None:
         "mcule",
         "sigma",
     ]
+
+
+def test_every_stage_that_reads_the_corpus_is_handed_the_corpus(pricer_experiment) -> None:
+    """Run 42's fault: `tied` reused run 40's checkpoint over run 40's corpus.
+
+    Its arguments were the seed digest and a filename. The sampling rule had
+    changed underneath both — `count_documents` instead of
+    `estimated_document_count`, so the step moved from 3,596 to 3,698 and a
+    different 200 molecules were drawn — and the file was overwritten at the
+    same path. Nothing in the fingerprint could tell, so the run excluded run
+    40's three tied molecules from a corpus that had two of its own.
+
+    The fix is not a better name: it is to pass the content. A stage that is
+    handed the molecules has them in its fingerprint by construction, and
+    `digest` is then for reading the logs rather than for keeping anything in
+    step by hand.
+    """
+    import inspect
+
+    consumers = ("upstream_answers", "rules_answers", "tied", "parquet_answers")
+    for name in consumers:
+        stage = getattr(pricer_experiment, name)
+        parameters = inspect.signature(stage.fn).parameters
+        assert "molecules" in parameters, f"{name} does not take the corpus it reads"
+        assert parameters["molecules"].annotation == "tuple[str, ...]"
+        # And nothing takes a path to it, which is the thing that went stale.
+        assert not [p for p in parameters if p.endswith("_path")], name
+    # `spellings` is the exception that proves the rule: it already took the
+    # sampled molecules as a tuple, so it re-ran in run 42 while `tied` did not.
+    assert "sampled" in inspect.signature(pricer_experiment.spellings.fn).parameters
+
+
+def test_the_corpus_names_its_file_after_what_is_in_it(pricer_experiment) -> None:
+    """Two sampling rules over one catalogue wrote the same filename, and the
+    second overwrote the first while every checkpoint kept pointing at the
+    name. The seed digest says which catalogue; it does not say which 250
+    molecules."""
+    import inspect
+
+    source = inspect.getsource(pricer_experiment.corpus.fn)
+    assert 'work_path("pricer-corpus", key, digest' in source
+    assert "hashlib.sha256" in source
+
+
+def test_only_the_buyables_files_reach_the_catalogue_build(pricer_experiment) -> None:
+    """Run 42's second failure, and its own guard caught it.
+
+    `converted` was handed `present(names)` — the whole `bkms` profile — and
+    refused: `historian.bkms_metabolic.json.gz` carries no `_id` on any of its
+    12,796 documents, which is fine for the plain insert it gets and fatal to
+    an upsert-on-`_id` collapse. The conversion's rule is upstream's rule for
+    *one* collection and means nothing for the others, so the selection is by
+    the dataset's collection and not by a path substring.
+    """
+    from askcos_verify import datasets
+
+    names = [d.name for d in datasets.wanted(None, "bkms")]
+    found = [(name, "digest") for name in names]
+    chosen = pricer_experiment._catalogue_files(found)
+    assert [name for name, _ in chosen] == [
+        "buyables/mcule_buyables_fd2.json.gz",
+        "buyables/chembridge_buyables.json.gz",
+        "buyables/chemspace_buyables_2026Oct.json.gz",
+        "buyables/buyables.json.gz",
+    ]
+    # Load order, not alphabetical: the four upsert into one another, so a
+    # different order is a different catalogue wherever an `_id` repeats.
+    assert len(chosen) < len(found)
+    assert all("historian" not in name and "templates" not in name for name, _ in chosen)

@@ -397,3 +397,10 @@ Run 39 was spent on four of them. The usual cause is a stage returning
 comes back typed only if something says what the type is, so return a small
 `BaseModel` instead and read its attributes. The wider tree, tests included,
 has diagnostics that predate this and are not gated — the gate is the script.
+
+**A new module under `askcos_verify` needs a deploy before the script that
+imports it will run.** The script is sent per run; the package it imports is
+the pushed checkout, so `ty` on the fermenter reports `Module askcos_verify
+has no member <yours>` and the run is refused before anything starts. Run 41
+was that, which is the gate working — but a local `ty check` cannot catch it,
+because locally the module is there. `fermenter deploy NAME`, then submit.

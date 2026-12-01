@@ -34,7 +34,7 @@ pub struct Fragment {
 
 /// The three structural numbers RDKit supplies for the heuristic branch. Read
 /// from the molecule, so they come from the chemistry module and not from here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Shape {
     /// RDKit's `GetNumHeavyAtoms()`.
     pub heavy_atoms: usize,

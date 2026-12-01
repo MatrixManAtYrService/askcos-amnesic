@@ -430,6 +430,32 @@ fn buyable_means_every_fragment_has_a_price() {
 }
 
 #[test]
+fn a_negative_price_is_purchasable() {
+    // `utils.is_terminal` reads `bool(ppg)`, not `ppg > 0`, so a catalogue
+    // row carrying a credit makes a node terminal upstream. Mirrored rather
+    // than corrected, and mirrored in both places: `fragment_score` sends the
+    // same fragment down its "basically free" branch, and a port that agreed
+    // there while disagreeing here would be inconsistent with itself.
+    //
+    // No row of upstream's own 739,719-row catalogue is priced at or below
+    // zero (`docs/equivalence/pricer.md`), so nothing upstream ships reaches
+    // this. Somebody's own catalogue might.
+    let table = Table {
+        retro: vec![result("A.B", 0.9)],
+        prices: [("A".to_string(), -1.0), ("B".to_string(), 2.0)]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    let expansion = expand(&table, "target", &Options::default()).unwrap();
+    let outcome = &expansion.outcomes[0];
+    assert!(outcome.buyable());
+    // And the heuristic agrees: priced, so no shape was measured for it.
+    assert!(outcome.prices[0].shape.is_none());
+    assert_eq!(outcome.prices[0].ppg, -1.0);
+}
+
+#[test]
 fn a_pricer_outage_is_told_apart_from_a_catalogue_miss() {
     // Upstream returns 0.0 for a connection error, for any other exception and
     // for a genuine miss, so a pricer that is down makes everything look
@@ -651,4 +677,193 @@ fn a_branch_the_search_never_takes_is_refused_by_name() {
         error.to_string(),
         "clustering is not implemented: a tree search never asks for it"
     );
+}
+
+// -- the recorded callees -----------------------------------------------------
+//
+// The comparison replays what upstream's own services answered, so these are
+// about the recording being *complete* rather than about chemistry: a hole in
+// it must read as a hole, never as a service that said "nothing".
+
+#[test]
+fn a_recording_replays_an_expansion() {
+    let request = serde_json::json!({
+        "smiles": "P",
+        "recording": {
+            "canonical": {"P": "P", "A.B": "A.B"},
+            "retro": {
+                "template_relevance|reaxys|100|0.995": [
+                    {"outcome": "A.B", "model_score": 0.9, "normalized_model_score": 0.6,
+                     "template_necessary_reagent": null}
+                ]
+            },
+            "plausibility": {"A.B>>P": 0.9},
+            "scscore": {"A.B": 2.0},
+            "price": {"A": {"ppg": 1.0, "source": "MC"}, "B": {"ppg": 2.0, "source": "CS"}},
+            "rms_molwt": {"A.B": 50.0},
+            "num_rings": {"A.B": 1},
+            "shape": {}
+        }
+    });
+    let answered = answer(&request.to_string()).unwrap();
+    let Answer::Expanded { expansion, .. } = answered else {
+        panic!("not expanded: {answered:?}");
+    };
+    assert_eq!(expansion.outcomes.len(), 1);
+    let outcome = &expansion.outcomes[0];
+    assert_eq!(outcome.outcome, "A.B");
+    assert!(outcome.buyable());
+    assert_eq!(outcome.plausibility, 0.9);
+    assert_eq!(outcome.precursor_rank, 1);
+    // Both fragments were priced, so neither needed a shape -- which is why
+    // the empty `shape` map above is not a hole.
+    assert!(outcome.prices.iter().all(|p| p.shape.is_none()));
+}
+
+#[test]
+fn a_hole_in_the_recording_is_not_an_answer() {
+    // The pricer was never recorded for B. Upstream's client would answer 0.0
+    // for a connection error exactly as for a miss, so a port that took the
+    // neutral value here would call the precursor unpurchasable and report a
+    // non-terminal node -- a difference in the tree's *shape*, computed from
+    // an input that never said anything.
+    let request = serde_json::json!({
+        "smiles": "P",
+        "recording": {
+            "canonical": {"P": "P", "A.B": "A.B"},
+            "retro": {
+                "template_relevance|reaxys|100|0.995": [
+                    {"outcome": "A.B", "model_score": 0.9, "normalized_model_score": 0.6,
+                     "template_necessary_reagent": null}
+                ]
+            },
+            "plausibility": {"A.B>>P": 0.9},
+            "scscore": {"A.B": 2.0},
+            "price": {"A": {"ppg": 1.0, "source": "MC"}},
+            "rms_molwt": {"A.B": 50.0},
+            "num_rings": {"A.B": 1}
+        }
+    });
+    let Answer::Incomplete { missing, .. } = answer(&request.to_string()).unwrap() else {
+        panic!("a missing price was treated as a price");
+    };
+    // The shape too: an unpriced fragment is the one case upstream measures.
+    assert_eq!(missing, vec![r#"price("B")"#, r#"shape("B")"#]);
+}
+
+#[test]
+fn a_recorded_null_is_a_real_answer() {
+    // Three legitimate nulls, none of which is a hole: RDKit could not read
+    // the precursor, so upstream drops it; the backend did not answer, so
+    // upstream narrows rather than fails; and the resulting expansion is
+    // empty without anything having gone wrong with the recording.
+    let request = serde_json::json!({
+        "smiles": "P",
+        "recording": {
+            "canonical": {"P": "P", "A.B": null},
+            "retro": {
+                "template_relevance|reaxys|100|0.995": [
+                    {"outcome": "A.B", "model_score": 0.9, "normalized_model_score": 0.6,
+                     "template_necessary_reagent": null}
+                ]
+            }
+        }
+    });
+    let Answer::Expanded { expansion, .. } = answer(&request.to_string()).unwrap() else {
+        panic!("a recorded null was read as a hole");
+    };
+    assert_eq!(expansion.dropped.unreadable, 1);
+    assert!(expansion.outcomes.is_empty() && expansion.proposed == 1);
+
+    let down = serde_json::json!({
+        "smiles": "P",
+        "recording": {"canonical": {"P": "P"},
+                      "retro": {"template_relevance|reaxys|100|0.995": null}}
+    });
+    let Answer::Expanded { expansion, .. } = answer(&down.to_string()).unwrap() else {
+        panic!("a backend that did not answer was read as a hole");
+    };
+    assert_eq!(expansion.proposed, 0);
+}
+
+#[test]
+fn a_filter_outage_replays_as_an_outage() {
+    // `filter_answered: []` is what the batch call returns when it is down,
+    // and it is the one thing the per-reaction map cannot express. Upstream
+    // substitutes 0.5 for every reaction, which is below the default
+    // threshold, so every precursor is dropped and the node looks like a dead
+    // end it is not.
+    let request = serde_json::json!({
+        "smiles": "P",
+        "recording": {
+            "canonical": {"P": "P", "A.B": "A.B"},
+            "retro": {
+                "template_relevance|reaxys|100|0.995": [
+                    {"outcome": "A.B", "model_score": 0.9, "normalized_model_score": 0.6,
+                     "template_necessary_reagent": null}
+                ]
+            },
+            "filter_answered": []
+        }
+    });
+    let Answer::Expanded { expansion, .. } = answer(&request.to_string()).unwrap() else {
+        panic!("an outage was read as a hole in the recording");
+    };
+    assert!(expansion.filter_was_substituted);
+    assert!(expansion.died_of_a_filter_outage());
+    assert_eq!(expansion.dropped.below_threshold, 1);
+}
+
+#[test]
+fn a_filter_that_answers_short_is_refused_through_the_recording_too() {
+    // The deliberate divergence, reachable from a recording: upstream's
+    // `zip` would drop the tail of the precursors as though judged
+    // implausible. See docs/equivalence/expand_one.md.
+    let request = serde_json::json!({
+        "smiles": "P",
+        "recording": {
+            "canonical": {"P": "P", "A.B": "A.B", "C.D": "C.D"},
+            "retro": {
+                "template_relevance|reaxys|100|0.995": [
+                    {"outcome": "A.B", "model_score": 0.9, "normalized_model_score": 0.6,
+                     "template_necessary_reagent": null},
+                    {"outcome": "C.D", "model_score": 0.5, "normalized_model_score": 0.3,
+                     "template_necessary_reagent": null}
+                ]
+            },
+            "filter_answered": [0.9]
+        }
+    });
+    let Answer::Refused { why, .. } = answer(&request.to_string()).unwrap() else {
+        panic!("a short filter answer was not refused");
+    };
+    assert!(why.contains("fast_filter was asked about 2 and answered 1"), "{why}");
+}
+
+#[test]
+fn the_retro_key_is_the_whole_option() {
+    // Two options differing only in `max_cum_prob` are two questions, and
+    // upstream asks them separately. A key that dropped the numbers would
+    // make one recording answer both.
+    let a = BackendOption::default();
+    let b = BackendOption {
+        max_cum_prob: 0.9,
+        ..BackendOption::default()
+    };
+    assert_ne!(recorded::retro_key(&a), recorded::retro_key(&b));
+    assert_eq!(recorded::retro_key(&a), "template_relevance|reaxys|100|0.995");
+}
+
+#[test]
+fn omitting_the_options_means_upstreams_defaults_not_rusts() {
+    // `#[serde(default)]` on the container uses `Options::default()`, so a
+    // request that says nothing about the filter gets it *on* at 0.75. Field
+    // defaults would have given `false` and `0.0`: the filter silently off
+    // and every precursor kept, which would look like agreement on a corpus
+    // where nothing was ever filtered.
+    let request: Request = serde_json::from_str(r#"{"smiles": "P"}"#).unwrap();
+    assert!(request.options.use_fast_filter);
+    assert_eq!(request.options.filter_threshold, DEFAULT_FILTER_THRESHOLD);
+    assert_eq!(request.options.rerank, Rerank::RelevanceHeuristic);
+    assert_eq!(request.options.backends, vec![BackendOption::default()]);
 }

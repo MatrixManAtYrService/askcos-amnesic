@@ -40,7 +40,9 @@
 use std::collections::HashMap;
 use std::fmt;
 
+mod recorded;
 mod relevance;
+pub use recorded::{answer, Answer, Recorded, Recording, RecordedPrice, Request};
 pub use relevance::{relevance_score, Fragment, Shape};
 
 #[cfg(test)]
@@ -63,7 +65,7 @@ pub const FILTER_OUTAGE_SUBSTITUTE: f64 = 0.5;
 /// reads. `template_necessary_reagent` is `source.template.necessary_reagent`,
 /// kept because the rerank reaches for it — though on upstream's default path
 /// it never finds it, see [`relevance::relevance_score`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RetroResult {
     /// The precursors, as the backend spelled them. Canonicalised here.
     pub outcome: String,
@@ -73,7 +75,7 @@ pub struct RetroResult {
 }
 
 /// One precursor set, after dedup, filtering and scoring.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Outcome {
     /// Canonical precursors, `.`-joined.
     pub outcome: String,
@@ -100,8 +102,24 @@ impl Outcome {
     /// Is every fragment purchasable? Upstream's termination test is
     /// `{"and": ["buyable"]}`, and a price of exactly zero means "no", whether
     /// because the catalogue missed or because the pricer was unreachable.
+    ///
+    /// `!= 0.0`, not `> 0.0`. Upstream's `utils.is_terminal` reads
+    /// `bool(ppg)`, so a **negative** price is purchasable there, and
+    /// `relevance.rs`'s `fragment_score` already mirrors that with its own
+    /// `!= 0.0`. This read `> 0.0` until the catalogue was converted, which
+    /// made the port disagree with itself as well as with upstream: a
+    /// negatively priced fragment would have taken the heuristic's
+    /// "basically free" branch and still failed to terminate the node.
+    ///
+    /// Unreachable with the data upstream ships — no row in the 739,719-row
+    /// catalogue has a price at or below zero
+    /// (`docs/equivalence/pricer.md`) — which is why no test caught it and
+    /// why it is worth a sentence: the only path on which the sign of a
+    /// price matters is `max_ppg`, where the test *is* `0 < ppg <= max_ppg`,
+    /// and a port that half-mirrors `bool(ppg)` would be wrong in a way that
+    /// appears only once somebody's own catalogue carries a credit.
     pub fn buyable(&self) -> bool {
-        !self.prices.is_empty() && self.prices.iter().all(|p| p.ppg > 0.0)
+        !self.prices.is_empty() && self.prices.iter().all(|p| p.ppg != 0.0)
     }
 
     /// True when any fragment's price is a stand-in for an answer the pricer
@@ -112,7 +130,7 @@ impl Outcome {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct FragmentPrice {
     pub fragment: String,
     /// Price per gram. `0.0` means not purchasable.
@@ -133,7 +151,7 @@ pub struct FragmentPrice {
 }
 
 /// Which retro result contributed to a deduplicated outcome, and how it ranked.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Contributor {
     pub backend: String,
     pub model_name: String,
@@ -144,7 +162,8 @@ pub struct Contributor {
 }
 
 /// A retro backend to ask, and with what.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct BackendOption {
     pub retro_backend: String,
     pub retro_model_name: String,
@@ -167,7 +186,8 @@ impl Default for BackendOption {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Options {
     pub backends: Vec<BackendOption>,
     pub banned_chemicals: Vec<String>,
@@ -193,7 +213,8 @@ impl Default for Options {
 /// Upstream's three rerank backends. `retro_rerank_backend` arrives from MCTS
 /// as `None`, is stripped from the request by the API's own `if v is not None`
 /// filter, and so lands on the controller's default of `relevance_heuristic`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Rerank {
     RelevanceHeuristic,
     Scscore,
@@ -349,7 +370,7 @@ pub fn assign_ranks(results: &[RetroResult]) -> Vec<usize> {
 }
 
 /// The expansion, and what it needed to produce it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Expansion {
     /// Reranked, and truncated the way upstream truncates.
     pub outcomes: Vec<Outcome>,
@@ -365,7 +386,7 @@ pub struct Expansion {
     pub filter_was_substituted: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Dropped {
     pub banned_chemical: usize,
     pub banned_reaction: usize,

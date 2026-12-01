@@ -97,3 +97,20 @@ def test_an_empty_board_says_nothing_is_running(monkeypatch) -> None:
     board(monkeypatch, {"services": []})
     with pytest.raises(stages.Broken, match="running nothing"):
         stages.wait_until_up(("mongo",), grace=0)
+
+
+def test_the_converted_catalogue_lives_beside_the_files_it_came_from(monkeypatch, tmp_path) -> None:
+    """Not under `recordings`, which is where a run's answers go.
+
+    The Parquet is the data itself — 39 MB of it, and eventually what the page
+    is built from — so it belongs on the volume beside the seed files, named
+    by the seed digest rather than by a commit. What it holds is decided by
+    the files and by the conversion, and `code=(buyables,)` carries the
+    conversion into the stage's fingerprint.
+    """
+    monkeypatch.setattr(stages, "ASKCOS_STATE", tmp_path)
+    path = stages.catalogue_path("b6c51d734035")
+    assert path.parent == tmp_path / "catalogue" and path.parent.is_dir()
+    assert path.name == "buyables-b6c51d734035.parquet"
+    assert stages.catalogue_path("b6c51d734035") == path  # the same files, the same file
+    assert stages.catalogue_path("other") != path

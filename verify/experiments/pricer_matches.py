@@ -64,6 +64,7 @@ fix.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import urllib.error
 import urllib.parse
@@ -95,11 +96,24 @@ MONGO = "mongodb://127.0.0.1:27017"
 class Drawn(BaseModel):
     """The corpus a run was built from. A model rather than a dict, because a
     stage's value crosses a process boundary as JSON and comes back typed only
-    if something says what the type is."""
+    if something says what the type is.
+
+    **It carries the molecules, not only the path to them.** Run 42 reused run
+    40's `tied` checkpoint over run 40's corpus: the stage's arguments were the
+    seed digest and a filename, the sampling rule had changed underneath both,
+    and nothing in the fingerprint could tell. Every stage that consumes a
+    corpus now takes the molecules themselves, so the content is in its
+    fingerprint by construction rather than by a name that is kept in step by
+    hand. `digest` is for naming the file and for reading the logs.
+    """
 
     path: str
-    molecules: int
+    #: sha256 of the molecules, in order: the corpus's identity.
+    digest: str
+    count: int
     hits: int
+    #: Every molecule, hits then deliberate misses.
+    molecules: list[str]
     #: The sampled catalogue rows, apart from the mangles: what `spellings`
     #: may be asked about, since the mangles are absent on purpose.
     sampled: list[str]
@@ -156,6 +170,23 @@ class Params:
     # from here on purpose.
     sources: str = ""
     tolerance: float = compare.PRICE_TOLERANCE
+
+
+def _loads_into(name: str) -> str:
+    """Which `database.collection` a seed file loads into, qualified the way
+    `pricer.COLLECTION` is."""
+    dataset = datasets.BY_NAME[name]
+    return f"{dataset.database}.{dataset.collection}"
+
+
+def _catalogue_files(found: list[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
+    """The profile's buyables files, in load order, with their digests.
+
+    **In load order**, which is `wanted`'s order and `deploy.sh`'s: the four
+    upsert into one another, so a different order is a different catalogue
+    wherever an `_id` repeats (4,461 documents of 744,180 do).
+    """
+    return tuple((name, digest) for name, digest in found if _loads_into(name) == pricer.COLLECTION)
 
 
 def _sources(p: Params) -> list[str] | None:
@@ -334,16 +365,29 @@ def corpus(start: Seeded, key: str, hits: int, misses: int) -> Drawn:
             break
 
     molecules = sampled + absent
-    path = work_path("pricer-corpus", "buyables", key, suffix=".txt")
-    path.write_text("\n".join(molecules) + "\n")
-    note(sampled=len(sampled), absent=len(absent), rows=total, step=step, corpus=str(path))
     if not absent:
         raise Broken(
             "no mangle of any sampled molecule was absent from the catalogue, so the corpus "
             "is all hits and the comparison would refuse it"
         )
+    # Named by what it holds, not only by what it was drawn from. The seed
+    # digest says which catalogue; it does not say which 250 molecules, so two
+    # sampling rules over one catalogue wrote the same filename and the second
+    # overwrote the first while every checkpoint kept pointing at the name.
+    digest = hashlib.sha256("\n".join(molecules).encode()).hexdigest()[:12]
+    path = work_path("pricer-corpus", key, digest, suffix=".txt")
+    path.write_text("\n".join(molecules) + "\n")
+    note(
+        sampled=len(sampled), absent=len(absent), rows=total, step=step,
+        corpus=str(path), digest=digest,
+    )
     return Drawn(
-        path=str(path), molecules=len(molecules), hits=len(sampled), sampled=sampled
+        path=str(path),
+        digest=digest,
+        count=len(molecules),
+        hits=len(sampled),
+        molecules=molecules,
+        sampled=sampled,
     )
 
 
@@ -364,9 +408,14 @@ def _mangles(smiles: str) -> list[str]:
     return [m for m in out if m and m != smiles]
 
 
-@stage("pricer-upstream-{commit}", checkpoint=True, uses_stack=False, reads=True)
+@stage("pricer-upstream-{commit}-{corpus}", checkpoint=True, uses_stack=False, reads=True)
 def upstream_answers(
-    start: Seeded, commit: str, corpus_path: str, catalogue: str, sources: list[str] | None
+    start: Seeded,
+    commit: str,
+    corpus: str,
+    molecules: tuple[str, ...],
+    catalogue: str,
+    sources: list[str] | None,
 ) -> str:
     """Ask the gateway, molecule by molecule, the way MCTS asks.
 
@@ -379,7 +428,6 @@ def upstream_answers(
     """
     wait_until_up(start.modules)
     port = start.ports.get("gateway", 9100)
-    molecules = _molecules(Path(corpus_path))
     cases = []
     for smiles in molecules:
         answer = _lookup(port, smiles, sources)
@@ -413,15 +461,20 @@ def upstream_answers(
     recording = pricer.Recording(
         arm="upstream-service", catalogue=catalogue, sources=sources, cases=cases
     )
-    path = work_path("pricer-upstream", "answers", commit)
+    path = work_path("pricer-upstream", corpus, commit)
     path.write_text(json.dumps(recording.as_json(), indent=2))
     note(arm=recording.arm, molecules=len(cases), found=recording.found, missed=recording.missed)
     return str(path)
 
 
-@stage("pricer-rules-{commit}", checkpoint=True, uses_stack=False, reads=True)
+@stage("pricer-rules-{commit}-{corpus}", checkpoint=True, uses_stack=False, reads=True)
 def rules_answers(
-    start: Seeded, commit: str, corpus_path: str, catalogue: str, sources: list[str] | None
+    start: Seeded,
+    commit: str,
+    corpus: str,
+    molecules: tuple[str, ...],
+    catalogue: str,
+    sources: list[str] | None,
 ) -> str:
     """Apply `pricer.priced` to the rows Mongo yields, in cursor order.
 
@@ -439,11 +492,11 @@ def rules_answers(
     query_source = {"source": {"$in": sources}} if sources is not None else {}
 
     cases = []
-    for smiles in _molecules(Path(corpus_path)):
+    for smiles in molecules:
         rows = list(collection.find({"smiles": smiles, **query_source}))
         cases.append(pricer.priced(smiles, rows))
     recording = pricer.Recording(arm="rules", catalogue=catalogue, sources=sources, cases=cases)
-    path = work_path("pricer-rules", "answers", commit)
+    path = work_path("pricer-rules", corpus, commit)
     path.write_text(json.dumps(recording.as_json(), indent=2))
     note(
         arm=recording.arm,
@@ -475,6 +528,21 @@ def converted(start: Seeded, key: str, files: tuple[tuple[str, str], ...]) -> Co
     this stage's own source would not change if the collapse rule did.
     """
     root = data_root()
+    # Only the files that load into `buyables`, and the collection says which
+    # rather than the path. Run 42 was handed the whole profile and refused:
+    # `historian.bkms_metabolic.json.gz` carries no `_id` on any of its 12,796
+    # documents (`seed.py` says so, and says why that is fine for a plain
+    # insert), so the upsert guard fired on a file that has no business here.
+    # The caller selects too, so that the fingerprint names the right files;
+    # this is the second lock, for the profile nobody has written yet.
+    wrong = [name for name, _ in files if _loads_into(name) != pricer.COLLECTION]
+    if wrong:
+        raise Broken(
+            f"{', '.join(wrong)} does not load into {pricer.COLLECTION}, so it is not part of "
+            f"the catalogue the pricer reads. Select by the dataset's collection, not by its "
+            f"path: the conversion's upsert rule is upstream's rule for *this* collection and "
+            f"means nothing for the others."
+        )
     ordered = [(name, root / name) for name, _ in files]
     if not ordered:
         raise Broken(
@@ -537,9 +605,20 @@ def catalogue_matches(start: Seeded, key: str, parquet: str) -> Matched:
     return Matched(difference=difference.as_json(), agrees=difference.agrees)
 
 
-@stage("pricer-parquet-{commit}", checkpoint=True, uses_stack=False, reads=True, code=(buyables,))
+@stage(
+    "pricer-parquet-{commit}-{corpus}",
+    checkpoint=True,
+    uses_stack=False,
+    reads=True,
+    code=(buyables,),
+)
 def parquet_answers(
-    start: Seeded, commit: str, parquet: str, corpus_path: str, catalogue: str,
+    start: Seeded,
+    commit: str,
+    corpus: str,
+    molecules: tuple[str, ...],
+    parquet: str,
+    catalogue: str,
     sources: list[str] | None,
 ) -> str:
     """The third arm: the port's catalogue, asked the way MCTS asks.
@@ -557,10 +636,10 @@ def parquet_answers(
     identical does not make the *question* identical.
     """
     cases = []
-    for smiles in _molecules(Path(corpus_path)):
+    for smiles in molecules:
         cases.append(pricer.priced(smiles, buyables.matching(parquet, smiles, sources)))
     recording = pricer.Recording(arm="parquet", catalogue=catalogue, sources=sources, cases=cases)
-    path = work_path("pricer-parquet", "answers", commit)
+    path = work_path("pricer-parquet", corpus, commit)
     path.write_text(json.dumps(recording.as_json(), indent=2))
     note(
         arm=recording.arm,
@@ -572,8 +651,8 @@ def parquet_answers(
     return str(path)
 
 
-@stage("pricer-ties-{key}", checkpoint=True, uses_stack=False, reads=True)
-def tied(start: Seeded, key: str, corpus_path: str) -> Ambiguous:
+@stage("pricer-ties-{key}-{corpus}", checkpoint=True, uses_stack=False, reads=True)
+def tied(start: Seeded, key: str, corpus: str, molecules: tuple[str, ...]) -> Ambiguous:
     """Which corpus molecules the catalogue prices ambiguously.
 
     A property of the catalogue, read once and applied to both arms — see
@@ -588,7 +667,7 @@ def tied(start: Seeded, key: str, corpus_path: str) -> Ambiguous:
     client: MongoClient = MongoClient(MONGO, serverSelectionTimeoutMS=30_000)
     collection = client["askcos"]["buyables"]
     ambiguous = []
-    for smiles in _molecules(Path(corpus_path)):
+    for smiles in molecules:
         rows = list(collection.find({"smiles": smiles}, {"ppg": 1}))
         if pricer.tie_is_arbitrary(rows):
             ambiguous.append(smiles)
@@ -643,14 +722,6 @@ def spellings(start: Seeded, key: str, sampled: tuple[str, ...]) -> Reachable:
                 examples.append({"stored": smiles, "answered": str(answered)})
     note(canonical=canonical, unreachable=unreachable)
     return Reachable(canonical=canonical, unreachable=unreachable, examples=examples)
-
-
-def _molecules(path: Path) -> list[str]:
-    return [
-        line.strip()
-        for line in path.read_text().splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
 
 
 def _lookup(
@@ -721,17 +792,18 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     x.note(buyables=ready.collections.get("askcos.buyables"), documents=ready.documents)
 
     drawn = corpus(ready, key, p.hits, p.misses)
-    corpus_path = drawn.path
-    x.note(corpus=corpus_path, molecules=drawn.molecules, hits=drawn.hits)
+    # The molecules, passed on rather than the path to them: see `Drawn`.
+    asked = tuple(drawn.molecules)
+    x.note(corpus=drawn.path, corpus_digest=drawn.digest, molecules=drawn.count, hits=drawn.hits)
 
-    service = upstream_answers(ready, commit, corpus_path, key, sources)
-    rules = rules_answers(ready, commit, corpus_path, key, sources)
+    service = upstream_answers(ready, commit, drawn.digest, asked, key, sources)
+    rules = rules_answers(ready, commit, drawn.digest, asked, key, sources)
 
     # A property of the catalogue, read once and stamped on both arms. The
     # service cannot know it -- it returns one row and never says how many
     # matched -- so leaving it to the arms made the `catalogue` claim cover
     # different molecules on each side, which is run 38's refutation.
-    ambiguous = set(tied(ready, key, corpus_path).molecules)
+    ambiguous = set(tied(ready, key, drawn.digest, asked).molecules)
     x.note(tied=len(ambiguous), why="left out of the `catalogue` claim, on both arms alike")
 
     reach = spellings(ready, key, tuple(drawn.sampled))
@@ -743,7 +815,7 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
 
     # The port's catalogue: built from the files the seed loaded, compared
     # against the collection row for row, then asked the corpus.
-    catalogue = converted(ready, key, tuple(found))
+    catalogue = converted(ready, key, _catalogue_files(found))
     x.note(
         parquet=catalogue.path,
         parquet_rows=catalogue.rows,
@@ -755,7 +827,9 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         catalogue_agrees=rowwise.agrees,
         **{k: v for k, v in rowwise.difference.items() if k != "examples"},
     )
-    parquet = parquet_answers(ready, commit, catalogue.path, corpus_path, key, sources)
+    parquet = parquet_answers(
+        ready, commit, drawn.digest, asked, catalogue.path, key, sources
+    )
 
     def judged(a: str, b: str) -> compare.PricerComparison:
         return compare.judge_pricer(
@@ -776,7 +850,7 @@ def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
 
     return {
         "comparison_checked": checked,
-        "corpus": drawn.model_dump(exclude={"sampled"}),
+        "corpus": drawn.model_dump(exclude={"sampled", "molecules"}),
         "arms": {"upstream-service": service, "rules": rules, "parquet": parquet},
         "reachability": reach.model_dump(),
         "catalogue": catalogue.model_dump(),
