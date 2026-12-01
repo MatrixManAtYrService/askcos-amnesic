@@ -141,6 +141,20 @@ export const REQUESTS = [
     options: OPTIONS,
     recording: { ...structuredClone(base), filter_answered: [] },
   },
+  // Two numbers from run 52, which is where this case comes from: without
+  // serde_json's `float_roundtrip` feature its parser may be up to 1 ULP off,
+  // and a recorded number crosses JSON twice — Python writes it, the crate
+  // parses it, the crate writes it back, Python reads it. Thirty of that run's
+  // seventy-two outcomes came back one bit out, and the comparison reported it
+  // as the port attaching different numbers to an outcome. The crate has its
+  // own test for this; the case is here too because the bridge and the runner
+  // are between the two ends and neither is in that test.
+  (() => {
+    const recording = structuredClone(base);
+    recording.plausibility[`${VIA_ACID}>>${TARGET}`] = 0.9810285568237305;
+    recording.scscore[VIA_ACID] = 1.4618436220724287;
+    return { smiles: TARGET, options: OPTIONS, recording };
+  })(),
 ];
 
 /** What each request's answer has to say, in the same order. */
@@ -174,5 +188,14 @@ export const EXPECTED = [
     ranks: [],
     dropped: { below_threshold: 2 },
     filter_was_substituted: true,
+  },
+  {
+    outcome: "expanded",
+    precursors: [VIA_ACID, VIA_ANHYDRIDE],
+    ranks: [[1], [2]],
+    dropped: {},
+    filter_was_substituted: false,
+    // Bit for bit what the recording held, which is the whole of this case.
+    numbers: { plausibility: 0.9810285568237305, scscore: 1.4618436220724287 },
   },
 ];

@@ -721,6 +721,50 @@ fn a_recording_replays_an_expansion() {
 }
 
 #[test]
+fn a_recorded_number_survives_the_json_round_trip_bit_for_bit() {
+    // Run 52's finding, and the reason `float_roundtrip` is on in the
+    // workspace's serde_json. Without that feature serde_json's parser is
+    // allowed to be up to 1 ULP off, and every number in a recording crosses
+    // JSON twice: Python writes it, this parses it, this writes it back,
+    // Python reads it. Thirty of run 52's seventy-two outcomes came back a
+    // single bit from the plausibility and scscore the recording held, and the
+    // comparison reported it as the port attaching different numbers to an
+    // outcome -- which is exactly the fault `properties` exists to catch, so
+    // the lens was right and the port was wrong.
+    //
+    // The two values are real ones from that run, chosen because they are the
+    // ones that moved. Spelled as text rather than as float literals, because
+    // a literal would be parsed by rustc and this is a test about parsing
+    // JSON.
+    let request = r#"{
+        "smiles": "P",
+        "recording": {
+            "canonical": {"P": "P", "A": "A"},
+            "retro": {
+                "template_relevance|reaxys|100|0.995": [
+                    {"outcome": "A", "model_score": 0.3, "normalized_model_score": 0.3,
+                     "template_necessary_reagent": null}
+                ]
+            },
+            "plausibility": {"A>>P": 0.9810285568237305},
+            "scscore": {"A": 1.4618436220724287},
+            "price": {"A": {"ppg": 1.5, "source": ""}},
+            "rms_molwt": {"A": 104.5},
+            "num_rings": {"A": 1},
+            "shape": {}
+        }
+    }"#;
+    let Answer::Expanded { expansion, .. } = answer(request).unwrap() else {
+        panic!("not expanded");
+    };
+    let outcome = &expansion.outcomes[0];
+    // Compared as text, for the same reason: what has to round-trip is the
+    // spelling the next reader will parse.
+    assert_eq!(format!("{:?}", outcome.plausibility), "0.9810285568237305");
+    assert_eq!(format!("{:?}", outcome.scscore), "1.4618436220724287");
+}
+
+#[test]
 fn a_hole_in_the_recording_is_not_an_answer() {
     // The pricer was never recorded for B. Upstream's client would answer 0.0
     // for a connection error exactly as for a miss, so a port that took the

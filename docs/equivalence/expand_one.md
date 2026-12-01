@@ -144,7 +144,6 @@ each pinned by a test:
 | Retro rank ties **share** a rank | `current_rank` advances only when `normalized_model_score` changes, compared with `!=` on the float, so `[0.5, 0.5, 0.2]` ranks `[1, 1, 3]` |
 | `precursor_rank` depends on **insertion order** | `sorted(..., reverse=True)` is stable, so equal `precursor_score` keeps dedup order, which keeps retro arrival order. A port that sorted unstably would match every score and disagree about every tied rank |
 | The filter is asked about the **raw** product | `processed_product = smiles`, the controller's unmodified argument, while the precursor side is canonical — so the reaction handed to the filter is `canonical_precursors>>raw_product`. Kept deliberately rather than by coincidence |
-| Two canonical forms share the name `cano_smiles` | The first strips atom-map numbers; the second does not. They agree only for input with no atom maps |
 | `banned_reactions` is checked against **two spellings** | One using the raw input SMILES and one the canonical form; either match drops it |
 | A negative price is purchasable | `is_terminal` reads `bool(ppg)`, not `ppg > 0`. The port read `> 0.0` until the catalogue was converted and no row turned out to be priced at or below zero — see [the pricer's page](pricer.md). It now reads `!= 0.0`, which is also what `relevance.rs` always read |
 | The `necessary_reagent` term is dead | `result["template"]` is only set by the template-extraction block, and the lookup sits inside a bare `except (KeyError, TypeError)` that yields `""`. So `-4 * atoms²` contributes nothing to any tree search. Implemented because the flags are reachable from the UI, and because a term that is dead by accident is worth being dead on purpose |
@@ -270,6 +269,23 @@ Everything, so far. Specifically:
   options that differ only there.
 - **The four blocks off the search path**: clustering, template extraction,
   reacting atoms, the selectivity check. `Options` refuses them.
+- **Input carrying atom maps.** Upstream canonicalises the product **twice
+  under one name**: `canonicalize_smiles`, which clears atom-map numbers, and
+  then `Chem.MolToSmiles(mol, isomericSmiles=True)`, which does not — and it
+  is the *second* that decides the self-reaction test and one of the two
+  banned-reaction spellings. The port models a single form, so for a mapped
+  input it compares the wrong spelling in two places. MCTS canonicalises its
+  target with the second form, which keeps maps, so this is reachable from a
+  user's own request rather than unreachable.
+
+  It is written here rather than fixed because fixing it changes the
+  recording's shape — a second canonical answer per product — and the
+  comparison's first measurement is worth more than its completeness. Until
+  then it is **excluded by construction, not by luck**:
+  `nix/golden/record_expand_one.py` computes both forms before it expands
+  anything, skips the molecule when they differ, and the run reports which
+  ones it skipped. PLAN phase 5's item 11 is the same note from the other
+  side.
 - **`reaxys`**, upstream's default retro model and not the one this
   repository has verified. The verified set is `bkms_metabolic`; see PLAN's
   near-term target for why that is a licensing question as much as a

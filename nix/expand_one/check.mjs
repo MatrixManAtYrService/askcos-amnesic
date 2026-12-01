@@ -90,6 +90,16 @@ answers.forEach((answer, position) => {
     outcomes.map((o) => o.precursor_rank),
     outcomes.map((_, i) => i + 1)
   );
+  if (want.numbers) {
+    // The first outcome's, because that is the one the fixture moved. Compared
+    // as numbers: JSON.parse and JSON.stringify are both exact for a double,
+    // so a difference here is the crate's parser and nothing else.
+    check(
+      `${where}: the recorded numbers came back unchanged`,
+      { plausibility: outcomes[0].plausibility, scscore: outcomes[0].scscore },
+      want.numbers
+    );
+  }
   const scores = outcomes.map((o) => o.precursor_score);
   check(
     `${where}: the precursor scores descend`,

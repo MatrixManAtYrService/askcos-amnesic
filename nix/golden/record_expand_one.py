@@ -285,6 +285,12 @@ def main(argv):
 
     from rdkit import Chem
 
+    # The launcher leaves the module's pinned source as the working directory,
+    # but a script's own directory is what lands on `sys.path` — so without
+    # this the import fails with `No module named 'expand_one_controller'`
+    # after the stack has already come up. `upstream_inputs.py` does the same
+    # thing for the same reason.
+    sys.path.insert(0, os.getcwd())
     import expand_one_controller as controller
 
     molecules = [
@@ -436,6 +442,11 @@ def main(argv):
             },
             f,
             indent=1,
+            # Upstream's results arrive as JSON over HTTP, so this should never
+            # fire; `default` is here so that a value which somehow is not
+            # JSON — a Mongo `ObjectId` carried in a template, say — costs a
+            # readable string in one field rather than the whole recording.
+            default=str,
         )
     print(
         "recorded %d expansion(s) (%d skipped) -> %s, %s (callees %s)"
