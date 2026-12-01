@@ -67,3 +67,47 @@ def test_a_partial_list_is_still_accepted(tree_search) -> None:
     # Deliberately partial, for asking what a missing leaf does to the routes.
     partial = tree_search.Params(buyables="c1ccccc1, O=C=O", profile="bkms_unpriced")
     assert tree_search._named_buyables(partial) == ["c1ccccc1", "O=C=O"]
+
+
+@pytest.fixture(scope="module")
+def pricer_experiment():
+    return load("pricer_matches")
+
+
+def test_the_pricer_comparison_can_tell_things_apart(pricer_experiment) -> None:
+    """`comparison_works` is five assertions about the instrument, run before
+    the stack is built. Running it here too costs nothing and means a change
+    that blunts the comparison fails in the suite rather than on the box."""
+    checked = pricer_experiment.comparison_works("test")
+    assert checked == {
+        "confirmed": "confirmed",
+        "flipped_decision": "refuted",
+        "moved_price": "refuted",
+        "nothing_found": "refused",
+        "everything_found": "refused",
+    }
+
+
+def test_a_mangled_molecule_is_near_the_real_one(pricer_experiment) -> None:
+    """The misses have to be *near* misses. An invented SMILES misses for
+    uninteresting reasons; a sampled one with a character moved is what a
+    canonicaliser disagreement looks like from the pricer's side."""
+    mangles = pricer_experiment._mangles("c1ccccc1O")
+    assert "C1ccccc1O" in mangles  # an aromatic atom written aliphatic
+    assert "c9ccccc1O" in mangles  # a ring closure renumbered
+    assert all(m != "c1ccccc1O" for m in mangles)
+    # Nothing is offered for a string with no handle on it but the padding.
+    assert pricer_experiment._mangles("O") == ["OC", "CO"]
+
+
+def test_no_sources_means_every_source(pricer_experiment) -> None:
+    """`None` and `[]` are different inputs to upstream: `None` leaves `source`
+    out of the query, while `[]` short-circuits the lookup to "nothing is
+    purchasable" before Mongo is touched. The parameter can only produce the
+    first."""
+    assert pricer_experiment._sources(pricer_experiment.Params()) is None
+    assert pricer_experiment._sources(pricer_experiment.Params(sources=" , ")) is None
+    assert pricer_experiment._sources(pricer_experiment.Params(sources="mcule, sigma")) == [
+        "mcule",
+        "sigma",
+    ]

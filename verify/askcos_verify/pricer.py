@@ -122,7 +122,7 @@ def priced(smiles: str, documents: list[dict[str, Any]]) -> Case:
     # `PricerResponse` requires both, so a row short of either comes back as
     # a miss. Recorded as unreadable rather than silently zeroed, so an arm
     # can say *why* it answered nothing.
-    price = _as_pydantic_would(raw)
+    price = as_price(raw)
     tie = tie_is_arbitrary(rows)
     if price is None or not isinstance(source, str):
         return Case(
@@ -145,7 +145,7 @@ def priced(smiles: str, documents: list[dict[str, Any]]) -> Case:
     )
 
 
-def _as_pydantic_would(raw: object) -> float | None:
+def as_price(raw: object) -> float | None:
     """`raw` as `ppg: float` would take it, or `None` if validation fails.
 
     Lax mode, which is what `PricerResponse(**response)` uses: a numeric

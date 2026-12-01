@@ -1,0 +1,509 @@
+"""Upstream's pricer against the rules written down for the port.
+
+The pricer is the search's **terminating condition**: under the default
+`termination_logic` of `{"and": ["buyable"]}` a chemical node is terminal if
+and only if `bool(ppg)`. So a disagreement here does not move a score, it
+changes the *shape* of the tree — the hardest kind of divergence to read
+backwards, because the two searches then ask different questions and every
+later difference is downstream of this one.
+
+**Built before the implementation, on purpose.** The tab's pricer will be
+DuckDB over Parquet and does not exist yet. What does exist is upstream's
+service and `askcos_verify.pricer`, the rules read off upstream's source — so
+the comparison that runs today is *the rules against the service they were
+read from*, over upstream's own 739,719-row catalogue. That is worth running
+on its own account: every rule in that module is a sentence I wrote after
+reading Python, and this is the first thing that can say whether the sentences
+are true of the running system. When the port lands it plugs into claims that
+are already written, as `tree_search_matches` does for the search.
+
+The two arms, and what the difference between them is:
+
+- **`upstream-service`** asks the gateway's `/api/pricer/lookup-smiles` the
+  way MCTS does — `canonicalize=False`, `source` from `buyables_source` — and
+  reads the answer through `PricerAPI`'s own semantics, including the part
+  where a refused connection and a catalogue miss are both `0.0`.
+- **`rules`** asks Mongo directly for every row matching the same string, in
+  cursor order, and hands them to `pricer.priced`. Cursor order matters and is
+  kept: `min` over an unsorted `find` resolves a tie by whichever row came
+  first, so an arm that sorted would disagree with upstream on the common
+  solvents, where several catalogues list the same price.
+
+**What the corpus has to do, and why it is built rather than written.** The
+pricer's answer space is `{hit, miss}`, so a corpus that lands entirely on one
+side is a vacuous probe: all misses is indistinguishable from a pricer outage
+agreeing with a pricer outage, and all hits never tests the miss that keeps a
+node non-terminal. `judge_pricer` refuses both. The corpus is therefore drawn
+from the catalogue itself — deterministically, by sorted position, so the same
+seed digest gives the same molecules — and padded with near-misses made by
+mangling those same strings. A near-miss is the interesting miss: it is what a
+canonicaliser disagreement looks like from the pricer's side.
+
+**The claim this experiment cannot make, and which matters more than the one
+it can.** MCTS calls the pricer with `canonicalize=False`, so the lookup is an
+exact string match and the canonical spelling comes from the caller. The real
+risk in this component is therefore the *canonicaliser* upstream of it: a
+molecule our RDKit renders differently is a catalogue miss, a miss is a
+non-terminal node, and the search goes somewhere else. That claim lives in
+`docs/equivalence/chemistry.md`, where it is ✅ over a 76-molecule corpus — and
+the catalogue is a corpus it has never been measured over. `spellings` below
+is the first step: it counts how many sampled catalogue rows are stored in a
+form upstream's own RDKit would not produce, because those rows are
+unreachable for *upstream* too, and that is a fragility to mirror rather than
+fix.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from ferment.flow import FlowExperiment, experiment, note, stage
+
+from askcos_verify import compare, datasets, pricer, stack
+from askcos_verify.stages import (
+    REPO,
+    Broken,
+    Seeded,
+    arch,
+    present,
+    seed_key,
+    seeded,
+    upstream_up,
+    wait_until_up,
+    work_path,
+)
+
+MONGO = "mongodb://127.0.0.1:27017"
+
+
+@dataclasses.dataclass
+class Params:
+    """What the run was submitted with (`--param name=value`)."""
+
+    # The gateway is needed because that is the door MCTS knocks on; mongo
+    # because that is where the answer is. `mcts` is not: nothing here runs a
+    # search.
+    modules: str = "mongo,gateway"
+    # The priced profile, necessarily: this experiment is about the catalogue.
+    profile: str = "bkms"
+    # How many catalogue rows to sample, and how many near-misses to make from
+    # them. Both sides of the answer space, by construction rather than by
+    # luck — see the module docstring.
+    hits: int = 200
+    misses: int = 50
+    # `buyables_source` as MCTS would pass it. None means every source, which
+    # is upstream's default. An empty list is a different thing again and
+    # short-circuits the lookup before Mongo is touched; it is not reachable
+    # from here on purpose.
+    sources: str = ""
+    tolerance: float = compare.PRICE_TOLERANCE
+
+
+def _sources(p: Params) -> list[str] | None:
+    named = [s.strip() for s in p.sources.split(",") if s.strip()]
+    return named or None
+
+
+# -- stages -------------------------------------------------------------------
+
+
+@stage("pricer-comparison-works-{commit}", uses_stack=False, reads=True)
+def comparison_works(commit: str) -> dict[str, str]:
+    """Ask the comparison whether it can tell anything, before anything runs.
+
+    An implementation against itself must confirm; a flipped decision must
+    refute; a moved price must refute while leaving the decision alone; and
+    both vacuous corpora — nothing found, everything found — must be refused.
+    The last two are the fault this repository keeps finding in its own
+    instruments, so they are checked rather than trusted.
+    """
+    cases = [
+        pricer.Case(smiles="CCO", ppg=1.5, buyable=True, source="mcule", rows=2),
+        pricer.Case(smiles="c1ccccc1", ppg=0.0, buyable=False, rows=0),
+        pricer.Case(smiles="CC(=O)O", ppg=15.0, buyable=True, source="sigma", rows=1),
+        pricer.Case(smiles="[Pu]", ppg=0.0, buyable=False, rows=0),
+    ]
+    base = pricer.Recording(arm="fixture", catalogue="fixture", sources=None, cases=cases)
+
+    same = compare.judge_pricer(base, base.model_copy(update={"arm": "fixture-again"}))
+    if same.verdict != "confirmed":
+        raise Broken(f"an implementation is not equivalent to itself: {same.verdict}")
+
+    flipped = list(cases)
+    flipped[1] = pricer.Case(smiles="c1ccccc1", ppg=4.0, buyable=True, source="sigma", rows=1)
+    decision = compare.judge_pricer(
+        base, base.model_copy(update={"arm": "flipped", "cases": flipped})
+    )
+    if decision.verdict != "refuted":
+        raise Broken(f"a molecule one arm would stop at was not refuted: {decision.verdict}")
+
+    dearer = list(cases)
+    dearer[0] = pricer.Case(smiles="CCO", ppg=1.6, buyable=True, source="mcule", rows=2)
+    priced = compare.judge_pricer(base, base.model_copy(update={"arm": "dearer", "cases": dearer}))
+    if priced.verdict != "refuted":
+        raise Broken(f"a moved price was not refuted: {priced.verdict}")
+    if next(j for j in priced.judgements if j.lens == "buyable").verdict != "confirmed":
+        raise Broken("a moved price was reported as a disagreement about buyability")
+
+    empty = [pricer.Case(smiles=c.smiles, ppg=0.0, buyable=False, rows=0) for c in cases]
+    nothing = pricer.Recording(arm="nothing", catalogue="fixture", sources=None, cases=empty)
+    if compare.judge_pricer(nothing, nothing.model_copy(update={"arm": "also"})).verdict != (
+        "undecided"
+    ):
+        raise Broken("a corpus where nothing was found was believed")
+
+    full = [
+        pricer.Case(smiles=c.smiles, ppg=2.0, buyable=True, source="mcule", rows=1) for c in cases
+    ]
+    everything = pricer.Recording(arm="all", catalogue="fixture", sources=None, cases=full)
+    if compare.judge_pricer(everything, everything.model_copy(update={"arm": "also"})).verdict != (
+        "undecided"
+    ):
+        raise Broken("a corpus where everything was found was believed")
+
+    note(self_equivalent=same.verdict, flipped=decision.verdict, moved_price=priced.verdict)
+    return {
+        "confirmed": same.verdict,
+        "flipped_decision": decision.verdict,
+        "moved_price": priced.verdict,
+        "nothing_found": "refused",
+        "everything_found": "refused",
+    }
+
+
+@stage("pricer-corpus-{key}", checkpoint=True, uses_stack=False, reads=True)
+def corpus(start: Seeded, key: str, hits: int, misses: int) -> dict[str, object]:
+    """Draw a corpus from the catalogue, straddling hit and miss by construction.
+
+    Deterministic in the catalogue and in the counts, and in nothing else: the
+    rows are taken by position from a `smiles`-sorted scan, so the same seed
+    digest gives the same molecules however often this runs and on whichever
+    arm. Sampling with a random seed would be reproducible too, but only for
+    whoever remembered the seed — the digest is already in the stage's name.
+
+    The misses are made by **mangling the sampled strings**, not invented: an
+    invented SMILES misses for uninteresting reasons, while a sampled one with
+    a bond or a branch moved is what a canonicaliser disagreement looks like
+    from the pricer's side. Each is checked against the catalogue and kept
+    only if it really is absent, because a mangle that happens to land on
+    another real row would quietly turn a miss into a hit and the corpus would
+    stop straddling.
+    """
+    from pymongo import MongoClient
+
+    wait_until_up(start.modules)
+    client: MongoClient = MongoClient(MONGO, serverSelectionTimeoutMS=30_000)
+    rows = client["askcos"]["buyables"]
+
+    total = rows.estimated_document_count()
+    if total < hits:
+        raise Broken(f"the catalogue holds {total} rows, fewer than the {hits} asked for")
+    # Every `step`th molecule of a sorted scan: spread across the catalogue
+    # rather than clustered at one end, where one vendor's block would supply
+    # every case and the `catalogue` claim would cover one source.
+    step = max(total // hits, 1)
+    sampled: list[str] = []
+    seen: set[str] = set()
+    for position, row in enumerate(rows.find({}, {"smiles": 1}).sort("smiles", 1)):
+        if position % step:
+            continue
+        smiles = row.get("smiles")
+        # Duplicates are rows, not molecules: the same compound appears once
+        # per catalogue that sells it, and a corpus that listed it twice would
+        # weight it twice.
+        if isinstance(smiles, str) and smiles and smiles not in seen:
+            seen.add(smiles)
+            sampled.append(smiles)
+        if len(sampled) >= hits:
+            break
+
+    absent: list[str] = []
+    for smiles in sampled:
+        if len(absent) >= misses:
+            break
+        for mangled in _mangles(smiles):
+            if mangled in seen or rows.find_one({"smiles": mangled}, {"_id": 1}):
+                continue  # it is a real row: it would be a hit, not a miss
+            absent.append(mangled)
+            seen.add(mangled)
+            break
+
+    molecules = sampled + absent
+    path = work_path("pricer-corpus", "buyables", key, suffix=".txt")
+    path.write_text("\n".join(molecules) + "\n")
+    note(sampled=len(sampled), absent=len(absent), rows=total, step=step, corpus=str(path))
+    if not absent:
+        raise Broken(
+            "no mangle of any sampled molecule was absent from the catalogue, so the corpus "
+            "is all hits and the comparison would refuse it"
+        )
+    return {"path": str(path), "molecules": len(molecules), "hits": len(sampled)}
+
+
+def _mangles(smiles: str) -> list[str]:
+    """Spellings of the same characters that a catalogue is unlikely to hold.
+
+    Not valid chemistry and not meant to be: the pricer does not parse, it
+    matches strings, so what is wanted is a string near a real one. A
+    lowercase aromatic turned upper, a ring closure renumbered, a trailing
+    atom dropped.
+    """
+    out = [
+        smiles.replace("c", "C", 1) if "c" in smiles else "",
+        smiles.replace("1", "9", 1) if "1" in smiles else "",
+        smiles + "C",
+        "C" + smiles,
+    ]
+    return [m for m in out if m and m != smiles]
+
+
+@stage("pricer-upstream-{commit}", checkpoint=True, uses_stack=False, reads=True)
+def upstream_answers(
+    start: Seeded, commit: str, corpus_path: str, catalogue: str, sources: list[str] | None
+) -> str:
+    """Ask the gateway, molecule by molecule, the way MCTS asks.
+
+    One request per molecule rather than `lookup_smiles_list`, because the
+    list route is a different query — a `$match` with `$in` and a `$group`
+    that sorts by `smiles` then `ppg` — and MCTS does not use it.
+    `create_chemical_node` calls the single lookup once per chemical, so that
+    is the behaviour the port has to match. The list route is a separate claim
+    nobody needs yet.
+    """
+    wait_until_up(start.modules)
+    port = start.ports.get("gateway", 9100)
+    molecules = _molecules(Path(corpus_path))
+    cases = []
+    for smiles in molecules:
+        answer = _lookup(port, smiles, sources)
+        if answer is None:
+            # What `PricerAPI` makes of an empty body: not found, no
+            # properties, and so not purchasable.
+            cases.append(pricer.Case(smiles=smiles, ppg=pricer.MISSING, buyable=False))
+            continue
+        raw = answer.get("ppg")
+        source = answer.get("source")
+        price = pricer.as_price(raw)
+        if price is None or not isinstance(source, str):
+            # `PricerResponse(**response)` would raise, and `PricerAPI`
+            # catches everything and answers 0.0 — so upstream's own answer
+            # for this row is "not purchasable", however the row reads.
+            cases.append(
+                pricer.Case(
+                    smiles=smiles, ppg=pricer.MISSING, buyable=False, rows=1, unreadable=True
+                )
+            )
+            continue
+        cases.append(
+            pricer.Case(
+                smiles=smiles,
+                ppg=price,
+                buyable=pricer.buyable(price),
+                source=source,
+                price_is_a_string=isinstance(raw, str),
+            )
+        )
+    recording = pricer.Recording(
+        arm="upstream-service", catalogue=catalogue, sources=sources, cases=cases
+    )
+    path = work_path("pricer-upstream", "answers", commit)
+    path.write_text(json.dumps(recording.as_json(), indent=2))
+    note(arm=recording.arm, molecules=len(cases), found=recording.found, missed=recording.missed)
+    return str(path)
+
+
+@stage("pricer-rules-{commit}", checkpoint=True, uses_stack=False, reads=True)
+def rules_answers(
+    start: Seeded, commit: str, corpus_path: str, catalogue: str, sources: list[str] | None
+) -> str:
+    """Apply `pricer.priced` to the rows Mongo yields, in cursor order.
+
+    **In cursor order, deliberately unsorted.** `MongoPricer.lookup_smiles`
+    does `min(cursor, ...)` over a plain `find`, and `min` keeps the first of
+    the equal minima, so on a tie the answer is whichever row the cursor gave
+    first. Sorting here would be tidier and would disagree with upstream on
+    every molecule two catalogues price alike.
+    """
+    from pymongo import MongoClient
+
+    wait_until_up(start.modules)
+    client: MongoClient = MongoClient(MONGO, serverSelectionTimeoutMS=30_000)
+    collection = client["askcos"]["buyables"]
+    query_source = {"source": {"$in": sources}} if sources is not None else {}
+
+    cases = []
+    for smiles in _molecules(Path(corpus_path)):
+        rows = list(collection.find({"smiles": smiles, **query_source}))
+        cases.append(pricer.priced(smiles, rows))
+    recording = pricer.Recording(arm="rules", catalogue=catalogue, sources=sources, cases=cases)
+    path = work_path("pricer-rules", "answers", commit)
+    path.write_text(json.dumps(recording.as_json(), indent=2))
+    note(
+        arm=recording.arm,
+        molecules=len(cases),
+        found=recording.found,
+        missed=recording.missed,
+        ties=recording.ties,
+    )
+    return str(path)
+
+
+@stage("pricer-spellings-{key}", checkpoint=True, uses_stack=False, reads=True)
+def spellings(start: Seeded, key: str, corpus_path: str) -> dict[str, object]:
+    """How many sampled catalogue rows are stored as upstream's RDKit spells them.
+
+    Not a comparison between arms: a reading of the data both arms share. MCTS
+    looks molecules up by the canonical SMILES its own RDKit produced, so a
+    row stored in any other spelling is **unreachable for upstream too** — a
+    fragility to mirror, not to fix, and one the port cannot be blamed for.
+    The number bounds how much of the catalogue the search can ever reach, and
+    nothing else here measures it.
+
+    Upstream's own RDKit, through the gateway's `/api/pricer/lookup-smiles`
+    with `canonicalize=True`: the wrapper then canonicalises with
+    `Chem.MolToSmiles(mol, isomericSmiles=True)`, the same call MCTS makes on
+    its target, and answers for the canonical form. So a row whose stored
+    spelling is not canonical answers for a *different* string than the one
+    asked about, or does not answer at all.
+    """
+    wait_until_up(start.modules)
+    port = start.ports.get("gateway", 9100)
+    canonical = unreachable = 0
+    examples: list[dict[str, str]] = []
+    for smiles in _molecules(Path(corpus_path)):
+        answer = _lookup(port, smiles, None, canonicalize=True)
+        if answer is None:
+            # Asked with canonicalisation on and nothing came back: either
+            # RDKit could not read it (the wrapper falls back to the raw
+            # string, which is in the catalogue, so this cannot be a parse
+            # failure of a sampled row) or the canonical form is a string the
+            # catalogue does not hold.
+            unreachable += 1
+            if len(examples) < 10:
+                examples.append({"stored": smiles, "answered": ""})
+            continue
+        answered = answer.get("smiles")
+        if answered == smiles:
+            canonical += 1
+        else:
+            unreachable += 1
+            if len(examples) < 10:
+                examples.append({"stored": smiles, "answered": str(answered)})
+    note(canonical=canonical, unreachable=unreachable)
+    return {
+        "canonical": canonical,
+        "unreachable": unreachable,
+        "examples": examples,
+    }
+
+
+def _molecules(path: Path) -> list[str]:
+    return [
+        line.strip()
+        for line in path.read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+
+
+def _lookup(
+    port: int,
+    smiles: str,
+    sources: list[str] | None,
+    *,
+    canonicalize: bool = False,
+    timeout: float = 120,
+) -> dict | None:
+    """One `/api/pricer/lookup-smiles`, as `PricerAPI` sends it.
+
+    A POST whose arguments are **query parameters**, which is upstream's own
+    doing: `self.session.post(url=url, params=input)`. Sent the same way here
+    so that what is recorded is the answer to the request MCTS makes, not to a
+    tidier one.
+    """
+    query: list[tuple[str, str]] = [
+        ("smiles", smiles),
+        ("canonicalize", "true" if canonicalize else "false"),
+    ]
+    for source in sources or []:
+        query.append(("source", source))
+    url = f"http://127.0.0.1:{port}/api/pricer/lookup-smiles?{urllib.parse.urlencode(query)}"
+    request = urllib.request.Request(url, data=b"", method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 (loopback)
+            body = json.loads(response.read() or b"null")
+    except urllib.error.HTTPError as exc:
+        raise Broken(
+            f"the gateway refused a pricer lookup: {exc.code} {exc.read()[:400]!r}"
+        ) from exc
+    # The gateway wraps a util's answer the way it wraps a module's.
+    if isinstance(body, dict) and "result" in body:
+        body = body["result"]
+    if not body:
+        return None  # `if not response: return 0.0, None`, as PricerAPI reads it
+    return body if isinstance(body, dict) else None
+
+
+# -- the experiment -----------------------------------------------------------
+
+
+@experiment()
+def pricer_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
+    """Record upstream's pricer and the rules written for the port, and judge them."""
+    commit = stack.pushed_commit(REPO)
+    modules = tuple(m.strip() for m in p.modules.split(",") if m.strip())
+    sources = _sources(p)
+    x.note(
+        commit=commit,
+        profile=p.profile,
+        modules=", ".join(modules),
+        hits=p.hits,
+        misses=p.misses,
+        sources=", ".join(sources) if sources else "every source",
+        arch=arch(),
+    )
+
+    checked = comparison_works(commit)
+
+    deployed = upstream_up(stack.stack_key(REPO, list(modules)), modules)
+    names = [d.name for d in datasets.wanted(None, p.profile)]
+    found = present(names)
+    key = seed_key(found)
+    x.note(seed_key=key, profile=p.profile)
+    ready = seeded(deployed, key, p.profile, tuple(found))
+    x.note(buyables=ready.collections.get("askcos.buyables"), documents=ready.documents)
+
+    drawn = corpus(ready, key, p.hits, p.misses)
+    corpus_path = str(drawn["path"])
+    x.note(corpus=corpus_path, molecules=drawn["molecules"], hits=drawn["hits"])
+
+    service = upstream_answers(ready, commit, corpus_path, key, sources)
+    rules = rules_answers(ready, commit, corpus_path, key, sources)
+    reach = spellings(ready, key, corpus_path)
+    x.note(
+        canonical_rows=reach["canonical"],
+        unreachable_rows=reach["unreachable"],
+        why="a row upstream's own RDKit spells differently is unreachable for upstream too",
+    )
+
+    comparison = compare.judge_pricer(
+        pricer.Recording(**json.loads(Path(service).read_text())),
+        pricer.Recording(**json.loads(Path(rules).read_text())),
+        tolerance=p.tolerance,
+    )
+    for judgement in comparison.judgements:
+        x.note(claim=f"{judgement.verdict}: {judgement.prediction}", why=judgement.why)
+
+    return {
+        "comparison_checked": checked,
+        "corpus": drawn,
+        "arms": {"upstream-service": service, "rules": rules},
+        "reachability": reach,
+        "comparison": comparison.as_json(),
+        "verdict": comparison.verdict,
+        "params": dataclasses.asdict(p),
+    }
