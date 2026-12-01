@@ -73,7 +73,27 @@ def test_deployment_round_trips(tmp_path: Path) -> None:
     again = stack.deployment()
     assert again is not None
     assert again.to_dict() == deployment("mongo").to_dict()
-    assert json.loads((tmp_path / "state" / "stack.json").read_text())["commit"] == "c0ffee"
+    assert json.loads((tmp_path / "askcos" / "stack.json").read_text())["commit"] == "c0ffee"
+
+
+def test_the_record_is_on_the_volume_so_a_restore_moves_it(tmp_path: Path) -> None:
+    """The deployment names launchers whose environments are on the volume, so
+    it has to be *on* the volume: a checkpoint that rolls the environments
+    back and leaves the record where it is restores one experiment's data
+    under another experiment's processes. Run 34 did exactly that — it asked
+    for mongo, the gateway and mcts, restored their volume, and started
+    `fast_filter`, which was what the previous run had recorded.
+    """
+    state, askcos = tmp_path / "state", tmp_path / "askcos"
+    stack = AskcosStack(state, askcos)
+    stack.record(deployment("mongo", "gateway"))
+    assert (askcos / "stack.json").exists()
+    assert not (state / "stack.json").exists()
+    # What a restore does, in the small: the volume goes back to a state that
+    # knew nothing of this deployment, and the workload goes with it.
+    (askcos / "stack.json").unlink()
+    assert stack.deployment() is None
+    assert stack.processes() == []
 
 
 def test_an_unknown_commit_says_so(tmp_path: Path) -> None:

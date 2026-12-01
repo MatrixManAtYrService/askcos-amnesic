@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from askcos_verify import stages
 
 
@@ -56,3 +58,42 @@ def test_a_run_s_files_are_named_by_what_made_them(tmp_path, monkeypatch) -> Non
     assert one != two
     assert one.parent.is_dir() and one.name.startswith("upstream-x86_64-bkms_metabolic-")
     assert stages.work_path("refdata", "mongo", "a" * 40, suffix=".tar.gz").suffix == ".gz"
+
+
+def board(monkeypatch, *boards):
+    """Answer `/board` with each of these in turn, then with the last forever."""
+    seen = list(boards)
+
+    def answer(method, path, body=None, timeout=600.0):
+        assert (method, path) == ("GET", "/board")
+        return seen.pop(0) if len(seen) > 1 else seen[0]
+
+    monkeypatch.setattr(stages, "server", answer)
+    monkeypatch.setattr(stages.time, "sleep", lambda _: None)
+
+
+def services(**states):
+    return {"services": [{"name": name, "state": state} for name, state in states.items()]}
+
+
+def test_a_module_that_is_merely_slow_is_waited_for(tmp_path, monkeypatch) -> None:
+    board(monkeypatch, services(mongo="starting"), services(mongo="up"))
+    stages.wait_until_up(("mongo",))  # returns rather than raising
+
+
+def test_a_module_the_workload_does_not_have_is_not_waited_for(monkeypatch) -> None:
+    """The run-34 failure: an hour spent on `mongo=None, gateway=None,
+    mcts=None` because a restore had started somebody else's workload. A state
+    of `None` is not slowness, and the error should name what is running.
+    """
+    board(monkeypatch, services(fast_filter="up"))
+    with pytest.raises(stages.Broken) as caught:
+        stages.wait_until_up(("mongo", "gateway", "mcts"), grace=0)
+    said = str(caught.value)
+    assert "mongo, gateway, mcts" in said and "fast_filter" in said
+
+
+def test_an_empty_board_says_nothing_is_running(monkeypatch) -> None:
+    board(monkeypatch, {"services": []})
+    with pytest.raises(stages.Broken, match="running nothing"):
+        stages.wait_until_up(("mongo",), grace=0)

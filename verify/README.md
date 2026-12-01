@@ -280,6 +280,18 @@ upstream puts both its conda environments and Mongo's dbpath under it. So one
 snapshot captures the slow-to-make state in full, and a restore puts back a
 consistent pair.
 
+The deployment record (`stack.json`) is on that volume too, and that is the
+whole of a fix worth remembering. It used to sit beside the fermenter's own
+state, where no snapshot reached it — so a restore could roll the
+environments back to one experiment's checkpoint while the workload stayed
+whatever had been deployed most recently. Run 34 asked for the tree-search
+stack, got its volume restored, and started `fast_filter`, because run 33 had
+deployed that; it then waited the full hour for three services nobody had
+started. A record that names launchers living on the volume has to travel
+with the volume. The moment of silence is covered twice now: by where the
+record lives, and by `wait_until_up`, which treats a module the board has
+never heard of as absent rather than slow.
+
 ## Layout
 
 ```

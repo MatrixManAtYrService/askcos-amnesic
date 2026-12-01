@@ -6,9 +6,18 @@ process-compose, and the list of what exists comes from the flake as data
 (`#upstream-specs`) rather than from a copy kept here. A module added upstream
 shows up without this file changing.
 
-A deployment is recorded as `stack.json` in the fermenter's state: the commit
-it was built from, and the store path of each launcher. The server reads it to
-say what the workload's processes are.
+A deployment is recorded as `stack.json` **on the volume**: the commit it was
+built from, and the store path of each launcher. The server reads it to say
+what the workload's processes are.
+
+On the volume and not beside the fermenter's own state, because the record
+names environments that live on the volume, and the two have to travel
+together. Run 34 is what that costs otherwise: it asked for the tree-search
+stack, flow found that stack's checkpoint, restored the volume for it — and
+started `fast_filter`, because `fast_filter` was what the last deployment
+(run 33, a different experiment) had recorded, and the record was outside
+everything a checkpoint rolls back. The run then waited an hour for three
+services nobody had started.
 """
 
 from __future__ import annotations
@@ -164,10 +173,20 @@ def stack_key(repo: Path, modules: list[str], expand_one_url: str = "") -> str:
     arguments: a stack whose one-step model is a table is not the stack whose
     one-step model is upstream's, and restoring one for the other would
     compare two different things under one name.
+
+    `record` names where the deployment is written, and it is in the key
+    because a checkpoint taken while the record lived beside the fermenter's
+    state does not contain the record at all — restoring it would put the
+    environments back and leave the workload as whoever deployed last. That
+    is the run-34 failure (see the module docstring), and the one-time price
+    of fixing it is that every stack checkpoint taken before the move is
+    unreachable, which is the correct price: those checkpoints cannot say
+    what they are a checkpoint *of*.
     """
     drvs = launcher_derivations(repo, modules)
     material = "\n".join(f"{name}={drv}" for name, drv in drvs.items())
     material += f"\nexpand_one_url={expand_one_url}"
+    material += "\nrecord=volume"
     return hashlib.sha256(material.encode()).hexdigest()[:16]
 
 
@@ -192,7 +211,9 @@ class AskcosStack:
     def __init__(self, state: Path, askcos_state: Path):
         self.state = state
         self.askcos_state = askcos_state
-        self.path = state / "stack.json"
+        # On the volume: see the module docstring. A restore has to be able to
+        # change what the workload *is*, not only what it has stored.
+        self.path = askcos_state / "stack.json"
 
     def deployment(self) -> Deployment | None:
         if not self.path.exists():
@@ -200,7 +221,7 @@ class AskcosStack:
         return Deployment.from_dict(json.loads(self.path.read_text()))
 
     def record(self, deployment: Deployment) -> None:
-        self.state.mkdir(parents=True, exist_ok=True)
+        self.askcos_state.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(deployment.to_dict(), indent=2, sort_keys=True))
         tmp.replace(self.path)

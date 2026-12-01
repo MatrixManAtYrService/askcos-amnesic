@@ -210,14 +210,24 @@ def upstream_up(key: str, modules: tuple[str, ...], expand_one_url: str = "") ->
     return Deployed(key=key, modules=modules, ports=ports)
 
 
-def wait_until_up(modules: tuple[str, ...], timeout: float = 3600) -> None:
+def wait_until_up(modules: tuple[str, ...], timeout: float = 3600, grace: float = 90) -> None:
     """Wait for the deployed processes to say they are ready.
 
     The deploy returns as soon as the launchers are recorded, because a first
     start resolves conda environments and no HTTP client should hold that
     open. Readiness is each process's own probe, on the board.
+
+    **A module the board has never heard of is not slow, it is absent**, and
+    waiting cannot fix it. Run 34 waited the full hour on
+    `mongo=None, gateway=None, mcts=None` while the workload the restore
+    started was somebody else's; the state that mattered was in the word
+    `None`, three lines up, printed every twenty seconds. So an unregistered
+    module is given `grace` — enough for process-compose to list the new
+    processes after a restart — and then it is an error that says what is
+    running instead.
     """
     deadline = time.monotonic() + timeout
+    patience = time.monotonic() + grace
     while True:
         board = server("GET", "/board", timeout=60)
         states = {s["name"]: s.get("state") for s in board.get("services") or []}
@@ -225,6 +235,14 @@ def wait_until_up(modules: tuple[str, ...], timeout: float = 3600) -> None:
         if not waiting:
             note(upstream="ready", services=", ".join(sorted(states)))
             return
+        absent = [m for m in modules if m not in states]
+        if absent and time.monotonic() > patience:
+            raise Broken(
+                f"the workload does not include {', '.join(absent)}: it is running "
+                f"{', '.join(sorted(states)) or 'nothing'}. Whatever deployed last is "
+                f"what is registered — deploy the stack this flow asks for before "
+                f"waiting on it."
+            )
         if time.monotonic() > deadline:
             raise RuntimeError(f"upstream did not come up within {timeout:.0f}s: {states}")
         note(upstream_starting=", ".join(f"{m}={states.get(m)}" for m in waiting))
