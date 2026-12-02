@@ -133,9 +133,40 @@ end on upstream's own catalogues rather than on a list in the file, which ends
 them sooner — aspirin's precursors are all purchasable — so a deeper tree now
 needs a table whose intermediates are not.
 
-**The port's arm is empty on purpose.** The page has no tree search yet, so
-this judges upstream against itself — which is worth knowing first, because a
-search that does not agree with itself cannot be compared to anything.
+**The port's arm is the fourth.** `modules/mcts` replays the first arm's
+recording and is judged against it — against the *first* arm specifically,
+because that is the one whose answers it was handed; judging it against the
+second would compare two recordings as well as two implementations.
+
+Where its recording comes from is the one place this flow is built
+differently from the expansion flow below it. There is **no recorder inside
+upstream's process**, because there is nothing to record that upstream does
+not already report: the table served every expansion and keeps each list
+verbatim (`expander.Call.answered`, jitter included), and `purchase_price`,
+`as_reactant` and `as_product` are node attributes that survive upstream's own
+serialisation. Canonicalisation is the one answer that is not in the response,
+and it is **derived and then checked** — every chemical node was made by
+splitting a canonical outcome, so if every fragment of every outcome appears
+verbatim as a chemical node then canonicalisation was the identity on those
+strings, and a table whose strings are not canonical is refused before
+anything is compared.
+
+So every number the port is handed is upstream's own, and the port answers in
+upstream's own payload shape — `{"uds": …, "stats": …}` — so
+`askcos_verify.trees` reads both arms. One reader over two arms means a
+difference cannot be the reader's.
+
+Three places a difference is caught before the fermenter is involved, cheapest
+first: the crate's own tests, whose first case asserts the tree upstream
+itself produced from this table (run 36, `verify/golden/tree_fixed_expander.json`);
+`nix build .#checks.<system>.mcts-smoke`, which runs the real runner over a
+fixture recording and checks the answers, covering the wasm bridge and the
+format two languages agree on by hand; and `port_replays_the_golden_tree`, a
+stage of this flow that replays that same recorded tree through the port and
+**refuses** if the verdict is anything but confirmed — no stack, so it runs
+before one is built. None of the three replaces the run: they replay a
+recorded search, while the run records a fresh one, and without the fresh one
+the golden file would quietly become the definition of correct.
 
 ### The third arm: how much a search amplifies a rounding error
 
@@ -182,6 +213,24 @@ the 30-second wall clock upstream defaults to. Same answers, same tree,
 bitwise. A wall-clock bound would make the whole comparison nondeterministic
 for a trivial reason, which is also why the tab will need a deterministic
 budget of its own — see PLAN's phase 6.
+
+**What the port's arm measured.** All six claims confirmed, twice, against
+freshly recorded upstream searches:
+
+- **run 55**, the deep case (`--param buyables=leaves --param profile=bkms_unpriced`):
+  3 iterations, 8 chemicals, 5 reactions, 13 edges, 4 routes, the three
+  expansions asked for in the same order, `tree-scores` 10 compared with a
+  worst difference of exactly 0. `terminated_by: list`, every price zero.
+- **run 56**, over the catalogue (`--param profile=bkms`, nothing named): 1
+  iteration, 4 chemicals, 2 reactions, 2 routes, 1 expansion,
+  `terminated_by: catalogue` and 3 chemicals priced — the only one of the two
+  that compares a **price** on the `explored` lens, since the deep case's are
+  all zero.
+
+Both arms `bound: tree` in both runs, so each search exhausted the table
+rather than being cut off. And in both runs the
+`port_replays_the_golden_tree` stage confirmed the port against a recorded
+upstream tree before the stack was built.
 
 **What it has measured so far.** Run 36, over the table at depth three with
 `--param buyables=leaves --param profile=bkms_unpriced`: three iterations,

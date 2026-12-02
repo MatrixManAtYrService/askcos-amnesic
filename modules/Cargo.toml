@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["template_relevance", "scscore", "fast_filter", "expand_one", "pricer"]
+members = ["template_relevance", "scscore", "fast_filter", "expand_one", "pricer", "mcts"]
 
 # Declared once for every crate, so a feature that matters to one of them
 # cannot be missing from another. `float_roundtrip` is the one that matters

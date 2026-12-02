@@ -63,11 +63,12 @@ import json
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from ferment.flow import FlowExperiment, experiment, note, stage
 from pydantic import BaseModel
 
-from askcos_verify import compare, datasets, expander, implementations, stack, trees
+from askcos_verify import compare, datasets, expander, implementations, searches, stack, trees
 from askcos_verify.stages import (
     REPO,
     Broken,
@@ -148,6 +149,9 @@ class Params:
 class Searched(BaseModel):
     arm: str
     path: str
+    #: Where the port's request was written, for the arm that replays this
+    #: search. Empty for an arm that is itself the port.
+    request: str = ""
     iterations: int
     bound: str
     chemicals: int
@@ -336,7 +340,8 @@ def searched(
             jitter="none" if jitter is None else f"score={jitter.model_score} filter={jitter.plausibility}",
         )
         response = _ask_mcts(start.ports.get("gateway", 9100), _request(p))
-        asked = [call.smiles for call in fake.calls]
+        calls = fake.calls
+        asked = [call.smiles for call in calls]
     if not asked:
         raise Broken(
             "the search never asked the expander: either the gateway answered from its "
@@ -348,6 +353,23 @@ def searched(
     )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(recording.model_dump_json(indent=2))
+
+    # The port's request, built here because this is the only place that holds
+    # both halves of it: upstream's own answer (every price, every history)
+    # and the table's own answers (every expansion, jitter included). See
+    # `askcos_verify.searches` for why there is no recorder inside upstream's
+    # process for this component.
+    prices, history = searches.prices_and_history(response)
+    request = searches.request_from(
+        recording, calls, node_prices=prices, node_history=history
+    )
+    request_path = out.with_suffix(".port-request.json")
+    request_path.write_text(json.dumps(request, indent=1))
+    note(
+        request=str(request_path),
+        expansions_recorded=len(request["recording"]["expansions"]),
+        priced=len(request["recording"]["price"]),
+    )
     note(
         arm=arm,
         iterations=recording.stats.iterations,
@@ -363,12 +385,137 @@ def searched(
     return Searched(
         arm=arm,
         path=str(out),
+        request=str(request_path),
         iterations=recording.stats.iterations,
         bound=recording.bound,
         chemicals=recording.stats.chemicals,
         reactions=recording.stats.reactions,
         paths=recording.stats.paths,
         expansions=len(asked),
+        priced=recording.priced,
+        terminated_by=recording.terminated_by,
+    )
+
+
+@stage("tree-port-replays-golden-{commit}", uses_stack=False, reads=True)
+def port_replays_the_golden_tree(commit: str, p: Params) -> dict[str, str]:
+    """Replay two recorded upstream trees through the port, before anything is built.
+
+    The strongest cheap check in this flow, and the one that earns its place
+    by what it costs: both files under `verify/golden/` are trees **upstream
+    itself produced** from this table, and the port is handed the answers
+    upstream was given and asked for the same tree. It needs no stack, no
+    Mongo and no gateway — every answer is in the request — so it runs in
+    seconds, and a port that explores a different graph is found before twenty
+    minutes of recording rather than after.
+
+    Both, because they exercise different fields, which is the same reason
+    `comparison_works` reads both: the deep one has four routes and no prices
+    (buyability came from a list), and the shallow one has prices from
+    upstream's catalogues and no list. Checking only the first would leave
+    half of `explored` — the price — unexercised here, which is precisely what
+    this stage exists to catch early.
+
+    It is not a substitute for the run below. This replays *recorded*
+    searches; the flow below records a fresh one and compares that, which is
+    what keeps the golden files from quietly becoming the definition of
+    correct.
+    """
+    checked: dict[str, str] = {}
+    for name in ("tree_fixed_expander.json", "tree_priced.json"):
+        fixture = REPO / "verify/golden" / name
+        if not fixture.exists():
+            raise Broken(f"no recorded tree at {fixture} to replay through the port")
+        held = trees.read(fixture)
+        prices = {
+            node.smiles: (node.ppg or 0.0) for node in held.nodes if ">>" not in node.smiles
+        }
+        # The golden recording keeps the price and drops the history, which is
+        # what `trees.Node` is for; the history decides nothing under
+        # `termination_logic: {"and": ["buyable"]}` and is handed over as zeroes.
+        history = {smiles: {"as_reactant": 0, "as_product": 0} for smiles in prices}
+        calls = [
+            expander.Call(smiles, len(answered), tuple(answered))
+            for smiles, answered in ((s, expander.outcomes(s)) for s in held.expansions)
+        ]
+        request = searches.request_from(
+            held, calls, node_prices=prices, node_history=history
+        )
+        work = work_path(f"tree-{arch()}", f"golden-{_target_tag(held.target)}", commit).parent
+        port = searches.Ported(
+            request=request, work=work, repo=REPO, name="port", label=f"golden-{name}"
+        )
+        replayed = port.search(held.target, held.options)
+        judged = compare.judge_trees(held, replayed, tolerance=p.tolerance)
+        for judgement in judged.judgements:
+            note(
+                fixture=name,
+                golden=f"{judgement.lens}: {judgement.verdict}",
+                why=judgement.why,
+            )
+        if judged.verdict != "confirmed":
+            raise Broken(
+                f"{name}: the port does not reproduce a tree upstream already produced "
+                "from this table: "
+                + "; ".join(f"{j.lens}: {j.verdict}" for j in judged.judgements)
+            )
+        note(fixture=name, terminated_by=held.terminated_by, priced=held.priced)
+        checked[name] = ", ".join(
+            f"{j.lens}: {j.verdict}" for j in judged.judgements
+        )
+    return checked
+
+
+@stage("tree-replayed-{arm}-{commit}", uses_stack=False, reads=True)
+def replayed(upstream: Searched, commit: str, arm: str, p: Params) -> Searched:
+    """Replay one recorded search through the port, and record its tree.
+
+    No stack: the request holds every answer the search would have asked a
+    service for, so this is `nix run .#mcts-run` over a file. It is also why
+    this stage can be re-run for free while the recording it reads stays
+    checkpointed — the expensive half is upstream's, and the port's half is
+    seconds.
+    """
+    request = json.loads(Path(upstream.request).read_text())
+    out = work_path(f"tree-{arch()}", f"{arm}-{_target_tag(p.target)}", commit).with_suffix(
+        ".tree.json"
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    port = searches.Ported(
+        request=request,
+        work=out.parent,
+        repo=REPO,
+        name=arm,
+        label=f"{arm}-{_target_tag(p.target)}",
+    )
+    note(
+        arm=arm,
+        replaying=upstream.request,
+        expansions_recorded=len(request["recording"]["expansions"]),
+    )
+    recording = port.search(p.target, _options(p))
+    out.write_text(recording.model_dump_json(indent=2))
+    note(
+        arm=arm,
+        iterations=recording.stats.iterations,
+        bound=recording.bound,
+        chemicals=recording.stats.chemicals,
+        reactions=recording.stats.reactions,
+        paths=recording.stats.paths,
+        expansions=len(recording.expansions),
+        priced=recording.priced,
+        terminated_by=recording.terminated_by,
+        recording=str(out),
+    )
+    return Searched(
+        arm=arm,
+        path=str(out),
+        iterations=recording.stats.iterations,
+        bound=recording.bound,
+        chemicals=recording.stats.chemicals,
+        reactions=recording.stats.reactions,
+        paths=recording.stats.paths,
+        expansions=len(recording.expansions),
         priced=recording.priced,
         terminated_by=recording.terminated_by,
     )
@@ -437,6 +584,12 @@ def tree_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     )
 
     checked = comparison_works(commit)
+    # Before any VM work: the port against a tree upstream already produced
+    # from this table. Seconds, and it fails here rather than after the
+    # recording.
+    golden = port_replays_the_golden_tree(commit, p)
+    for fixture, verdicts in golden.items():
+        x.note(port_replays_golden=fixture, verdicts=verdicts)
 
     expander_url = f"http://127.0.0.1:{EXPANDER_PORT}{expander.PATH}"
     deployed = upstream_up(
@@ -492,23 +645,35 @@ def tree_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     for judgement in amplification.judgements:
         x.note(amplification=f"{judgement.lens}: {judgement.verdict}", why=judgement.why)
 
-    # The port's arm, named and not faked. When PLAN.md phase 5 lands, this is
-    # where its recording joins, and the claims above are already written.
-    x.note(
-        port_arm="not built",
-        why="the page has no tree search yet (PLAN.md phase 5); this run judges upstream against itself",
+    # The port's arm: `modules/mcts` replaying the first arm's recording.
+    # Judged against the *first* upstream arm, which is the one whose answers
+    # it was handed — comparing it with the second would mean comparing two
+    # recordings as well as two implementations.
+    port = replayed(first, commit, "port", p)
+    ported = compare.judge_trees(
+        trees.read(first.path), trees.read(port.path), tolerance=p.tolerance
     )
+    port_summary = compare.summarise([ported])
+    for claim in port_summary["claims"]:
+        x.note(port=claim)
+
     return x.report(
         commit=commit,
         target=p.target,
         arch=arch(),
         comparison_checked=checked,
+        port_replays_golden=golden,
         expander=expander_url,
         arms={
             "upstream-a": first.model_dump(),
             "upstream-b": second.model_dump(),
             "upstream-perturbed": perturbed.model_dump(),
-            "tab": None,
+            "port": port.model_dump(),
+        },
+        port={
+            "verdict": port_summary["verdict"],
+            "claims": port_summary["claims"],
+            "stats": ported.stats,
         },
         amplification={
             "budget": {"model_score": p.jitter_model_score, "plausibility": p.jitter_plausibility},

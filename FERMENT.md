@@ -214,7 +214,7 @@ Each one ends somewhere useful, and only the third needs the amd64 box.
 | 2 ✅ | The candidate on the same fermenter: the page's server, a headless Chromium runner, the digest as a lens | the `Tab` arm answers the whole corpus with nobody attached |
 | 3 ✅ | The first experiment: `templ_rel_matches`, arms `upstream` and `tab`, claiming `Same(ModelInput)` and `Same(Answers)` with the cumulative-probability cut applied first. The `node` arm and the seven negative arms are not built: the negative is a self-check over the committed recording, which costs milliseconds and runs first | the attribution gap PLAN.md defers is closed: the reference is upstream's own `rdchiral_cpp`, not pure-Python rdchiral |
 | 4 ✅ | `data fetch`/`data push`/`seed_mongo`/`export_refdata`: upstream's seed data from the drive into Mongo and onto the shelf | both arms can start from one blob, and phase 3 has a reproducible input. **Done: 775,812 documents, 46.5 MB, `sha256:1ada60c0…`** |
-| 5 ◑ | `tree_search_matches`, with the fake expander | phase 5's exit criterion is an experiment, not a judgement call. **The experiment is built, runs on the box and confirms** — of upstream against itself, because the port has no tree search yet. Its arm is named and empty, not faked. Since increment 4 the searches end on upstream's own 739,719 purchasable compounds rather than on a stop list in the file |
+| 5 ✅ | `tree_search_matches`, with the fake expander | phase 5's exit criterion is an experiment, not a judgement call. **The experiment is built, runs on the box and confirms** — upstream against itself, upstream against a perturbed copy of itself, and since runs 55 and 56 the ported search against upstream, on all six claims, over a buyables list and over the seeded catalogue. Since increment 4 the searches end on upstream's own 739,719 purchasable compounds rather than on a stop list in the file |
 | 6 ✅ | The two leaf models the search calls, ported whole and compared against their own services: `scscore_matches` and `fast_filter_matches` | both confirm on the box. Neither needs the gateway, Mongo or any other module up, so they are the cheapest experiments here. What they added to the harness is the habit of comparing **upstream with itself first**: both modules implement their forward pass twice, and upstream disagrees with itself by 4.3e-7 and 8.9e-7 — the same order as the ports disagree with upstream |
 
 **Increment 5's memory worry mostly dissolved, 2026-11-29.** It was expected
@@ -535,12 +535,21 @@ own code in upstream's own environment. Two reasons to want that: a difference
 between two searches driven by a neural model could be the model's, and the
 real expander is the expensive half.
 
-**The port's arm is named and empty.** The page has no tree search yet
-(PLAN.md phase 5), so this judges upstream against itself. That is not a
-placeholder: a search that does not agree with itself cannot be compared to
-anything, and learning that would have meant redesigning the comparison. It
-agrees, so when phase 5 lands the claims are already written and the arm has
-somewhere to plug in.
+**The port's arm landed, and the claims were already written.** Upstream
+against itself came first on purpose: a search that does not agree with itself
+cannot be compared to anything, and learning that would have meant
+redesigning the comparison rather than debugging a port. It agreed, so when
+`modules/mcts` arrived (runs 55 and 56) it plugged into six claims nobody had
+to invent for the occasion — and confirmed all six, twice.
+
+Worth recording about the shape of that arm: it needs **no recorder inside
+upstream's process**, unlike the expansion comparison below it, because
+everything the search's callees told it is in the answer upstream gives back.
+The table kept its own answers, `purchase_price` and the history counts are
+node attributes that survive upstream's serialisation, and canonicalisation is
+derived and then *checked* against upstream's own tree. One fewer conda
+environment, and one fewer place where two implementations could be handed
+different inputs.
 
 **The termination problem, and how it was solved.** Upstream's search is
 bounded by wall clock: `while elapsed < expansion_time and not done`. Two runs

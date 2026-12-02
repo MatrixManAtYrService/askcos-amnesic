@@ -139,10 +139,20 @@ class Jitter:
 
 @dataclasses.dataclass(frozen=True)
 class Call:
-    """One expansion the search asked for, in the order it asked."""
+    """One expansion the search asked for, in the order it asked.
+
+    `answered` is the list verbatim, which makes this table the recorder of
+    its own answers: the port's arm replays exactly what upstream was told,
+    jitter included, rather than asking the table a second time and hoping it
+    is a pure function. It is one — `outcomes` is keyed on the molecule and
+    the rank — but "hoping it is" and "having what it said" are different
+    kinds of evidence, and only the second survives somebody changing the
+    table.
+    """
 
     smiles: str
     results: int
+    answered: tuple[dict[str, Any], ...] = ()
 
 
 def outcomes(
@@ -220,7 +230,7 @@ class _Handler(BaseHTTPRequestHandler):
         smiles = request.get("smiles", "")
         results = outcomes(smiles, self.table, self.jitter)
         with self.lock:
-            self.calls.append(Call(smiles, len(results)))
+            self.calls.append(Call(smiles, len(results), tuple(results)))
         self._json(200, {"status": "SUCCESS", "error": "", "results": results})
 
     def do_GET(self) -> None:  # noqa: N802

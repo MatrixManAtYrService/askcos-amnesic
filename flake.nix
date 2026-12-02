@@ -62,6 +62,10 @@
             inherit pkgs lib;
             modulesWasm = modules.wasm;
           };
+          mctsRun = import ./nix/mcts {
+            inherit pkgs lib;
+            modulesWasm = modules.wasm;
+          };
           duckdb = import ./nix/duckdb { inherit pkgs lib; };
           pricerRun = import ./nix/pricer {
             inherit pkgs lib duckdb;
@@ -70,12 +74,12 @@
         in
         f {
           inherit system pkgs upstream weights chem modules harness browser scscoreRun fastFilterRun
-            expandOneRun duckdb pricerRun;
+            expandOneRun mctsRun duckdb pricerRun;
         });
     in
     {
       packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun
-        , expandOneRun, duckdb, pricerRun, ... }:
+        , expandOneRun, mctsRun, duckdb, pricerRun, ... }:
         upstream.packages // {
           default = upstream.packages.upstream-stack;
 
@@ -101,6 +105,8 @@
           fast-filter-run = fastFilterRun;
           expand-one-run = expandOneRun.run;
           expand-one-smoke = expandOneRun.check;
+          mcts-run = mctsRun.run;
+          mcts-smoke = mctsRun.check;
           pricer-run = pricerRun.run;
           pricer-smoke = pricerRun.check;
           duckdb-wasm-node = duckdb.node;
@@ -121,7 +127,7 @@
           (name: drv: { type = "app"; program = "${drv}/bin/${name}"; })
           (harness.apps // browser.apps));
 
-      checks = forAllSystems ({ harness, modules, pricerRun, expandOneRun, ... }:
+      checks = forAllSystems ({ harness, modules, pricerRun, expandOneRun, mctsRun, ... }:
         harness.checks // {
           modules = modules.native;
           # Builds the runner and runs it over a fixture catalogue.
@@ -129,6 +135,10 @@
           # The same for the expansion runner, over a fixture recording: the
           # one shape two languages have to agree on by hand.
           expand-one-smoke = expandOneRun.check;
+          # And for the tree search's, over the same table the comparison runs
+          # on: the first case's expected answer is the tree upstream itself
+          # produced from it in run 36.
+          mcts-smoke = mctsRun.check;
         });
 
       # The written contract per module, so other tooling can read it.

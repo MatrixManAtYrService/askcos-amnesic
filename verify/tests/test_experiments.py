@@ -325,3 +325,59 @@ def test_the_port_arm_is_given_upstreams_inputs_rather_than_asserting_its_own(
 
     source = inspect.getsource(expand_one.expand_one_matches.script_fn)
     assert "options=held.options" in source and "callees=held.callees" in source
+
+
+# -- the tree search's port arm ----------------------------------------------
+
+
+def test_the_port_arm_replays_a_recording_rather_than_asking_the_table_again(
+    tree_search,
+) -> None:
+    """The port's claim is that it searches the way upstream does over the same
+    answers. An arm that asked the table again would be comparing two tables
+    as well as two searches -- and with the perturbed arm it would be
+    comparing a moved table against an unmoved one, which is a difference in
+    the inputs reported as the search's."""
+    import inspect
+
+    source = inspect.getsource(tree_search.replayed.fn)
+    assert "searches.Ported" in source
+    assert "upstream.request" in source
+    # And the request itself is built where both halves of it are: upstream's
+    # own answer and the table's own answers.
+    recorded = inspect.getsource(tree_search.searched.fn)
+    assert "searches.request_from" in recorded
+    assert "searches.prices_and_history" in recorded
+
+
+def test_the_port_is_checked_against_a_real_upstream_tree_before_the_stack(
+    tree_search,
+) -> None:
+    """The cheapest stage in the flow is the one that compares the port with a
+    tree upstream already produced from this table. It must run before
+    anything is built, and it must refuse rather than report: a port that
+    explores a different graph makes every later number meaningless."""
+    import inspect
+
+    source = inspect.getsource(tree_search.port_replays_the_golden_tree.fn)
+    # Both fixtures, because they exercise different fields: the deep one has
+    # four routes and no prices, the shallow one has prices from upstream's
+    # catalogues. One of them leaves half of `explored` unexercised.
+    assert "tree_fixed_expander.json" in source
+    assert "tree_priced.json" in source
+    assert "raise Broken" in source
+    body = inspect.getsource(tree_search.tree_search_matches.script_fn)
+    assert body.index("port_replays_the_golden_tree(") < body.index("upstream_up(")
+
+
+def test_the_port_arm_is_judged_against_the_recording_it_was_handed(
+    tree_search,
+) -> None:
+    """Against `first`, not `second`: the port replays the first arm's answers,
+    and judging it against the other recording would compare two recordings as
+    well as two implementations."""
+    import inspect
+
+    body = inspect.getsource(tree_search.tree_search_matches.script_fn)
+    assert "replayed(first, commit, \"port\", p)" in body
+    assert "trees.read(first.path), trees.read(port.path)" in body

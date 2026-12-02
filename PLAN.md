@@ -1051,8 +1051,18 @@ remains, and is the one real conversion.
 - Job runner and session-state store.
 - The comparison for this exists already and runs on the box
   (`verify/experiments/tree_search_matches.py`): upstream's MCTS against a
-  fixed expander, so a difference is the search's rather than the model's,
-  and the port's arm plugs into claims that are already written.
+  fixed expander, so a difference is the search's rather than the model's.
+- **`tree_search_mcts` is measured** (runs 55 and 56, 2026-12-02):
+  `modules/mcts` against upstream's own search over the table, once with a
+  buyables list and once against the seeded catalogue, all six claims
+  confirmed both times —
+  the same graph, the same steps, the same questions in the same order, the
+  same four routes, and no score difference at all. The recording needs no
+  recorder inside upstream's process, because everything the search's callees
+  told it is in the answer upstream gives back;
+  `docs/equivalence/tree_search.md` carries the numbers, the five deliberate
+  divergences and the named gaps. The route-level amplification gap is
+  unchanged by it: the table is too small to ask the question.
 - **`expand_one` is measured** (run 54, 2026-12-02): upstream's own
   controller with its six callees recorded, the port replaying them, 2,025
   outcomes over 75 molecules agreeing on precursors, order, properties and
