@@ -1,15 +1,52 @@
 # `expand_one`: one retrosynthetic step
 
-**Headline: nothing is measured yet. The port exists, 35 of its own tests
-pass, and it has never been run against upstream.**
+**Headline: over 75 molecules, upstream's own controller and the port agreed
+on all 2,025 outcomes — the same precursors in the same rank order, the same
+properties attached to each, the same retro ranks, and no computed score
+further apart than 4.4e-16 relative.**
 
-That comes first because the rest of this page is detailed enough to read
-like a result. It is not one. What is here is the port, the seam the
-comparison will use, and — the reason to write the page before the
-measurement — the places where the port is **deliberately not** upstream.
-Those decisions were made while reading upstream's Python, and a decision
-that is not written down at the time becomes a bug somebody finds later and
-mistakes for an accident.
+Four claims, each failing separately, measured over
+`corpus/template_relevance.txt` with `bkms_metabolic`:
+
+| | What it says | Status |
+|---|---|---|
+| `precursors` | every molecule kept the same precursor sets, in the same rank order, so a search would expand the same things in the same order | ✅ run 54, 2,025 outcomes |
+| `properties` | every surviving outcome carries the same plausibility, scscore, rms_molwt, ring count and per-fragment prices | ✅ run 54 |
+| `ranks` | every outcome's contributors brought the same retro ranks, ties shared the same way | ✅ run 54 |
+| `scores` | no computed score moved by more than 1e-9 **relative** | ✅ run 54, 4,050 compared, worst 1.09e-11 (4.36e-16 relative) |
+
+The tolerance is relative because the relevance heuristic divides a shape
+penalty by a model score, so its values span about -0.001 to -5e4 and one
+absolute tolerance would be meaningless at one end or the other. `properties`
+and `ranks` carry no tolerance at all: those numbers are *replayed*, not
+recomputed, so anything but an exact match is bookkeeping.
+
+**Run 54, the numbers behind the claims.** 76 molecules in the corpus, 75
+compared, 1 skipped by construction (the atom-mapped one, under "What is not
+covered"); 2,025 outcomes on each side; 15 dead ends, agreed on by both arms;
+0 refusals, 0 holes in the recording, 0
+filter outages. Both arms ran against the same recording, which the
+comparison checks before it claims anything: callee digest `d8e9357650d44252`
+on both sides. The port also reports 2,359 precursors dropped below the
+0.75 threshold — reported, never claimed, since upstream keeps no count of
+its own to compare it with. 94 minutes, most of it upstream recording.
+
+**What the instrument caught on the way there.** Run 52, the first real run,
+refuted `properties`: 30 of 72 outcomes came back with a plausibility or an
+scscore one bit from what the recording held. That was a genuine port bug —
+`serde_json` without the `float_roundtrip` feature is allowed to be up to 1
+ULP off when parsing, and every recorded number crosses JSON twice. It is
+exactly the kind of difference the replay seam exists to make visible: no
+model answered twice, so there was nowhere for it to hide. Fixed by declaring
+`serde_json` once in `[workspace.dependencies]` with the feature on, and
+guarded three ways — a crate test, a case in the build-time fixture that
+covers the wasm bridge and the runner, and the `properties` lens itself.
+
+The rest of this page is the port, the seam, and — the reason it was written
+before the measurement — the places where the port is **deliberately not**
+upstream. Those decisions were made while reading upstream's Python, and a
+decision that is not written down at the time becomes a bug somebody finds
+later and mistakes for an accident.
 
 ## What replaces what
 
@@ -150,9 +187,10 @@ each pinned by a test:
 | Pricing happens **after** the threshold, cached per call | So an implausible precursor is never priced, and two outcomes sharing a fragment price it once. Reordering it would change how many times a callee is asked, which is itself compared |
 | A buyable fragment is never measured | The shape numbers are read *inside* `_get_relevance`, after the `if ppg:` branch has already returned. Computing them eagerly would agree on every value and ask the chemistry module a different number of times |
 
-## How the comparison will work
+## How the comparison works
 
-`modules/expand_one/src/recorded.rs`, built and tested, not yet driven:
+`verify/experiments/expand_one_matches.py`, over
+`modules/expand_one/src/recorded.rs`:
 
 upstream runs the expansion; what each of its six callees answered is
 **recorded**; the port replays exactly those answers. A difference is then
@@ -187,7 +225,16 @@ The runner is `nix run .#expand-one-run -- requests.jsonl answers.jsonl`:
 one JSON request per line, one answer per line, no chemistry module and no
 weights, because everything the port would have asked for is in the request.
 
-### What has to exist before the recording can be made
+The experiment's first stage is the comparison checking *itself* against five
+fixtures, before any fermenter work: a recording compared with itself must
+confirm; a copy with two outcomes swapped must refute `precursors`; a copy
+with one plausibility moved must refute `properties` while leaving
+`precursors` confirmed; an arm with a hole must come back undecided; and a
+corpus of nothing but dead ends must be refused rather than confirmed. An
+instrument that cannot fail cannot confirm, and that stage is where it is
+shown to fail.
+
+### What the recording is made of
 
 Reading `expand_one_controller.py` for the call sites turned up a split that
 decides how much work the comparison is. Four of the six callees are HTTP,
@@ -204,8 +251,7 @@ thing:
 The other two are **not services**. `canonicalize_smiles`,
 `rms_molecular_weight`, `number_of_rings` and the three shape numbers are
 RDKit calls the controller makes in its own process (`descriptors_util.py`).
-Two consequences, and they are the next pieces of work rather than
-difficulties:
+Two consequences:
 
 1. **The chemistry module now exposes them** — done 2026-12-01, and it was the
    smaller half. `rmsMolwt`, `numRings` and `shape` are on the surface in
@@ -213,8 +259,9 @@ difficulties:
    signed boolean subtraction that makes benzene score zero for ring bonds,
    and `FindMolChiralCenters`' assigned-centres-only default. Pinned by
    `nix/chem/test.mjs` at both RDKit pins, written up in
-   [chemistry.md](chemistry.md), and **not yet compared against upstream**:
-   that comparison is part of this page's experiment, not of chemistry's.
+   [chemistry.md](chemistry.md), and **not compared against upstream by this
+   page's experiment** — see the last item under "What is not covered" for
+   why the replay seam puts them out of its reach.
 
    One decision worth recording: the surface mirrors upstream's *function*
    boundary (`rms_molecular_weight`), not RDKit's (`ExactMolWt`). So the
@@ -227,8 +274,9 @@ difficulties:
    process**, not a gateway call. The alternative is to record what *our*
    chemistry module says, which would make a difference here either
    orchestration or chemistry — and chemistry is a verified component, so
-   that is a defensible scope rather than a hole. It is a weaker claim and
-   the page will say which one was made.
+   that is a defensible scope rather than a hole. The recorder takes the
+   first of those: it computes them in upstream's own process, in upstream's
+   own RDKit, and the port replays them.
 
 ### What the recorder has to patch, read off the controller
 
@@ -258,11 +306,8 @@ that string, not that upstream's child process asked about that string.
 
 ## What is not covered
 
-Everything, so far. Specifically:
+The orchestration is measured. These are not:
 
-- **The comparison itself.** No experiment exists; `verify/experiments/`
-  has no `expand_one_matches.py`. Until it does, no number from this
-  component belongs in the README table and its row stays ☐.
 - **`attribute_filter`**, `threshold` and `top_k` on `RetroBackendOption`.
   MCTS defaults the first to `[]` and the other two are retrosim's; the crate
   does not model any of them, so the recording key does not distinguish two
@@ -290,3 +335,16 @@ Everything, so far. Specifically:
   repository has verified. The verified set is `bkms_metabolic`; see PLAN's
   near-term target for why that is a licensing question as much as a
   verification one.
+- **The chemistry the recording stands in for.** `canonicalize_smiles`,
+  `rms_molecular_weight`, `number_of_rings` and the three shape numbers are
+  *replayed* from upstream's RDKit, so the port's own `rmsMolwt`, `numRings`
+  and `shape` are never called during the comparison and their agreement with
+  upstream is not what run 54 measured. That is the price of the seam, and it
+  is the right price: it buys a claim about the orchestration with nothing
+  else mixed in. The chemistry module's own page carries its own claim, and
+  the two together are weaker than one run that compared both at once —
+  written here so nobody reads this page's headline as covering more than it
+  does.
+- **An unreadable outcome string.** Upstream raises where the port drops the
+  precursor and carries on. Such a molecule is recorded as a refusal and
+  excluded from every claim above; none occurred in run 54.

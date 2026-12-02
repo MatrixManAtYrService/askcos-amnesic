@@ -3,7 +3,7 @@
 //
 // usage: node check.mjs <module dir> <runner dir>
 //
-// What the crate's own 35 tests cannot reach is exactly what this covers: the
+// What the crate's own tests cannot reach is exactly what this covers: the
 // wasm bridge (`expandRecorded`), the runner's line-at-a-time reading, and the
 // JSON shape the Python recorder writes — the format, not the arithmetic. It
 // is also the pre-flight the pricer taught this repository to want: a failure

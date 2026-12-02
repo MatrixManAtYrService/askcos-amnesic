@@ -1053,6 +1053,13 @@ remains, and is the one real conversion.
   (`verify/experiments/tree_search_matches.py`): upstream's MCTS against a
   fixed expander, so a difference is the search's rather than the model's,
   and the port's arm plugs into claims that are already written.
+- **`expand_one` is measured** (run 54, 2026-12-02): upstream's own
+  controller with its six callees recorded, the port replaying them, 2,025
+  outcomes over 75 molecules agreeing on precursors, order, properties and
+  ranks, with scores within 4.4e-16 relative. Same replay seam as the search
+  above it. `docs/equivalence/expand_one.md` carries the numbers and the
+  named gaps; item 11 below is the one that excludes molecules by
+  construction.
 - Exit: a full tree search runs in a tab with no network after page load, and
   `tree_search_matches` confirms it against upstream over the same corpus.
 

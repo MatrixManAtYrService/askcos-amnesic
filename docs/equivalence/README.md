@@ -16,7 +16,7 @@ and says what was not checked.
 | [retro_template_relevance.md](retro_template_relevance.md) | the one-step retro model | same answers 76/76, scores within 1e-4, 1 template set aside |
 | [scscore.md](scscore.md) | synthetic complexity | within 5.2e-7 of the service, 76/76; upstream differs from itself by 4.3e-7 |
 | [fast_filter.md](fast_filter.md) | the plausibility filter | the same keep-or-discard decision 287/287; scores within 3.9e-6 |
-| [expand_one.md](expand_one.md) | one retrosynthetic step: the orchestration around the models | the port and its verification seam exist; **nothing measured yet**, and the three deliberate divergences are recorded |
+| [expand_one.md](expand_one.md) | one retrosynthetic step: the orchestration around the models | 2,025 outcomes over 75 molecules, the same precursors in the same rank order with the same properties and ranks; scores within 4.4e-16 relative, over a recording of upstream's own callees |
 | [pricer.md](pricer.md) | the price lookup that ends a search | a headless browser tab agrees with the running service, 250/250 decisions and 200/200 prices exactly, over a 5.42 MB Parquet it downloaded over HTTP and counted 739,719 rows in — the same rows the collection holds |
 
 ## What a page has to say

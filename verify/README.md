@@ -263,6 +263,54 @@ from a fault found in this repository's own instruments:
 `docs/equivalence/scscore.md` and `docs/equivalence/fast_filter.md` carry the
 numbers and what was set aside.
 
+## One expansion, replayed
+
+```
+nix run ./verify# -- experiment run askcos verify/experiments/expand_one_matches.py
+```
+
+`expand_one` is not arithmetic, it is **orchestration**: canonicalise, ask
+each retro backend, dedup against two ban lists, filter on plausibility,
+price every fragment, score, rerank, renumber. So this experiment is built
+the other way around from the two above. Upstream runs the expansion with its
+six callees patched to record what they answered, and the port replays
+exactly those answers. Every number is then an *input* on both sides, and a
+difference is the reshaping with nowhere else to hide.
+
+The alternative — letting the port call the models itself — would leave every
+difference free to be a model answering twice inside its own tolerance. The
+retro model's claim is "within 1e-4", and 1e-4 on a model score is enough to
+reorder two adjacent precursors and renumber every rank below them. Same seam
+as the tree-search experiment above, one level down.
+
+Four things worth knowing before reading a run of it:
+
+- **A hole in the recording is not a finding.** Upstream's own clients
+  swallow their failures — the pricer answers `0.0` for a connection error
+  exactly as for a catalogue miss — so a recording that is merely *short*
+  would look like a service answering neutrally. The port instead refuses the
+  request and names what it asked for and did not find; those molecules are
+  reported and excluded from every claim.
+- **Both arms must be on the same recording.** The comparison hashes the
+  callees file and refuses to claim anything if the two digests differ, along
+  with two other vacuities: nothing both arms answered usably, and a corpus
+  of nothing but dead ends.
+- **The tolerance is relative.** The relevance heuristic divides a shape
+  penalty by a model score, so its values span about -0.001 to -5e4. The
+  replayed numbers carry no tolerance at all.
+- **The port's arm is debugged locally, not inside a run.** `nix build
+  .#checks.<system>.expand-one-smoke` writes the fixture recording, runs the
+  real runner and checks the answers in seconds. It is also where the
+  recording format is written down for both languages — `nix/expand_one/
+  fixture.mjs` is read by the check and matched, field for field, by
+  `nix/golden/record_expand_one.py` and `modules/expand_one/src/recorded.rs`.
+
+That last one earned itself immediately. Run 52 refuted `properties` on 30 of
+72 outcomes, all of them one bit out, in numbers neither arm computes: a
+genuine port bug, `serde_json` parsing floats without `float_roundtrip`.
+Reproducing it took seconds locally once the lens had pointed at it.
+`docs/equivalence/expand_one.md` carries the numbers and the gaps.
+
 ## The data, and why a fermenter can be deleted
 
 ```
