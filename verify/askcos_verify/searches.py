@@ -54,6 +54,55 @@ UPSTREAM_DEFAULTS: dict[str, Any] = {
     "validate_paths": True,
 }
 
+#: The same, for the Retro* planner. Two differences, both upstream's:
+#: `exploration_weight` is in its `BuildTreeOptions` and its controller never
+#: reads it, so the port does not accept one; and `use_value_network` is
+#: `False`, which is what makes `number_of_rings` the value function on the
+#: reference path. A request with it true is refused by the port — the network
+#: is its own component, with its own weights.
+RETRO_STAR_DEFAULTS: dict[str, Any] = {
+    "return_first": False,
+    "max_trees": 500,
+    "max_paths": 200,
+    "termination_logic": {"and": ["buyable"]},
+    "sorting_metric": "plausibility",
+    "validate_paths": True,
+    "use_value_network": False,
+}
+
+
+def through_the_gateway_cache(asked: list[str]) -> list[str]:
+    """What the expander witnesses when a planner asks through the gateway.
+
+    The gateway memoises expand-one answers: `utils/cache.py` keys them on the
+    JSON of the request and drops the database only when the gateway starts,
+    and the wrapper consults it before forwarding
+    (`wrappers/tree_search/expand_one.py::call_raw`). Within one search the
+    options never change, so two asks about one chemical are one request and
+    the second is answered from Mongo — the expander never sees it.
+
+    The port has no gateway in front of it, so its list is what the *planner*
+    asked. Applying the gateway's own rule here, on the comparison's side
+    where the gateway is, makes both arms record the same thing: what the
+    expander witnessed, in the order it first witnessed each molecule.
+
+    **Found by measurement, not by reading.** Run 57 compared upstream's
+    Retro* against the port and refuted `asked`: five asks from the port
+    against three from upstream, for trees that agreed on everything else and
+    on the iteration count. Deduplicating the port's five gives upstream's
+    three exactly. MCTS never noticed because it keys a node on the SMILES and
+    so never asks twice — for that planner this function is the identity.
+
+    What it costs is the "how often" half of the `Asked` lens, which is why
+    `trees.Counts` claims the iteration count: every iteration of either
+    planner's loop is exactly one `expand_one` call.
+    """
+    seen: list[str] = []
+    for smiles in asked:
+        if smiles not in seen:
+            seen.append(smiles)
+    return seen
+
 
 class Short(RuntimeError):
     """The port could not be given what it needs, or answered that it was not."""
@@ -180,6 +229,90 @@ def request_from(
     }
 
 
+def retro_star_request_from(
+    recording: trees.Recording,
+    calls: list[Any],
+    *,
+    node_prices: dict[str, float],
+    node_history: dict[str, dict[str, int]],
+    canonical: dict[str, str | None],
+    rings: dict[str, int],
+) -> dict[str, Any]:
+    """The Retro* port's `Request`, built from upstream's own answer.
+
+    Two things the MCTS request does not carry, and both are inputs this
+    planner has and that one does not:
+
+    - **`rings`**, upstream's default value function. It initialises every
+      chemical's reaction number, so it is an input to every cost in the tree
+      — and it is the one input that cannot be read back out of upstream's
+      answer, because `Vm` is not in `PATH_KEY_DICT`. It comes from
+      `nix/golden/record_rings.py`, asked of the planner's own module.
+    - **`canonical`** as a recording rather than a checked identity. MCTS's
+      `canonicalize_smiles` returns `""` for what RDKit cannot read and its
+      caller skips the precursor; this planner's raises. So a `null` here is
+      a real answer that the port must refuse on, which is not something a
+      derived identity can express.
+
+    Every chemical is priced and looked up once per *occurrence* here rather
+    than once per chemical, because Retro* makes a fresh node each time. The
+    recording is still keyed by SMILES: the answers do not depend on which
+    occurrence asked.
+    """
+    expansions = expansions_from(calls)
+    chemicals = sorted(
+        {node.smiles for node in recording.nodes if ">>" not in node.smiles}
+        | {recording.target}
+    )
+    price = {}
+    history = {}
+    for smiles in chemicals:
+        if "." in smiles:
+            continue
+        price[smiles] = {"ppg": node_prices.get(smiles, 0.0), "properties": None}
+        seen = node_history.get(smiles, {})
+        history[smiles] = {
+            "as_reactant": int(seen.get("as_reactant", 0)),
+            "as_product": int(seen.get("as_product", 0)),
+        }
+    options = recording.options
+    return {
+        "target": recording.target,
+        "options": {
+            "max_iterations": options.max_iterations,
+            "max_depth": options.max_depth,
+            "max_branching": options.max_branching,
+            "custom_buyables": list(options.custom_buyables),
+            **RETRO_STAR_DEFAULTS,
+        },
+        "recording": {
+            "expansions": expansions,
+            "canonical": dict(canonical),
+            "price": price,
+            "historian": history,
+            "scscore": {},
+            "rings": dict(rings),
+        },
+    }
+
+
+def molecules_of(table: dict[str, list[list[str]]], target: str) -> tuple[str, ...]:
+    """Every string the planner will canonicalise or count rings for.
+
+    The table's products and precursors, the joined outcomes it will
+    canonicalise as whole strings, and the target. Sorted and returned as a
+    tuple so a stage keyed on it is keyed on the content, which is run 42's
+    rule about corpora.
+    """
+    wanted: set[str] = {target}
+    for product, routes in table.items():
+        wanted.add(product)
+        for route in routes:
+            wanted.add(".".join(route))
+            wanted.update(route)
+    return tuple(sorted(wanted))
+
+
 def prices_and_history(result: dict[str, Any]) -> tuple[dict[str, float], dict[str, dict[str, int]]]:
     """What the pricer and the historian told upstream, off its own answer."""
     nodes = result["uds"]["node_dict"]
@@ -218,6 +351,11 @@ class Ported:
     name: str = "port"
     #: Where the request and the answer are kept, for a person reading a run.
     label: str = "mcts"
+    #: Which runner to hand the request to: `mcts-run` or `retro-star-run`.
+    #: Data rather than a subclass, because the two differ in nothing else —
+    #: the planners answer in the same shape, which is what lets one reader
+    #: serve both.
+    runner: str = "mcts-run"
 
     def search(self, target: str, options: trees.Options) -> trees.Recording:
         if self.request["target"] != target:
@@ -241,8 +379,17 @@ class Ported:
             arm=self.name,
             target=target,
             options=options,
-            expansions=list(answered.get("asked", [])),
+            # What the expander would have witnessed, not what the planner
+            # asked: the gateway sits between them for upstream and not for
+            # the port. See `through_the_gateway_cache`.
+            expansions=through_the_gateway_cache(list(answered.get("asked", []))),
         )
+
+    def asked(self) -> list[str]:
+        """What the planner itself asked, before the gateway's cache. Reported
+        by a run so that the difference between the two is visible rather than
+        quietly removed."""
+        return list(self.answer().get("asked", []))
 
     def answer(self) -> dict[str, Any]:
         """Run the port once and read its one answer."""
@@ -251,7 +398,14 @@ class Ported:
         answers = self.work / f"{self.label}.answer.jsonl"
         requests.write_text(json.dumps(self.request) + "\n")
         run = subprocess.run(  # noqa: S603 (a nix app, with paths we built)
-            ["nix", "run", f"{self.repo}#mcts-run", "--", str(requests), str(answers)],
+            [
+                "nix",
+                "run",
+                f"{self.repo}#{self.runner}",
+                "--",
+                str(requests),
+                str(answers),
+            ],
             capture_output=True,
             text=True,
             timeout=3600,

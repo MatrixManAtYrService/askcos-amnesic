@@ -28,6 +28,7 @@ let
     "scscore"
     "tree_search_expand_one"
     "tree_search_mcts"
+    "tree_search_retro_star"
   ];
 
   # A config for the gateway that enables only the working set. It is added
@@ -246,6 +247,20 @@ in
     pip = [ corePip ];
     env.GATEWAY_URL = gatewayUrl;
     start = "python mcts_server.py";
+  };
+
+  # The other planner. Its Dockerfile pins the same environment as mcts's,
+  # package for package, so this costs no new conda resolution — and
+  # `upstream-python-retro_star` then answers `number_of_rings` and
+  # `canonicalize_smiles` from the planner's own module, which is where its
+  # default value function lives.
+  retro_star = {
+    src = inputs.retro-star;
+    port = 9321;
+    conda = coreConda;
+    pip = [ corePip ];
+    env.GATEWAY_URL = gatewayUrl;
+    start = "python retro_star_server.py";
   };
 
   gateway = {

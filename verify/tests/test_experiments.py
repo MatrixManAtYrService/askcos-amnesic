@@ -381,3 +381,54 @@ def test_the_port_arm_is_judged_against_the_recording_it_was_handed(
     body = inspect.getsource(tree_search.tree_search_matches.script_fn)
     assert "replayed(first, commit, \"port\", p)" in body
     assert "trees.read(first.path), trees.read(port.path)" in body
+
+
+# -- the Retro* flow ----------------------------------------------------------
+
+
+@pytest.fixture
+def retro_star():
+    return load("retro_star_matches")
+
+
+def test_the_retro_star_flow_starts_the_other_planner(retro_star) -> None:
+    """`retro_star`, not `mcts`: they are two upstream modules on two ports,
+    and a flow that started the wrong one would compare the port against the
+    planner it is not a port of."""
+    assert retro_star.Params().modules == "mongo,gateway,retro_star"
+    import inspect
+
+    source = inspect.getsource(retro_star._ask_retro_star)
+    assert "/api/tree-search/retro-star/call-sync-without-token" in source
+
+
+def test_the_retro_star_flow_records_the_value_function(retro_star) -> None:
+    """`Vm` is not in upstream's `PATH_KEY_DICT`, so the ring counts are the
+    one input to this planner that cannot be read back out of what it
+    answered. They have to be recorded from upstream's own module."""
+    import inspect
+
+    source = inspect.getsource(retro_star.recorded_rings.fn)
+    assert "nix/golden/record_rings.py" in source
+    assert "upstream-python-retro_star" in source
+    # And keyed on the molecules themselves, not on a path: run 42's rule.
+    parameters = inspect.signature(retro_star.recorded_rings.fn).parameters
+    assert parameters["molecules"].annotation == "tuple[str, ...]"
+    assert not [p for p in parameters if p.endswith("_path")]
+
+
+def test_the_retro_star_port_arm_uses_its_own_runner(retro_star) -> None:
+    import inspect
+
+    source = inspect.getsource(retro_star.replayed.fn)
+    assert 'runner="retro-star-run"' in source
+    assert "searches.retro_star_request_from" in inspect.getsource(retro_star.searched.fn)
+
+
+def test_the_retro_star_flow_leaves_the_value_network_off(retro_star) -> None:
+    """Upstream's default, and the port refuses the option rather than
+    standing `number_of_rings` in for the network."""
+    import inspect
+
+    source = inspect.getsource(retro_star._request)
+    assert '"use_value_network": False' in source

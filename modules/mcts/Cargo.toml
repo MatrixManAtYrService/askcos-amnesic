@@ -9,6 +9,9 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+# Upstream ships `utils.py` twice, once per search repo. The port keeps one
+# copy, in a crate both searches depend on; see that crate's docs.
+search_graph = { path = "../search_graph" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

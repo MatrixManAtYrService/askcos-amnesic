@@ -1,0 +1,13 @@
+[package]
+name = "search_graph"
+description = "The graph two retrosynthetic searches share, and the routes read off it: ASKCOS's tree_search utils.py"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

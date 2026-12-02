@@ -18,6 +18,7 @@ and says what was not checked.
 | [fast_filter.md](fast_filter.md) | the plausibility filter | the same keep-or-discard decision 287/287; scores within 3.9e-6 |
 | [expand_one.md](expand_one.md) | one retrosynthetic step: the orchestration around the models | 2,025 outcomes over 75 molecules, the same precursors in the same rank order with the same properties and ranks; scores within 4.4e-16 relative, over a recording of upstream's own callees |
 | [tree_search.md](tree_search.md) | the MCTS tree builder: selection, termination, route enumeration | the same graph, the same steps, the same routes and no score difference at all — over a buyables list and over the seeded catalogue, both arms on one recording of upstream's own callees |
+| [retro_star.md](retro_star.md) | the Retro* planner: costs, the frontier, per-occurrence nodes | the same graph, steps, questions and four routes as upstream's own planner, with no score difference at all; the value network is refused, not stood in for |
 | [pricer.md](pricer.md) | the price lookup that ends a search | a headless browser tab agrees with the running service, 250/250 decisions and 200/200 prices exactly, over a 5.42 MB Parquet it downloaded over HTTP and counted 739,719 rows in — the same rows the collection holds |
 
 ## What a page has to say

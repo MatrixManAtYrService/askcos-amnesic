@@ -247,3 +247,148 @@ def test_the_port_s_answer_becomes_a_recording_the_same_reader_built(
 def test_the_request_is_json_a_runner_can_hand_over(golden: trees.Recording) -> None:
     text = json.dumps(request_for(golden))
     assert json.loads(text)["target"] == golden.target
+
+
+# -- the Retro* planner's request --------------------------------------------
+
+
+def retro_request_for(recording: trees.Recording) -> dict:
+    prices = {
+        node.smiles: (node.ppg or 0.0) for node in recording.nodes if ">>" not in node.smiles
+    }
+    history = {smiles: {"as_reactant": 0, "as_product": 0} for smiles in prices}
+    molecules = searches.molecules_of(expander.TABLE, recording.target)
+    return searches.retro_star_request_from(
+        recording,
+        table_calls(list(expander.TABLE)),
+        node_prices=prices,
+        node_history=history,
+        canonical={smiles: smiles for smiles in molecules},
+        rings={smiles: 1 for smiles in molecules if "." not in smiles},
+    )
+
+
+def test_the_retro_star_request_carries_a_ring_count_for_every_chemical(
+    golden: trees.Recording,
+) -> None:
+    """`number_of_rings` is upstream's default value function, it is asked for
+    once per occurrence of a chemical, and it initialises that chemical's
+    reaction number — so a recording short of one would come back
+    `incomplete` and the run would be wasted."""
+    request = retro_request_for(golden)
+    chemicals = {node.smiles for node in golden.nodes if ">>" not in node.smiles}
+    assert chemicals <= set(request["recording"]["rings"])
+
+
+def test_the_retro_star_request_does_not_offer_an_exploration_weight(
+    golden: trees.Recording,
+) -> None:
+    """It is in upstream's `BuildTreeOptions` for this planner and its
+    controller never reads it: MCTS's knob, left in a shared options model.
+    Accepting one would be accepting an input that decides nothing, which is
+    how a comparison comes to look better posed than it is."""
+    request = retro_request_for(golden)
+    assert "exploration_weight" not in request["options"]
+    assert request["options"]["use_value_network"] is False
+
+
+def test_the_retro_star_request_records_canonicalisation_rather_than_deriving_it(
+    golden: trees.Recording,
+) -> None:
+    """MCTS's `canonicalize_smiles` returns `""` for what RDKit cannot read and
+    its caller skips the precursor, so that comparison can *derive* the
+    identity and check it. This planner's raises, so a `null` is a real answer
+    the port has to refuse on — and a derived identity cannot express one."""
+    request = retro_request_for(golden)
+    # The joined outcomes are canonicalised as whole strings, not just the
+    # fragments: upstream canonicalises the outcome and then splits it.
+    assert f"{'CC(=O)O'}.{'O=C(O)c1ccccc1O'}" in request["recording"]["canonical"]
+
+
+def test_the_molecules_a_ring_recording_needs_cover_the_table(
+    golden: trees.Recording,
+) -> None:
+    molecules = searches.molecules_of(expander.TABLE, golden.target)
+    # Every product, every precursor, every joined outcome, and the target.
+    assert golden.target in molecules
+    assert "c1ccccc1" in molecules
+    assert "CC(=O)O.O=C(O)c1ccccc1O" in molecules
+    # Sorted and duplicate-free, so a stage keyed on it is keyed on content.
+    assert list(molecules) == sorted(set(molecules))
+
+
+def test_the_two_planners_requests_are_told_apart_by_their_runner(
+    golden: trees.Recording,
+) -> None:
+    """One `Ported`, two runners, because the planners answer in the same
+    shape and differ in nothing this class does."""
+    mcts = searches.Ported(
+        request=request_for(golden), work=Path("/tmp"), repo=Path("/tmp")  # noqa: S108
+    )
+    retro = searches.Ported(
+        request=retro_request_for(golden),
+        work=Path("/tmp"),  # noqa: S108
+        repo=Path("/tmp"),  # noqa: S108
+        runner="retro-star-run",
+    )
+    assert mcts.runner == "mcts-run"
+    assert retro.runner == "retro-star-run"
+
+
+# -- the gateway's cache, which both arms have to be measured through --------
+
+
+def test_a_repeated_ask_is_one_request_as_far_as_the_expander_is_concerned() -> None:
+    """Run 57's finding. The gateway memoises expand-one answers, so a planner
+    that asks about one chemical twice has its second request answered from
+    Mongo and the expander never sees it. The port has no gateway in front of
+    it, so without this the two arms record different things."""
+    asked = ["A", "B", "C", "B", "C"]
+    assert searches.through_the_gateway_cache(asked) == ["A", "B", "C"]
+
+
+def test_the_cache_rule_is_the_identity_for_a_planner_that_never_repeats() -> None:
+    """Which is why MCTS never noticed: it keys a node on the SMILES, so it
+    asks about each chemical once and the rule changes nothing."""
+    asked = ["A", "B", "C"]
+    assert searches.through_the_gateway_cache(asked) == asked
+
+
+def test_the_cache_rule_keeps_the_order_the_expander_first_saw() -> None:
+    """Order is part of the claim — `Asked` is compared per molecule, but a
+    reader of a run reads the list — and the gateway forwards a molecule the
+    first time it is asked about, not the last."""
+    assert searches.through_the_gateway_cache(["B", "A", "B"]) == ["B", "A"]
+
+
+def test_the_port_arm_records_what_the_expander_would_have_witnessed(
+    golden: trees.Recording, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = {
+        "uds": {"node_dict": {}, "graph": [], "uuid2smiles": {}, "pathways": []},
+        "stats": {
+            "total_iterations": 5,
+            "total_chemicals": 0,
+            "total_reactions": 0,
+            "total_templates": 0,
+            "total_paths": 0,
+        },
+    }
+    port = searches.Ported(
+        request=retro_request_for(golden), work=Path("/tmp"), repo=Path("/tmp")  # noqa: S108
+    )
+    monkeypatch.setattr(
+        type(port),
+        "answer",
+        lambda _self: {
+            "outcome": "searched",
+            "payload": payload,
+            # What the planner asked: five, with two repeats.
+            "asked": ["A", "B", "C", "B", "C"],
+        },
+    )
+    replayed = port.search(golden.target, golden.options)
+    assert replayed.expansions == ["A", "B", "C"]
+    # And the iteration count is untouched, because that is the number the
+    # cache cannot hide: every iteration is one `expand_one` call.
+    assert replayed.stats.iterations == 5

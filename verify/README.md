@@ -215,13 +215,16 @@ for a trivial reason, which is also why the tab will need a deterministic
 budget of its own — see PLAN's phase 6.
 
 **What the port's arm measured.** All six claims confirmed, twice, against
-freshly recorded upstream searches:
+freshly recorded upstream searches. (Runs 55 and 56 measured the same two
+cases before `asked` was narrowed and `totals` strengthened — see the other
+planner's section below — and were re-run as 59 and 60 rather than left
+standing under the weaker lens. The numbers did not move.)
 
-- **run 55**, the deep case (`--param buyables=leaves --param profile=bkms_unpriced`):
+- **run 59**, the deep case (`--param buyables=leaves --param profile=bkms_unpriced`):
   3 iterations, 8 chemicals, 5 reactions, 13 edges, 4 routes, the three
   expansions asked for in the same order, `tree-scores` 10 compared with a
   worst difference of exactly 0. `terminated_by: list`, every price zero.
-- **run 56**, over the catalogue (`--param profile=bkms`, nothing named): 1
+- **run 60**, over the catalogue (`--param profile=bkms`, nothing named): 1
   iteration, 4 chemicals, 2 reactions, 2 routes, 1 expansion,
   `terminated_by: catalogue` and 3 chemicals priced — the only one of the two
   that compares a **price** on the `explored` lens, since the deep case's are
@@ -275,6 +278,81 @@ version is now impossible — `compare._same` refuses to decide a lens that
 saw nothing on either side — and the general defence is to state the bound a
 claim was computed under, which is why `bound` and `terminated_by` are in
 every recording.
+
+## The other planner, over the same table
+
+```
+nix run ./verify# -- experiment run askcos verify/experiments/retro_star_matches.py
+```
+
+`tree_search_retro_star` against `modules/retro_star`, with the same table,
+the same lenses and the same refusals as the MCTS flow above — because the two
+planners answer in the same shape and `askcos_verify.trees` reads both. What
+differs is everything about how they get there: MCTS walks down from the
+target by upper confidence bound, while Retro* keeps a cost per node and
+always expands the cheapest unexpanded chemical anywhere in the tree.
+
+Two differences change what the flow has to do:
+
+- **the value function is an input to every cost.** `use_value_network` is
+  false by default, so the function is `number_of_rings`, and a ring count
+  initialises a chemical's reaction number — which is part of its parent
+  reaction's, which decides what gets expanded next. `Vm` is *not* in
+  upstream's `PATH_KEY_DICT`, so it is the one input to this planner that
+  cannot be read back out of what it answered: `nix/golden/record_rings.py`
+  asks the planner's own module, in upstream's own environment, and the port
+  replays the answer. That is the only recorder in either search flow.
+- **every occurrence of a chemical is its own node.** MCTS keys a node on the
+  SMILES, so a chemical reached twice is one node; this planner suffixes
+  repeats `_1`, `_2` … and collapses them back only when the routes are read
+  off. So it asks the expander about the same molecule more than once.
+
+That second one is what found the bug in this harness, and it is worth
+reading in full because the finding was the instrument's rather than the
+port's.
+
+### What the gateway's cache hides, found by run 57
+
+Run 57 confirmed five claims and refuted `asked`: the port asked about
+salicylic acid and phenol twice each, upstream once. Three facts settled what
+that was.
+
+- Both arms reported **5 iterations**, and every iteration of either planner's
+  loop is exactly one `expand_one` call — so upstream's planner asked five
+  times too.
+- The trees agreed on every other lens, which requires the planner to have
+  received five answers.
+- Deduplicating the port's five asks gives upstream's three, exactly.
+
+The gateway memoises expand-one answers (`utils/cache.py`, keyed on the
+request, dropped only when the gateway restarts), so upstream's repeat
+requests never reached the table. The port has no gateway in front of it, so
+`asked` was comparing the planner's asks against what survived a cache. MCTS
+never noticed: it asks about each chemical once, so for it the two are the
+same list.
+
+Two changes followed, **neither of them to the port**:
+
+- `searches.through_the_gateway_cache` applies the gateway's own rule on this
+  side, where the gateway is, so both arms record what the *expander
+  witnessed*. For MCTS it is the identity.
+- that leaves "how often the planner asked" uncompared, so `trees.Counts`
+  carries the iteration count and `totals` claims it. Without that, a port
+  that ran a different number of expansions and reached the same molecules
+  would pass.
+
+Giving the port a cache would have made the lens agree and was the wrong
+answer: the cache is the gateway's, not the planner's, and fitting a port to
+an instrument is how a comparison stops measuring anything. The MCTS runs were
+re-measured under the stronger lens rather than left standing under the
+weaker one.
+
+**What it has measured.** Run 58, the deep case: all six claims confirmed —
+5 iterations, 8 chemicals, 5 reactions, 13 edges, 4 routes, 3 expansions
+witnessed, and `tree-scores` 10 compared with a worst difference of exactly 0.
+Eleven molecules' ring counts and canonical forms recorded from the planner's
+own module, none unreadable. `docs/equivalence/retro_star.md` carries the
+divergences and the gaps.
 
 ## The two leaf models the search calls
 

@@ -326,6 +326,18 @@ class Counts:
     reactions: int
     templates: int
     paths: int
+    #: How many expansion iterations the search ran.
+    #:
+    #: Here rather than only in the reported statistics because of what run 57
+    #: found: the gateway memoises expand-one answers, so a planner that asks
+    #: about one chemical twice has its second request answered from Mongo and
+    #: the expander never sees it. `Asked` therefore compares what the
+    #: *expander witnessed*, which is a weaker thing than what the planner
+    #: asked — and this is the number that is not weaker, because every
+    #: iteration of either planner's loop is exactly one `expand_one` call.
+    #: Without it, a port that performed a different number of expansions and
+    #: reached the same molecules would pass.
+    iterations: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -382,7 +394,22 @@ class Asked(_OnRecording, Lens[NodeKey, int]):
     Not a property of the tree, and that is the point: a run served a cached
     answer, or one that never reached the expander at all, leaves a tree that
     looks ordinary. The questions are the only record that the search did its
-    own work."""
+    own work.
+
+    **What this can and cannot see, found by run 57.** The gateway memoises
+    expand-one answers (`askcos2_core/utils/cache.py`, keyed on the request
+    and dropped only when the gateway restarts), so when a planner asks about
+    the same chemical twice the expander witnesses one request. MCTS never
+    does — it keys a node on the SMILES — but Retro* makes a node per
+    occurrence and asks again, and run 57 recorded five asks from the port
+    against three from upstream for identical trees.
+
+    So this lens compares **what the expander witnessed**, and the port's
+    recording has the gateway's own rule applied to it on the way in
+    (`askcos_verify.searches.through_the_gateway_cache`) so that both arms
+    record the same thing. What that leaves uncompared — how often the planner
+    asked — is `Counts.iterations`, which is claimed by `Totals`.
+    """
 
     name = "asked"
 
@@ -397,7 +424,9 @@ class Asked(_OnRecording, Lens[NodeKey, int]):
 @dataclasses.dataclass(frozen=True)
 class Totals(_OnRecording, Lens[NodeKey, Counts]):
     """The search's own counts, which should follow from the graph but are
-    worth claiming separately: they are what upstream reports to a caller."""
+    worth claiming separately: they are what upstream reports to a caller.
+
+    `iterations` is in here as of run 57, and `Counts` says why."""
 
     name = "totals"
 
@@ -406,7 +435,11 @@ class Totals(_OnRecording, Lens[NodeKey, Counts]):
         yield Entry(
             key=NodeKey(self.recording.target),
             value=Counts(
-                chemicals=s.chemicals, reactions=s.reactions, templates=s.templates, paths=s.paths
+                chemicals=s.chemicals,
+                reactions=s.reactions,
+                templates=s.templates,
+                paths=s.paths,
+                iterations=s.iterations,
             ),
         )
 

@@ -103,6 +103,7 @@ name = "mcts"
 version = "0.1.0"
 dependencies = [
  "js-sys",
+ "search_graph",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -155,6 +156,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "retro_star"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "search_graph",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -168,6 +180,14 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "search_graph"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

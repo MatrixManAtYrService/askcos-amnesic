@@ -34,24 +34,27 @@
 //!   compare a recording the clock stopped, for the same reason, and
 //!   PLAN phase 6 carries the tab's own deterministic budget.
 //!
-//! # Where the ordering lives
+//! # Where the shared half lives
 //!
-//! In [`tree`], not here: the search reads its neighbours in insertion order
-//! in four places and a `HashMap` would quietly explore a different graph.
-//! That module is where the reasoning is written down.
+//! In [`search_graph`]: the graph type, the path enumeration, the termination
+//! criteria and the refusals. Upstream ships that half as a `utils.py` copied
+//! into each search's repo; the port keeps one copy in a crate both searches
+//! depend on. The ordering reasoning — the search reads its neighbours in
+//! insertion order in four places, and a `HashMap` would quietly explore a
+//! different graph — is written down in `search_graph::tree`.
 
 use std::collections::HashMap;
-use std::fmt;
 
-pub mod paths;
 mod recorded;
-pub mod tree;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
-pub use paths::{Enumerated, Link, Route};
 pub use recorded::{answer, Answer, Recorded, Recording, Request};
-pub use tree::{History, Kind, Node, Tree};
+pub use search_graph::paths::{self, Enumerated};
+pub use search_graph::{
+    Criterion, History, Kind, Link, MinHistory, Node, Price, Route, Sorting, TerminationLogic,
+    Termination, Tree, Unsupported,
+};
 
 #[cfg(test)]
 mod tests;
@@ -98,20 +101,6 @@ pub struct ReactionProperties {
     pub rest: HashMap<String, serde_json::Value>,
 }
 
-/// What a chemical's price lookup answered: `(ppg, properties)`.
-///
-/// `0.0` means not purchasable — upstream's own convention, and the same
-/// `0.0` it returns for a pricer that could not be reached. See
-/// [`crate::paths`]'s note on `precursor_cost`.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Price {
-    pub ppg: f64,
-    /// `None` when the pricer found nothing, which is what upstream hands to
-    /// `is_terminal` as `properties`.
-    #[serde(default)]
-    pub properties: Option<serde_json::Value>,
-}
-
 /// The services the search calls.
 ///
 /// Values, not `Result`s, for the same reason as `expand_one`'s: upstream's
@@ -152,56 +141,6 @@ pub const DEFAULT_MAX_DEPTH: usize = 5;
 pub const DEFAULT_MAX_PATHS: usize = 200;
 /// Upstream's `BuildTreeOptions.max_trees`.
 pub const DEFAULT_MAX_TREES: usize = 500;
-
-/// How routes are ordered once they have been enumerated.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Sorting {
-    /// The product of every reaction's plausibility, highest first.
-    Plausibility,
-    /// Fewest leaves first.
-    NumberOfStartingMaterials,
-    /// Shallowest first, by the longest branch's reaction count.
-    NumberOfReactions,
-}
-
-/// When a chemical stops the search: upstream's `termination_logic`, which is
-/// a dict of `"and"`/`"or"` to criterion names.
-///
-/// Upstream's expression is
-/// `bool(or) and any(or) or bool(and) and all(and)`, so an empty list on one
-/// side contributes nothing and an absent key the same. Both are modelled, in
-/// that shape, because the default is `{"and": ["buyable"]}` and a port that
-/// collapsed it to "is it purchasable" would quietly answer a different
-/// question for every other setting.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct TerminationLogic {
-    #[serde(rename = "or")]
-    pub any_of: Vec<Criterion>,
-    #[serde(rename = "and")]
-    pub all_of: Vec<Criterion>,
-}
-
-/// One termination criterion, by upstream's own name for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Criterion {
-    /// `bool(ppg) or smiles in custom_buyables`. Note that this is an **or**:
-    /// naming a chemical cannot stop a catalogue from terminating another one.
-    Buyable,
-    MaxPpg,
-    MaxScscore,
-    MinHistory,
-}
-
-/// A chemical is popular enough to stop at.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct MinHistory {
-    pub as_reactant: i64,
-    pub as_product: i64,
-}
 
 /// The knobs, as upstream's `BuildTreeOptions` and `EnumeratePathsOptions`
 /// spell the ones this crate implements.
@@ -271,41 +210,29 @@ impl Default for Options {
     }
 }
 
-/// A request this crate will not answer. Refused, never approximated.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Unsupported {
-    /// A branch of upstream that needs a component this crate is not.
-    NotPorted(&'static str),
-    /// No bound that is a function of the input. Upstream would fall back on
-    /// the wall clock; see the module docs.
-    Unbounded,
-    /// A reaction node with no precursors reached path enumeration, where
-    /// upstream reads `nodes[v]["terminal"]` on it and raises `KeyError`.
-    ReactionWithoutPrecursors(String),
-}
-
-impl fmt::Display for Unsupported {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Unsupported::NotPorted(what) => {
-                write!(f, "{what} is not implemented in this crate")
-            }
-            Unsupported::Unbounded => write!(
-                f,
-                "no max_iterations, max_chemicals, max_reactions or max_templates: \
-                 upstream would bound this search by the wall clock, which is not \
-                 a function of the input"
-            ),
-            Unsupported::ReactionWithoutPrecursors(smiles) => write!(
-                f,
-                "the reaction {smiles:?} has no precursors, which upstream's \
-                 `prune` reads as a chemical node and raises on"
-            ),
+impl Options {
+    /// The knobs path enumeration reads, which both searches share.
+    fn enumeration(&self) -> paths::Enumeration {
+        paths::Enumeration {
+            max_depth: self.max_depth,
+            max_trees: self.max_trees,
+            max_paths: self.max_paths,
+            sorting_metric: self.sorting_metric,
+            validate_paths: self.validate_paths,
         }
     }
-}
 
-impl Options {
+    /// What this crate's own termination test reads.
+    fn termination(&self) -> Termination<'_> {
+        Termination {
+            logic: &self.termination_logic,
+            custom_buyables: &self.custom_buyables,
+            max_ppg: self.max_ppg,
+            max_scscore: self.max_scscore,
+            min_history: self.min_history,
+        }
+    }
+
     /// Refuse what this crate does not do, before anything is explored.
     fn check(&self) -> Result<(), Unsupported> {
         // `return_first` turns both of these off itself — `enumerate_paths`
@@ -345,6 +272,11 @@ pub struct Searched {
     /// Every node, in the order the search created it, with the attributes
     /// that survive upstream's own serialisation. See [`Node`].
     pub nodes: Vec<Node>,
+    /// The graph the answer is built from: upstream's `get_graph_from_tree`,
+    /// which collapses the keys first. A no-op for MCTS, whose keys are the
+    /// SMILES, and load-bearing for Retro\*.
+    #[serde(skip)]
+    pub graph: Tree,
     pub edges: Vec<Link>,
     pub routes: Vec<Route>,
     /// What the expander was asked, in the order it was asked. Not part of
@@ -390,7 +322,7 @@ impl Searched {
         }
         serde_json::json!({
             "uds": {
-                "node_dict": paths::node_dict(&self.nodes),
+                "node_dict": paths::node_dict(&self.graph),
                 "uuid2smiles": uuid2smiles,
                 "graph": self.edges,
                 "pathways": pathways,
@@ -475,7 +407,7 @@ impl<'a, C: Callees> Search<'a, C> {
         self.initialize();
         self.build_tree();
 
-        let enumerated = paths::enumerate(&self.tree, &self.target, &self.options)?;
+        let enumerated = paths::enumerate(&self.tree, &self.target, &self.options.enumeration())?;
         let stats = Stats {
             total_iterations: self.iterations,
             total_chemicals: self.chemicals.len(),
@@ -492,7 +424,8 @@ impl<'a, C: Callees> Search<'a, C> {
             target: self.target.clone(),
             // Upstream's `get_graph_from_tree` answers with the whole explored
             // graph, not the pruned one the routes come from.
-            nodes: self.tree.nodes().cloned().collect(),
+            nodes: self.tree.nodes().map(|(_, node)| node.clone()).collect(),
+            graph: self.tree.collapse(),
             edges: self
                 .tree
                 .edges()
@@ -533,7 +466,7 @@ impl<'a, C: Callees> Search<'a, C> {
                 let mut properties = serde_json::Map::new();
                 if let Some(matched) = info.get("smiles_match") {
                     // Upstream copies it only when truthy.
-                    if truthy(matched) {
+                    if search_graph::truthy(matched) {
                         properties.insert("smiles_match".to_string(), matched.clone());
                     }
                 }
@@ -556,21 +489,20 @@ impl<'a, C: Callees> Search<'a, C> {
             pricer_properties.as_ref(),
         );
         self.chemicals.push(smiles.to_string());
-        self.tree.add_node(Node::chemical(
+        self.tree.add_node(
+            smiles,
+            Node::chemical(
             smiles.to_string(),
             history,
             purchase_price,
             node_properties,
             terminal,
-        ));
+            ),
+        );
     }
 
-    /// `utils.is_terminal`, with the criteria this crate implements.
-    ///
-    /// The shape is upstream's expression and not a simplification of it:
-    /// `bool(or) and any(or) or bool(and) and all(and)`. An empty criteria
-    /// list on one side therefore contributes nothing at all, and with both
-    /// empty nothing is ever terminal.
+    /// `utils.is_terminal`, via the shared criteria. `scscore` is only asked
+    /// for when `max_scscore` is set, because that is when upstream asks.
     fn is_terminal(
         &self,
         smiles: &str,
@@ -579,38 +511,9 @@ impl<'a, C: Callees> Search<'a, C> {
         properties: Option<&serde_json::Value>,
     ) -> bool {
         let _ = properties; // only `property_criteria` reads it, and that is refused
-        let met = |criterion: &Criterion| -> bool {
-            match criterion {
-                Criterion::Buyable => {
-                    // `bool(ppg)`: a price of exactly zero is "not for sale",
-                    // and a *negative* price is for sale. See `expand_one`'s
-                    // `Outcome::buyable` for why the sign is worth a sentence.
-                    ppg != 0.0
-                        || self.options.custom_buyables.iter().any(|named| named == smiles)
-                }
-                Criterion::MaxPpg => match self.options.max_ppg {
-                    // Upstream's own test, and note that it is `0 < ppg`
-                    // rather than `bool(ppg)`: here a negative price is not
-                    // purchasable.
-                    Some(limit) => ppg > 0.0 && ppg <= limit,
-                    None => true,
-                },
-                Criterion::MaxScscore => match self.options.max_scscore {
-                    Some(limit) => self.callees.scscore(smiles) <= limit,
-                    None => true,
-                },
-                Criterion::MinHistory => match self.options.min_history {
-                    Some(wanted) => {
-                        history.as_reactant >= wanted.as_reactant
-                            || history.as_product >= wanted.as_product
-                    }
-                    None => true,
-                },
-            }
-        };
-        let logic = &self.options.termination_logic;
-        (!logic.any_of.is_empty() && logic.any_of.iter().any(&met))
-            || (!logic.all_of.is_empty() && logic.all_of.iter().all(&met))
+        self.options
+            .termination()
+            .met(smiles, ppg, history, |one| self.callees.scscore(one))
     }
 
     /// Whether the search is finished: the target is done, or a bound is hit.
@@ -896,7 +799,9 @@ impl<'a, C: Callees> Search<'a, C> {
 
     fn create_reaction_node(&mut self, smiles: &str, precursor_smiles: &str, result: &Expansion) {
         self.reactions.push(smiles.to_string());
-        self.tree.add_node(Node::reaction(
+        self.tree.add_node(
+            smiles,
+            Node::reaction(
             smiles.to_string(),
             precursor_smiles.to_string(),
             result.average_model_score,
@@ -906,7 +811,8 @@ impl<'a, C: Callees> Search<'a, C> {
             result.model_metadata.clone(),
             result.precursor_properties.clone(),
             serde_json::to_value(&result.reaction_properties).unwrap_or(serde_json::Value::Null),
-        ));
+            ),
+        );
     }
 
     /// `_update`: walk back up the selected path, counting visits and
@@ -1003,19 +909,6 @@ impl<'a, C: Callees> Search<'a, C> {
         if !chem.solved {
             chem.solved = solved;
         }
-    }
-}
-
-/// Python's truthiness, for the one place upstream tests a JSON value with
-/// `if`: `price_info.get("smiles_match")`.
-fn truthy(value: &serde_json::Value) -> bool {
-    match value {
-        serde_json::Value::Null => false,
-        serde_json::Value::Bool(flag) => *flag,
-        serde_json::Value::Number(number) => number.as_f64().map(|n| n != 0.0).unwrap_or(true),
-        serde_json::Value::String(text) => !text.is_empty(),
-        serde_json::Value::Array(items) => !items.is_empty(),
-        serde_json::Value::Object(fields) => !fields.is_empty(),
     }
 }
 

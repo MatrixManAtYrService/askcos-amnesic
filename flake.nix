@@ -12,6 +12,7 @@
     rxnmapper = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/atom_map/rxnmapper.git"; flake = false; };
     expand-one = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/tree_search/expand_one.git"; flake = false; };
     mcts = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/tree_search/mcts.git"; flake = false; };
+    retro-star = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/tree_search/retro_star.git"; flake = false; };
     # rdchiral_cpp (MIT). Upstream services pin 1.1.2 from conda-forge.
     rdchiral-cpp = { url = "git+https://gitlab.com/ljn917/rdchiral_cpp.git"; flake = false; };
     askcos-vue-nginx = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/askcos-vue-nginx.git"; flake = false; };
@@ -66,6 +67,10 @@
             inherit pkgs lib;
             modulesWasm = modules.wasm;
           };
+          retroStarRun = import ./nix/retro_star {
+            inherit pkgs lib;
+            modulesWasm = modules.wasm;
+          };
           duckdb = import ./nix/duckdb { inherit pkgs lib; };
           pricerRun = import ./nix/pricer {
             inherit pkgs lib duckdb;
@@ -74,12 +79,12 @@
         in
         f {
           inherit system pkgs upstream weights chem modules harness browser scscoreRun fastFilterRun
-            expandOneRun mctsRun duckdb pricerRun;
+            expandOneRun mctsRun retroStarRun duckdb pricerRun;
         });
     in
     {
       packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun
-        , expandOneRun, mctsRun, duckdb, pricerRun, ... }:
+        , expandOneRun, mctsRun, retroStarRun, duckdb, pricerRun, ... }:
         upstream.packages // {
           default = upstream.packages.upstream-stack;
 
@@ -107,6 +112,8 @@
           expand-one-smoke = expandOneRun.check;
           mcts-run = mctsRun.run;
           mcts-smoke = mctsRun.check;
+          retro-star-run = retroStarRun.run;
+          retro-star-smoke = retroStarRun.check;
           pricer-run = pricerRun.run;
           pricer-smoke = pricerRun.check;
           duckdb-wasm-node = duckdb.node;
@@ -127,7 +134,7 @@
           (name: drv: { type = "app"; program = "${drv}/bin/${name}"; })
           (harness.apps // browser.apps));
 
-      checks = forAllSystems ({ harness, modules, pricerRun, expandOneRun, mctsRun, ... }:
+      checks = forAllSystems ({ harness, modules, pricerRun, expandOneRun, mctsRun, retroStarRun, ... }:
         harness.checks // {
           modules = modules.native;
           # Builds the runner and runs it over a fixture catalogue.
@@ -139,6 +146,10 @@
           # on: the first case's expected answer is the tree upstream itself
           # produced from it in run 36.
           mcts-smoke = mctsRun.check;
+          # And for the Retro* planner's, over the same table: five
+          # expansions where MCTS needs three, because every occurrence of a
+          # chemical is its own node.
+          retro-star-smoke = retroStarRun.check;
         });
 
       # The written contract per module, so other tooling can read it.

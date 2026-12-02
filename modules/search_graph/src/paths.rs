@@ -44,7 +44,34 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::tree::{Kind, Tree};
-use crate::{Options, Sorting, Unsupported};
+use crate::Unsupported;
+
+/// How routes are ordered once they have been enumerated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sorting {
+    /// The product of every reaction's plausibility, highest first.
+    Plausibility,
+    /// Fewest leaves first.
+    NumberOfStartingMaterials,
+    /// Shallowest first, by the longest branch's reaction count.
+    NumberOfReactions,
+}
+
+/// The knobs path enumeration reads. Both searches carry the same ones,
+/// because `nx_graph_to_paths` is the same function in both repos.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Enumeration {
+    /// Counted in **chemicals**, not reactions.
+    pub max_depth: usize,
+    /// Caps the cartesian product of a reaction's precursor sub-routes.
+    pub max_trees: Option<usize>,
+    /// Truncates the sorted routes.
+    pub max_paths: usize,
+    pub sorting_metric: Sorting,
+    /// Require every leaf of a route to be terminal.
+    pub validate_paths: bool,
+}
 
 /// Upstream's root label for a route, which is how a reader finds the target
 /// among a route's nodes.
@@ -159,7 +186,7 @@ impl Branch {
 }
 
 /// `nx_graph_to_paths`, then `nx_paths_to_json`: prune, enumerate, sort, cut.
-pub fn enumerate(tree: &Tree, root: &str, options: &Options) -> Result<Enumerated, Unsupported> {
+pub fn enumerate(tree: &Tree, root: &str, options: &Enumeration) -> Result<Enumerated, Unsupported> {
     let pruned = prune(tree, root)?;
     if !pruned.contains(root) {
         // Pruning removed the target itself, which happens when nothing it
@@ -210,16 +237,14 @@ pub fn prune(tree: &Tree, root: &str) -> Result<Tree, Unsupported> {
     let mut count = pruned.len();
     for _ in 0..MAX_PRUNES {
         let mut doomed: Vec<String> = Vec::new();
-        for node in pruned.nodes() {
-            if pruned.out_degree(&node.smiles) != 0 || node.smiles == root {
+        for (key, node) in pruned.nodes() {
+            if pruned.out_degree(key) != 0 || key == root {
                 continue;
             }
             match node.terminal {
-                Some(false) => doomed.push(node.smiles.clone()),
+                Some(false) => doomed.push(key.clone()),
                 Some(true) => {}
-                None => {
-                    return Err(Unsupported::ReactionWithoutPrecursors(node.smiles.clone()))
-                }
+                None => return Err(Unsupported::ReactionWithoutPrecursors(key.clone())),
             }
         }
         for leaf in doomed {
@@ -238,13 +263,9 @@ pub fn prune(tree: &Tree, root: &str) -> Result<Tree, Unsupported> {
     // something removed. Upstream keeps the component holding the root.
     let keep = pruned.weakly_connected_to(root);
     if keep.len() != pruned.len() {
-        for smiles in pruned
-            .nodes()
-            .map(|node| node.smiles.clone())
-            .collect::<Vec<_>>()
-        {
-            if !keep.contains(&smiles) {
-                pruned.remove_node(&smiles);
+        for key in pruned.keys().to_vec() {
+            if !keep.contains(&key) {
+                pruned.remove_node(&key);
             }
         }
     }
@@ -255,11 +276,11 @@ pub fn prune(tree: &Tree, root: &str) -> Result<Tree, Unsupported> {
 ///
 /// `above` is the chemicals between the target and this one, which is both the
 /// depth bound and the cycle check.
-fn routes_from(tree: &Tree, node: &str, options: &Options) -> Vec<Branch> {
+fn routes_from(tree: &Tree, node: &str, options: &Enumeration) -> Vec<Branch> {
     chem_routes(tree, node, &[], options)
 }
 
-fn chem_routes(tree: &Tree, node: &str, above: &[String], options: &Options) -> Vec<Branch> {
+fn chem_routes(tree: &Tree, node: &str, above: &[String], options: &Enumeration) -> Vec<Branch> {
     let out_degree = tree.out_degree(node);
     if out_degree == 0 || above.len() >= options.max_depth {
         // A leaf of the route: kept only if the search called it terminal, or
@@ -305,7 +326,7 @@ fn chem_routes(tree: &Tree, node: &str, above: &[String], options: &Options) -> 
 
 /// `get_paths`'s `get_rxn_paths`: every combination of the precursors'
 /// sub-routes, in `itertools.product` order and capped at `max_trees`.
-fn rxn_steps(tree: &Tree, rxn: &str, above: &[String], options: &Options) -> Vec<Step> {
+fn rxn_steps(tree: &Tree, rxn: &str, above: &[String], options: &Enumeration) -> Vec<Step> {
     let precursors = tree.successors(rxn).to_vec();
     if precursors.iter().any(|c| above.iter().any(|up| up == c)) {
         // Taking this reaction would use a chemical to make itself.
@@ -497,24 +518,22 @@ fn sort_by_key(routes: &mut [Route], keys: &[f64], descending: bool) {
 /// before serialising, which is why the search's own bookkeeping — the visit
 /// counts, the estimated values, `expanded` and `done` — is absent here and
 /// why `trees.py`'s `Node` has the fields it has.
-pub fn node_dict(nodes: &[crate::Node]) -> HashMap<String, serde_json::Value> {
+pub fn node_dict(tree: &Tree) -> HashMap<String, serde_json::Value> {
     let mut out = HashMap::new();
-    for node in nodes {
+    for (key, node) in tree.nodes() {
         let mut value = serde_json::to_value(node).unwrap_or(serde_json::Value::Null);
         if let serde_json::Value::Object(fields) = &mut value {
-            // `node_link_data` labels each node with its own key, which for
-            // this graph is the SMILES.
-            fields.insert(
-                "id".to_string(),
-                serde_json::Value::String(node.smiles.clone()),
-            );
+            // `node_link_data` labels each node with its own key. Upstream's
+            // answer is built from the *collapsed* graph, so that key is the
+            // SMILES in both searches.
+            fields.insert("id".to_string(), serde_json::Value::String(key.clone()));
             if node.kind == Kind::Reaction {
                 // Upstream's reaction nodes carry no `terminal`; serialising
                 // one would answer a question upstream leaves open.
                 fields.remove("terminal");
             }
         }
-        out.insert(node.smiles.clone(), value);
+        out.insert(key.clone(), value);
     }
     out
 }

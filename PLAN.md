@@ -1052,7 +1052,8 @@ remains, and is the one real conversion.
 - The comparison for this exists already and runs on the box
   (`verify/experiments/tree_search_matches.py`): upstream's MCTS against a
   fixed expander, so a difference is the search's rather than the model's.
-- **`tree_search_mcts` is measured** (runs 55 and 56, 2026-12-02):
+- **`tree_search_mcts` is measured** (runs 59 and 60, 2026-12-02, which
+  re-measured runs 55 and 56 under the stronger lens below):
   `modules/mcts` against upstream's own search over the table, once with a
   buyables list and once against the seeded catalogue, all six claims
   confirmed both times —
@@ -1070,6 +1071,22 @@ remains, and is the one real conversion.
   above it. `docs/equivalence/expand_one.md` carries the numbers and the
   named gaps; item 11 below is the one that excludes molecules by
   construction.
+- **`tree_search_retro_star` is measured** (run 58, 2026-12-02):
+  `modules/retro_star` against upstream's own planner over the same table,
+  all six claims confirmed — five iterations, the same graph, the same
+  questions, the same four routes, no score difference at all. The value
+  network is refused rather than stood in for, so it stays ☐ on its own row.
+  The two planners share their path enumeration (`utils.py`, byte-identical
+  between the repos) and nothing else; the port keeps one copy of it, in
+  `modules/search_graph`, which both depend on.
+- **One harness fault, found by the second planner and worth carrying
+  forward**: the gateway memoises expand-one answers, so a planner that asks
+  about one chemical twice has its second request answered from Mongo and the
+  expander never sees it. `asked` was therefore comparing the planner's asks
+  against what survived a cache — fine for MCTS, which never repeats, and
+  wrong for Retro*. The gateway's rule now applies on the comparison's side
+  and `totals` claims the iteration count, which is the number a cache cannot
+  hide. `docs/equivalence/retro_star.md` has the full account.
 - Exit: a full tree search runs in a tab with no network after page load, and
   `tree_search_matches` confirms it against upstream over the same corpus.
 

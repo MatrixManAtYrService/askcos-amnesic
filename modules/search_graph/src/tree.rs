@@ -19,6 +19,15 @@
 //! comparison cannot afford to introduce on its own. So adjacency is a `Vec`
 //! per node, in insertion order, and `add_edge` is idempotent the way
 //! networkx's is.
+//!
+//! # Keys are not SMILES
+//!
+//! MCTS keys a node on the chemical's SMILES, so a chemical reached twice is
+//! one node. Retro\* keys it on the SMILES with a `_1`, `_2` … suffix per
+//! repeat, so the same chemical is several nodes — and [`Tree::collapse`]
+//! merges them back before routes are read off, which is upstream's
+//! `collapse_tree`. So every method here takes a **key**, and `Node::smiles`
+//! is the chemistry; in MCTS's graphs the two are equal.
 
 use std::collections::HashMap;
 
@@ -97,6 +106,26 @@ pub struct Node {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaction_properties: Option<serde_json::Value>,
 
+    // -- Retro*'s bookkeeping ------------------------------------------------
+    // None of it is serialised, which is the property that matters: upstream's
+    // `get_graph_from_tree` strips every attribute outside `PATH_KEY_DICT`, so
+    // the two searches' answers have the *same* shape even though their
+    // internals do not overlap at all. MCTS uses the visit counts and
+    // estimated values above; Retro* uses these.
+    /// `Vm`: the value function's estimate for this chemical, zero when it is
+    /// terminal. Upstream's default value function is `number_of_rings`.
+    #[serde(skip)]
+    pub vm: f64,
+    /// `Vt(m|T)` / `Vt(R|T)`: the cost of the best route through this node,
+    /// `None` until it is set. Reaction nodes get one as soon as they are
+    /// created; chemical nodes never do, and nothing reads theirs.
+    #[serde(skip)]
+    pub vt: Option<f64>,
+    /// `rn`: the reaction number. A chemical's starts at `Vm`, a reaction's at
+    /// `None` and is set immediately after creation.
+    #[serde(skip)]
+    pub rn: Option<f64>,
+
     // -- both ----------------------------------------------------------------
     #[serde(skip)]
     pub est_value: f64,
@@ -130,6 +159,9 @@ impl Node {
             model_metadata: None,
             precursor_properties: None,
             reaction_properties: None,
+            vm: 0.0,
+            vt: None,
+            rn: None,
             est_value: 0.0,
             solved: false,
             done: false,
@@ -214,13 +246,29 @@ impl Tree {
         Self::default()
     }
 
-    pub fn add_node(&mut self, node: Node) {
-        let key = node.smiles.clone();
-        if self.nodes.insert(key.clone(), node).is_none() {
-            self.order.push(key.clone());
-            self.succ.entry(key.clone()).or_default();
-            self.pred.entry(key).or_default();
+    /// Add a node under `key`. A second call for the same key updates the
+    /// node's attributes and leaves its position, which is what
+    /// `networkx.DiGraph.add_node` does.
+    pub fn add_node(&mut self, key: &str, node: Node) {
+        if self.nodes.insert(key.to_string(), node).is_none() {
+            self.order.push(key.to_string());
+            self.succ.entry(key.to_string()).or_default();
+            self.pred.entry(key.to_string()).or_default();
         }
+    }
+
+    /// The key a new occurrence of `smiles` gets: `smiles`, then `smiles_1`,
+    /// `smiles_2` … — upstream's own loop, verbatim, because the suffix
+    /// reaches the answer through `collapse_tree`'s `split("_")` and a
+    /// different spelling would collapse differently.
+    pub fn next_key(&self, smiles: &str) -> String {
+        let mut indexed = smiles.to_string();
+        let mut i = 0usize;
+        while self.nodes.contains_key(&indexed) {
+            i += 1;
+            indexed = format!("{smiles}_{i}");
+        }
+        indexed
     }
 
     pub fn contains(&self, smiles: &str) -> bool {
@@ -245,9 +293,14 @@ impl Tree {
             .unwrap_or_else(|| panic!("no node {smiles:?} in the tree"))
     }
 
-    /// Nodes in the order they were added.
-    pub fn nodes(&self) -> impl Iterator<Item = &Node> {
-        self.order.iter().map(|smiles| &self.nodes[smiles])
+    /// Nodes in the order they were added, with their keys.
+    pub fn nodes(&self) -> impl Iterator<Item = (&String, &Node)> {
+        self.order.iter().map(|key| (key, &self.nodes[key]))
+    }
+
+    /// The keys, in the order they were added.
+    pub fn keys(&self) -> &[String] {
+        &self.order
     }
 
     /// Idempotent, like `networkx.DiGraph.add_edge`: a second call changes
@@ -334,6 +387,33 @@ impl Tree {
             }
         }
         None
+    }
+
+    /// Merge every `smiles_1`, `smiles_2` … back into `smiles`: upstream's
+    /// `collapse_tree`, which is `nx.relabel_nodes` over
+    /// `node.split("_")[0]`.
+    ///
+    /// Attributes merge the way `relabel_nodes` merges them — later nodes
+    /// overwrite earlier ones, because it rebuilds the graph with
+    /// `add_nodes_from` and that updates an existing node's dict. Edges are
+    /// unioned, and a parallel edge cannot survive because `add_edge` is
+    /// idempotent.
+    ///
+    /// A no-op for a graph whose keys carry no suffix, which is every graph
+    /// MCTS builds. `_` cannot occur in a SMILES, so the split is safe.
+    pub fn collapse(&self) -> Tree {
+        let base = |key: &str| key.split('_').next().unwrap_or(key).to_string();
+        let mut out = Tree::new();
+        for (key, node) in self.nodes() {
+            out.add_node(&base(key), node.clone());
+            // `add_node` keeps the first node for a key; `relabel_nodes`
+            // keeps the last, so overwrite deliberately.
+            *out.node_mut(&base(key)) = node.clone();
+        }
+        for (source, target) in self.edges() {
+            out.add_edge(&base(&source), &base(&target));
+        }
+        out
     }
 
     /// The nodes reachable from `root` ignoring edge direction: networkx's

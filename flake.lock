@@ -112,6 +112,22 @@
         "url": "https://gitlab.com/ljn917/rdchiral_cpp.git"
       }
     },
+    "retro-star": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793830973,
+        "narHash": "sha256-+7+ckigUAYwJ6meRIUmpA8m6OmRFvjZhlibzSBE0+Mg=",
+        "ref": "refs/heads/main",
+        "rev": "7a35905499605f99f746c4d15fb436963cd461a6",
+        "revCount": 50,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/tree_search/retro_star.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/tree_search/retro_star.git"
+      }
+    },
     "root": {
       "inputs": {
         "askcos-vue-nginx": "askcos-vue-nginx",
@@ -121,6 +137,7 @@
         "mcts": "mcts",
         "nixpkgs": "nixpkgs",
         "rdchiral-cpp": "rdchiral-cpp",
+        "retro-star": "retro-star",
         "rxnmapper": "rxnmapper",
         "scscore": "scscore",
         "template-relevance": "template-relevance"

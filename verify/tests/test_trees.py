@@ -300,3 +300,20 @@ def test_a_lens_with_nothing_to_show_is_undecided_not_confirmed() -> None:
 def test_a_lens_that_saw_something_still_confirms() -> None:
     judged = compare.judge_trees(recording("a"), recording("b"))
     assert [j.verdict for j in judged.judgements if j.lens == "routes"] == ["confirmed"]
+
+
+def test_the_counts_claim_includes_how_many_expansions_the_search_ran() -> None:
+    """Run 57's other half. `Asked` can only see what the expander witnessed,
+    because the gateway memoises; the iteration count is what it cannot hide,
+    since every iteration of either planner's loop is exactly one
+    `expand_one` call. Without this a port that ran a different number of
+    expansions and reached the same molecules would pass."""
+    held = recording()
+    busier = recording(arm="busier", iterations=held.stats.iterations + 1)
+    mine = list(trees.Totals(held).read())
+    theirs = list(trees.Totals(busier).read())
+    assert mine[0].value != theirs[0].value
+    # And the comparison refutes on it, rather than only reporting it.
+    judged = compare.judge_trees(held, busier)
+    assert judged.verdict == "refuted"
+    assert [j.lens for j in judged.judgements if j.verdict == "refuted"] == ["totals"]

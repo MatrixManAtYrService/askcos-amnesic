@@ -11,33 +11,45 @@ because the graph is built by those decisions and nothing else.
 
 | | What it says | Status |
 |---|---|---|
-| `explored` | every chemical and reaction reached, whether the search stopped there, and at what price | ✅ runs 55, 56 |
-| `joins` | the graph's edges: which chemicals each node leads to | ✅ runs 55, 56 |
-| `routes` | the enumerated routes, each as its reactions, labels resolved away | ✅ runs 55, 56 |
-| `totals` | the counts upstream reports to its caller | ✅ runs 55, 56 |
-| `asked` | what the expander was asked, and how often | ✅ runs 55, 56 |
+| `explored` | every chemical and reaction reached, whether the search stopped there, and at what price | ✅ runs 59, 60 |
+| `joins` | the graph's edges: which chemicals each node leads to | ✅ runs 59, 60 |
+| `routes` | the enumerated routes, each as its reactions, labels resolved away | ✅ runs 59, 60 |
+| `totals` | the counts upstream reports to its caller, the iteration count included | ✅ runs 59, 60 |
+| `asked` | which molecules the **expander witnessed**, and how often | ✅ runs 59, 60 |
 | `tree-scores` | the model score and plausibility on every reaction node | ✅ 14 compared across the two, worst **0** |
 
 `tree-scores`' tolerance is 1e-9 and the difference is exactly zero, which is
 what a replay seam buys: the scores are *inputs* on both sides, so anything
 but zero would be bookkeeping rather than arithmetic.
 
-**Run 55, the numbers behind the claims.** The deep case —
+**One of those claims was narrowed after the fact, by the other planner.**
+`asked` says "the expander witnessed", not "the planner asked", because the
+gateway memoises expand-one answers — so a second ask about one chemical never
+reaches the expander. MCTS never asks twice (it keys a node on the SMILES), so
+nothing here changed; [Retro\*](retro_star.md) does, run 57 refuted `asked` on
+it, and the finding was the instrument's. What that leaves uncompared — how
+often the planner asked — is now claimed by `totals`, which carries the
+iteration count as of run 57. Runs 55 and 56 were re-measured as runs 59
+and 60 under the stronger lens rather than left standing under the weaker
+one; the numbers below are the re-measurement's, and they are the same
+numbers.
+
+**Run 59, the numbers behind the claims** (run 55's, re-measured). The deep case —
 `--param buyables=leaves --param profile=bkms_unpriced` — over
 `expander.TABLE`: 3 iterations, 8 chemicals, 5 reactions, 5 templates, 4
 routes, 13 edges, 3 expansions asked for in the order
 aspirin → salicylic acid → phenol. `bound: tree` on both arms, so the search
 exhausted the table rather than being stopped by a budget. `terminated_by:
 list` on both, which is the recording saying out loud that buyability came
-from the named leaves and not from a catalogue. 494 seconds for the whole
+from the named leaves and not from a catalogue. 403 seconds for the whole
 run, of which the port's arm is seconds.
 
-**Run 56, over the catalogue instead of a list.** The same comparison with
+**Run 60, over the catalogue instead of a list** (run 56's, re-measured). The same comparison with
 `--param profile=bkms` and nothing named, so buyability comes from upstream's
 own seeded catalogue — the input a user actually has. All six claims confirmed
 again: 1 iteration, 4 chemicals, 2 reactions, 2 routes, 1 expansion,
-`terminated_by: catalogue`, and **3 chemicals priced** against run 55's zero.
-`tree-scores` 4 compared, worst 0. 265 seconds.
+`terminated_by: catalogue`, and **3 chemicals priced** against the deep case's zero.
+`tree-scores` 4 compared, worst 0. 966 seconds.
 
 Both cases are worth having, and the page says which is which because the
 trees differ in depth and a reader would otherwise read the difference as the
@@ -65,7 +77,13 @@ scores by the ports' measured error budget on purpose.
 
 | Upstream | In the tab |
 |---|---|
-| `mcts_controller.py` + `utils.py` at pin `4cf5717`, 731 + 779 lines over six HTTP services | `modules/mcts`, a Rust crate compiled to WASM |
+| `mcts_controller.py` at pin `4cf5717`, 731 lines over six HTTP services | `modules/mcts`, a Rust crate compiled to WASM |
+| `utils.py`, 779 lines, shipped in **both** search repos and byte-identical between them | `modules/search_graph`, depended on by both ports |
+
+The second row arrived with the other planner: upstream copies `utils.py` into
+each search's repo, so the port keeps one copy in a crate both depend on and
+neither search depends on the other. See
+[the Retro\* page](retro_star.md) for the reasoning.
 
 **Ported**, and like `expand_one` it is a port where "ported" says almost
 nothing about arithmetic. There is one multiplication and one square root in
@@ -266,8 +284,8 @@ the golden file would quietly become the definition of correct.
 
 ## What is not covered
 
-- **`retro_star`** and the value network: the other planner, its own
-  component.
+- **the value network**: `retro_star`'s guidance, its own component. [The
+  Retro\* planner](retro_star.md) has its own page and its own measurement.
 - **The pathway ranker, clustering, and `sorting_metric: "score"`** — refused
   above, and the ranker is its own component.
 - **The real one-step model.** Both arms are driven by a table, deliberately.
