@@ -24,6 +24,33 @@ of them unreadable: 5 iterations, 8 chemicals, 5 reactions, 5 templates, 13
 edges, 4 routes, and 3 expansions reaching the expander. `bound: tree` and
 `terminated_by: list` on both arms. 156 seconds.
 
+**Over many trees, 2026-12-02, on the laptop: 33 generated tables, 8,279
+searches, none differing, worst score difference 0**; 4,572 of them
+enumerated routes. `askcos-verify fuzz retro_star` runs upstream's own
+`RetroStar` class in its own process with its callees answering from a
+generated table, at every iteration budget up to exhaustion, and replays each
+search through the port — the same six claims at the same 1e-9.
+`verify/README.md`, "Many tables, with no stack", has the method. Two things
+are particular to this planner:
+
+- **`asked` is the planner's own list there, repeats included.** With no
+  gateway cache between the planner and the table, the "how often" half of
+  the lens that run 57 had to give up is compared directly, and agrees.
+- **The planner is sensitive to its scores at the ports' measured error.**
+  Upstream against upstream with model scores moved by 1e-4: the order of
+  expansion changed at 883 of 2,139 budgets, and the routes found changed at
+  one — on a table with no exact ties, at a budget where the search was
+  partial. MCTS over the same kind of table changed order at 26 of 1,630 and
+  no route. So once the port's own scores drive a budget-bounded Retro\*
+  search, identical routes are likely and not guaranteed, and the claim will
+  have to be a set comparison with a stated allowance rather than an
+  identity. Nothing about the port: this is upstream's own behaviour.
+
+The tables carry rings on a quarter of their molecules, so `number_of_rings`
+is not zero everywhere; the seven of forty seeds whose tables hold an
+unreadable outcome are left out, since this planner raises on one. Measured
+on arm64 with the substituted environment — not yet the x86_64 reference.
+
 Five iterations for three expansions is not an error in either arm, and it is
 the clearest number on this page: the planner asked five times and the
 gateway's cache answered two of them, so the expander witnessed three. That
@@ -223,7 +250,10 @@ must refuse on, and a derived identity cannot express one.
   it exists.
 - **The real one-step model.** Both arms are driven by the table,
   deliberately, exactly as in the MCTS flow.
-- **Route-level amplification**, the same named gap: the table is too small to
-  ask the question.
+- **Route-level amplification under a real model's scores.** Measured over
+  generated tables (above), where one route in 2,139 budgets moved at the
+  ports' error; not measured where scores are as dense as a real expansion's.
+- **The generated-table comparison on x86_64**, and **an unreadable outcome**,
+  which the generated tables leave out for this planner.
 - **A clock-bounded search**, not comparable from either side.
 - **`return_first`**, implemented and never exercised.

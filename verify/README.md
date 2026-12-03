@@ -261,14 +261,14 @@ none to all, with no budget in between where some routes are found and
 others are missed, which is the only regime in which route-level
 amplification can show up at all.
 
-So this is a **named gap, not a result**: measuring route-level amplification
-needs a wider and deeper table, one whose routes appear progressively across
-a range of iteration budgets. `expander.TABLE` is four molecules and
-`expander.leaves()` is computed from it, so growing it is safe; what it costs
-is a new recording for every fixture keyed to the old one. Deferred under
-PLAN phase 5's strategy — reach the milestone, then let end-to-end failures
-say which gaps are worth closing — and written down here so that the
-`routes: confirmed` above is never read as more than it is.
+So over this table it is a **named gap, not a result**: measuring route-level
+amplification needs a wider and deeper table, one whose routes appear
+progressively across a range of iteration budgets. Growing `expander.TABLE`
+would cost a new recording for every fixture keyed to it, so it was not
+grown. The question is asked of *generated* tables instead, which are a
+second table rather than a larger first one and cost no fixture anything:
+see "Many tables, with no stack" below. The `routes: confirmed` above is
+still never to be read as more than it is.
 
 Three parameter choices have now each produced a confirmation that measured
 less than it appeared to, each in a different way: run 35's search was one
@@ -353,6 +353,154 @@ witnessed, and `tree-scores` 10 compared with a worst difference of exactly 0.
 Eleven molecules' ring counts and canonical forms recorded from the planner's
 own module, none unreadable. `docs/equivalence/retro_star.md` carries the
 divergences and the gaps.
+
+## Many tables, with no stack
+
+```
+cd verify
+nix develop . -c python -m askcos_verify.cli fuzz mcts --seeds 0:100 --sweep-to 150
+nix develop . -c python -m askcos_verify.cli fuzz retro_star --seeds 0:40 --sweep-to 150
+```
+
+Through the dev shell rather than `nix run ./verify#` until the new files are
+committed: a flake only sees what git tracks. A run keeps little — one
+table's requests at a time, deleted once judged — because a sweep's requests
+each carry the whole table, and the first long run of this filled a disk.
+
+Add `--work /Volumes/somewhere` (or set `ASKCOS_VERIFY_WORK`) to put the
+requests and answers on another disk; they are the bulk of a run, and the
+report itself is small.
+
+Everything above compares the two planners over `expander.TABLE`: four
+molecules, one tree. This compares them over **generated** tables
+(`askcos_verify.tables`), a hundred at a time, at every iteration budget from
+one up to the budget that exhausts each table — and it runs on a laptop in
+minutes, because upstream's planner is run in its own process rather than
+behind a gateway.
+
+**How upstream runs without a stack.** Both planners copy six module-level
+HTTP clients onto `self` in their constructor. `nix/golden/search_in_process.py`
+runs inside the planner's own conda environment
+(`nix run .#upstream-python-mcts`), imports the planner's own class, and
+assigns over three of those attributes — the expander, the pricer, the
+historian — with lookups into a table. Not a line of upstream is patched;
+selection, the tree, termination and path enumeration run as shipped. It is
+the fixed expander's seam moved from a socket at the gateway's edge to an
+attribute on the object, and it takes a search from several minutes to a
+fraction of a second.
+
+What that gives up: the gateway is not in the loop, so this says nothing
+about its validation, its model-name check or its expand-one cache. The
+fermenter flows above still cover those, over the hand table. And a run on
+anything but x86_64-linux uses the substituted environment
+`nix/upstream/modules.nix` records, so it is evidence about the search and
+not the reference.
+
+**The tables aim at upstream's branches**, not at chemistry: exact score
+ties, near ties, a precursor shared by two reactions, a precursor that is its
+own ancestor, the same outcome twice in one expansion, dead ends, buyable
+intermediates, buyability by price and by list and by both, a price carried
+on the expansion, an outcome RDKit cannot read, and options that make
+`max_trees`, `max_paths`, `max_branching` and the depth bound bite.
+`verify/tests/test_tables.py` fails if the generator stops producing any of
+them. Every draw is a hash of the seed, so table 8 is table 8 everywhere.
+
+**Two verdicts, and each says `undecided` when the run could not have shown
+otherwise** — the saturated probes of runs 26, 35, 36 and 37, guarded against
+by name (`askcos_verify.fuzz`'s docstring lists the four, and
+`verify/tests/test_fuzz.py` makes each one fire):
+
+- `agreement`: the port against upstream, search by search, by
+  `compare.judge_trees` at the same 1e-9. Undecided unless every lens
+  confirmed on some search and upstream's *perturbed* search refuted against
+  the port's unperturbed one.
+- `amplification`: upstream against upstream with its model scores moved.
+  Undecided unless some budget was partial — some routes found, not yet the
+  final ones — and unless the largest jitter, a control, moved a route.
+
+### What it found, 2026-12-02, on the laptop
+
+**A fault in the port, on the first run that reached it.** Generated table 8
+at a jitter of 0.01: upstream answered in 6.5 seconds and the port's module
+trapped with a bare `unreachable`. Replayed natively it was killed for
+memory. `search_graph::paths::product` built the whole cartesian product of
+a reaction's precursor sub-routes and truncated it to `max_trees` afterwards;
+upstream's is a generator that `get_rxn_paths` breaks out of. Same answer,
+and 500³ cloned sub-routes for a reaction with three precursors holding 500
+each. Fixed by cutting while counting, with four tests beside it. The hand
+table has four routes and could never have reached this; a real search over
+a real model would have, in a tab, with no message.
+
+One thing the fault taught the harness: a trap leaves the WASM module
+unusable, so every request after it failed the same way and one fault first
+read as 3,593. The first is now counted as the disagreement and the rest
+apart from it.
+
+**Agreement, with the fix in:**
+
+| | Tables | Searches compared | Differing | Worst score difference | Searches whose routes were compared |
+|---|---|---|---|---|---|
+| `tree_search_mcts` | 100 | 6,533 | 0 | 0 | 3,240 |
+| `tree_search_retro_star` | 33 | 8,279 | 0 | 0 | 4,572 |
+
+For Retro* this is also the first comparison of how *often* the planner asks:
+with no gateway cache between the planner and the table, `asked` is the
+planner's own list on both sides, repeats included, which is the half of that
+lens run 57 had to give up.
+
+**Amplification** — budgets at which upstream's own search changed when its
+model scores were moved, out of every budget run:
+
+| Planner | Jitter | Budgets | Partial | Order changed | Routes changed | …of which on tables with no exact ties |
+|---|---|---|---|---|---|---|
+| MCTS | 1e-4, the ports' measured error | 1,630 | 399 | 26 | **0** | 0 of 561 |
+| MCTS | 1e-2 | 1,630 | 399 | 320 | 41 | 30 of 561 |
+| MCTS | 0.2, the control | 1,630 | 399 | 796 | 126 | 56 of 561 |
+| Retro\* | 1e-4, the ports' measured error | 2,139 | 471 | 883 | **1** | 1 of 661 |
+| Retro\* | 1e-2 | 2,139 | 471 | 1,765 | 24 | 4 of 661 |
+| Retro\* | 0.2, the control | 2,139 | 471 | 1,951 | 211 | 73 of 661 |
+
+Forty seeds make 33 tables for Retro\*: the seven with an unreadable outcome
+are left out, because that planner's `canonicalize_smiles` raises where MCTS's
+skips, and one such outcome ends every search that reaches it.
+
+Read with four cautions, because this is the measurement most easily
+over-read:
+
+- **The two planners are not alike, and Retro\* is the sensitive one.** At the
+  ports' measured error MCTS's order of expansion changed at 26 of 1,630
+  budgets and Retro\*'s at 883 of 2,139. MCTS's selection ignores the model
+  score until a terminal has been found beneath a reaction; Retro\* turns the
+  score into a cost at once and always expands the cheapest chemical in the
+  whole tree, so two costs a ten-thousandth apart swap places freely.
+- **For Retro\*, a route did move at the measured error.** Once: one budget
+  of 2,139, on one table of 33, with no exact tie involved and while the
+  search was partial. So the amplification claim is *refuted* for that
+  planner, in the way the claim was always allowed to be: it is the
+  measurement. It is the first evidence that `Routes` cannot be an exact
+  claim once the port's own scores drive a budget-bounded Retro\* search, and
+  it puts a number on how often: rarely, and not never.
+- **For MCTS, only exact ties moved.** Every one of its 26 order changes at
+  1e-4 is on a table with exactly tied scores, which *any* perturbation
+  breaks; on tables without them nothing moved, and no route changed
+  anywhere. An earlier draft of the generator did produce one tied table
+  where a route changed at one budget. Whether real model scores ever tie
+  exactly is a question about `retro_template_relevance`, not answered here.
+- **These are generated tables.** Forty to a hundred and twenty molecules, a
+  few reactions each. A real expansion returns dozens of candidates with
+  scores much closer together, so the real rates are more likely higher than
+  lower. And it is upstream against upstream throughout: the search's
+  sensitivity, not the port's error.
+
+So the named gap of run 37 is closed as far as a table can close it: the
+partial regime exists, the instrument can see a route move, and at the ports'
+measured error it sees none for MCTS and one for Retro\*. What follows from
+that is PLAN phase 5's decision borne out rather than changed — `Routes`
+first, and for a budget-bounded search with the port's own scores, routes
+compared as a set with a stated tolerance for the occasional one, not as an
+identity. What is still not measured is the same question under a real
+model's score distribution, which needs recorded real expansions rather than
+a larger generator.
 
 ## The two leaf models the search calls
 
@@ -517,7 +665,7 @@ never heard of as absent rather than slow.
 flake.nix            ferment (pinned) + nixpkgs; the client CLI, the VM's envs
 askcos_verify/
   settings.py        config defaults, ports, where things live on the VM
-  cli.py             create, attach, stack up/down, tab, experiment, board
+  cli.py             create, attach, stack up/down, tab, experiment, board, fuzz
   server.py          the VM's server: ferment's app, /askcos/stack, /gateway
   agent.py           the workload agent: the volume, process-compose
   stack.py           what runs: the launchers, from the flake's own data
@@ -529,6 +677,8 @@ askcos_verify/
   implementations.py one interface over either implementation, so a run can ask about itself
   seed.py            loading upstream's reference data, and clearing it first
   expander.py        the one-step model as a table, served where the gateway looks
+  tables.py          generated tables: many small worlds, each a hash of its seed
+  fuzz.py            both planners over those tables at every budget, and what was found
   compare.py         the claims a run makes, judged into verdicts
   refdata.py         Mongo's contents as one blob, and what it is keyed on
   datasets.py        upstream's seed data, and the stash that outlives a fermenter

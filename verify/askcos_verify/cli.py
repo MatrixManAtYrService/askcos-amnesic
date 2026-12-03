@@ -920,6 +920,75 @@ def checkpoint(
         _fail(e)
 
 
+@app.command()
+def fuzz(
+    planner: Annotated[str, typer.Argument(help="mcts or retro_star")] = "mcts",
+    seeds: Annotated[str, typer.Option(help="Tables to generate, as FIRST:COUNT")] = "0:20",
+    sweep_to: Annotated[
+        int, typer.Option(help="The largest iteration budget; every smaller one is run too")
+    ] = 80,
+    jitters: Annotated[
+        str,
+        typer.Option(help="Score perturbations to run, comma-separated; the largest is the control"),
+    ] = "1e-4,1e-2,0.2",
+    measured: Annotated[
+        float, typer.Option(help="The jitter whose verdict is reported: the ports' measured error")
+    ] = 1e-4,
+    jobs: Annotated[int, typer.Option(help="Upstream processes to run at once")] = 4,
+    out: Annotated[Path, typer.Option(help="Where the report is written")] = Path("fuzz.json"),
+    work: Annotated[
+        Path | None,
+        typer.Option(
+            envvar="ASKCOS_VERIFY_WORK",
+            help="Where requests and answers are kept: the bulk of a run, tens of "
+            "megabytes a table while it is judged (default: beside --out)",
+        ),
+    ] = None,
+) -> None:
+    """Compare the port's search with upstream's over generated tables, on this machine.
+
+    No fermenter and no stack: upstream's own planner runs in its own
+    environment with its callees answering from a table
+    (`nix/golden/search_in_process.py`), and the port replays every search it
+    ran. Two verdicts come back — whether the two agree, and whether a
+    perturbation of the ports' measured size ever changed a route — and each
+    says `undecided` rather than `confirmed` when the run could not have
+    shown otherwise. `askcos_verify.fuzz` has the reasoning.
+
+    On a machine that is not x86_64-linux the planner's environment carries
+    the substitutions `nix/upstream/modules.nix` records, so a run here is
+    evidence about the search and not the reference; the same command on a
+    fermenter is.
+    """
+    # Imported here: it pulls in the comparison, which the commands that only
+    # talk to a fermenter have no use for.
+    from askcos_verify import fuzz as fuzzing  # noqa: PLC0415
+
+    try:
+        first, count = (int(part) for part in seeds.split(":"))
+        root = _repo_root()
+        kept = (work or out.with_suffix(".work")).resolve()
+        log(f"{count} table(s) from seed {first}, budgets up to {sweep_to}, {planner}...")
+        report = fuzzing.measure(
+            root,
+            planner,
+            list(range(first, first + count)),
+            jitters=[float(j) for j in jitters.split(",") if j.strip()],
+            measured=measured,
+            sweep_to=sweep_to,
+            work=kept,
+            jobs=jobs,
+        )
+    except (ValueError, KeyError, fuzzing.Broken) as e:
+        _fail(e)
+    out.write_text(json.dumps(report, indent=1) + "\n")
+    for name in ("agreement", "amplification"):
+        log(f"{name}: {report[name]['verdict']} — {report[name]['why']}")
+    log(f"{report['upstream_searches']} upstream searches -> {out}")
+    if "refuted" in (report["agreement"]["verdict"], report["amplification"]["verdict"]):
+        raise typer.Exit(1)
+
+
 def main() -> None:
     app()
 

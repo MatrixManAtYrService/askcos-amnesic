@@ -66,12 +66,60 @@ one expansion and the recording reported the depth as the list's doing.
 upstream-against-itself runs had: a search that explores everything cannot
 lose a route to reordering. The table is too small to ask the
 amplification question — route discovery goes from none at two iterations to
-all at three, with no budget in between — and that gap is unchanged by the
-port existing. `verify/README.md` carries the detail.
+all at three, with no budget in between. That question, and the wider one of
+whether the port agrees on any tree but this one, are asked of generated
+tables instead; see the next section.
 
 The perturbed arm refuted `tree-scores` and confirmed the other five, which
 is the perturbation itself and not a finding: that arm moves the table's model
 scores by the ports' measured error budget on purpose.
+
+## Over many trees: the generated tables
+
+The two runs above are one tree each. `askcos-verify fuzz mcts` compares the
+same two implementations, by the same six claims at the same 1e-9, over
+tables generated to reach the branches the hand table cannot — ties, shared
+precursors, loops, duplicate outcomes, dead ends, buyable intermediates,
+unreadable outcomes, and `max_trees`, `max_paths`, `max_branching` and the
+depth bound all biting — at every iteration budget from one to exhaustion.
+Upstream's planner runs in its own process with its callees answering from
+the table (`nix/golden/search_in_process.py`), so there is no gateway in this
+comparison and nothing here is a claim about one. `verify/README.md`, "Many
+tables, with no stack", has the method and its guards.
+
+**2026-12-02, on the laptop: 100 tables, 6,533 searches, none differing,
+worst score difference 0**; 3,240 of them enumerated routes and so compared
+routes. Measured on arm64 with the substituted environment, so it is evidence
+about the search and is not yet the x86_64 reference.
+
+**It found a fault before it confirmed anything.** The port's route
+enumeration built a reaction's whole cartesian product of precursor
+sub-routes and then cut it to `max_trees`; upstream's is a generator and is
+cut while counting. Identical answers, and on generated table 8 the port ran
+out of memory on a search upstream answered in 6.5 seconds — a bare
+`unreachable` trap, which is all a tab would have shown. Fixed in
+`search_graph::paths::product`, with tests. It is on this page rather than
+only in the commit because it is what the hand table was structurally unable
+to find: four routes cannot overflow anything.
+
+**Amplification is now measured rather than named.** Upstream against
+upstream with its model scores moved, over the same tables and budgets:
+
+| Jitter | Budgets | Partial | Order changed | Routes changed |
+|---|---|---|---|---|
+| 1e-4, the ports' measured error | 1,630 | 399 | 26 | **0** |
+| 1e-2 | 1,630 | 399 | 320 | 41 |
+| 0.2, the control | 1,630 | 399 | 796 | 126 |
+
+All 26 order changes at 1e-4 are on tables with exactly tied scores, which
+any perturbation breaks; on the 561 budgets of tables without them nothing
+moved. So at the ports' measured error this search loses no route on these
+tables, and the instrument demonstrably can see one move.
+[Retro\*](retro_star.md) is a different story at the same error: it reorders
+freely, and the routes it found changed once. What none of this shows is the
+same thing under a real model's score distribution, where candidates are far
+more numerous and closer together; that needs recorded real expansions and is
+the remaining gap.
 
 ## What replaces what
 
@@ -296,10 +344,13 @@ the golden file would quietly become the definition of correct.
   side.
 - **`return_first`**, which stops the search at the first route found and
   turns off scoring and clustering. Implemented, never exercised.
-- **Route-level amplification**, still the named gap it was: the table is too
-  small to ask the question, because route discovery goes from none at two
-  iterations to all at three with no budget in between. `verify/README.md`
-  carries the detail; it is unchanged by the port existing.
+- **Route-level amplification under a real model's scores.** Measured over
+  generated tables (above): no route moves at the ports' error. Not measured
+  where scores are as dense as a real expansion's.
+- **The generated-table comparison on x86_64**, at upstream's own pins. It has
+  only been run on the laptop.
+- **The gateway, over anything but the hand table.** The generated tables are
+  searched with no gateway in the loop.
 - **The `KeyError` upstream raises** when path enumeration meets a reaction
   with no precursors. The port refuses instead, naming it. It cannot arise
   from a search either implementation ran.

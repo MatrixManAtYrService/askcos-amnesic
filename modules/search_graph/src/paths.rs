@@ -337,10 +337,7 @@ fn rxn_steps(tree: &Tree, rxn: &str, above: &[String], options: &Enumeration) ->
         .map(|c| chem_routes(tree, c, above, options))
         .collect();
     let mut out: Vec<Step> = Vec::new();
-    for combo in product(&per_precursor) {
-        if matches!(options.max_trees, Some(limit) if out.len() >= limit) {
-            break;
-        }
+    for combo in product(&per_precursor, options.max_trees) {
         // Upstream sorts the combination by its leading brace count,
         // descending and stably: the deepest branch of a route is written
         // first. See the module docs for why this is the same key.
@@ -354,25 +351,53 @@ fn rxn_steps(tree: &Tree, rxn: &str, above: &[String], options: &Enumeration) ->
     out
 }
 
-/// `itertools.product`: the rightmost input varies fastest, and any empty
-/// input means no combinations at all.
-fn product(inputs: &[Vec<Branch>]) -> Vec<Vec<Branch>> {
-    let mut out: Vec<Vec<Branch>> = vec![Vec::new()];
-    for choices in inputs {
-        if choices.is_empty() {
-            return Vec::new();
-        }
-        let mut next = Vec::with_capacity(out.len() * choices.len());
-        for prefix in &out {
-            for choice in choices {
-                let mut one = prefix.clone();
-                one.push(choice.clone());
-                next.push(one);
-            }
-        }
-        out = next;
+/// `itertools.product`, cut at `limit`: the rightmost input varies fastest,
+/// and any empty input means no combinations at all.
+///
+/// **The cut is made while counting, not after.** Upstream's product is a
+/// generator and `get_rxn_paths` breaks out of it at `max_trees`, so it never
+/// holds more than that many combinations. An earlier version of this built
+/// the whole product and then truncated — the same answer, and 500³ cloned
+/// sub-routes for a reaction with three precursors that each have 500. That
+/// is a search upstream answers in seconds and this crate could not answer at
+/// all: killed natively, a bare `unreachable` trap in a tab. Found by
+/// `askcos_verify.fuzz` on generated table 8, which the hand-written table is
+/// far too small to reach.
+fn product(inputs: &[Vec<Branch>], limit: Option<usize>) -> Vec<Vec<Branch>> {
+    if inputs.iter().any(Vec::is_empty) {
+        return Vec::new();
     }
-    out
+    let mut out: Vec<Vec<Branch>> = Vec::new();
+    // An odometer over the inputs: `at[i]` is the choice taken from input `i`.
+    let mut at = vec![0usize; inputs.len()];
+    loop {
+        if matches!(limit, Some(limit) if out.len() >= limit) {
+            return out;
+        }
+        out.push(
+            inputs
+                .iter()
+                .zip(&at)
+                .map(|(choices, &i)| choices[i].clone())
+                .collect(),
+        );
+        // Advance the rightmost wheel that has somewhere to go, and reset
+        // every wheel to its right. No wheel left to advance: done — which is
+        // also where a product of no inputs ends, after its one empty
+        // combination.
+        let mut wheel = inputs.len();
+        loop {
+            if wheel == 0 {
+                return out;
+            }
+            wheel -= 1;
+            at[wheel] += 1;
+            if at[wheel] < inputs[wheel].len() {
+                break;
+            }
+            at[wheel] = 0;
+        }
+    }
 }
 
 /// Label a route's nodes and read off its two graph attributes.
@@ -536,4 +561,57 @@ pub fn node_dict(tree: &Tree) -> HashMap<String, serde_json::Value> {
         out.insert(key.clone(), value);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{product, Branch};
+
+    fn leaves(prefix: &str, count: usize) -> Vec<Branch> {
+        (0..count)
+            .map(|i| Branch {
+                smiles: format!("{prefix}{i}"),
+                step: None,
+            })
+            .collect()
+    }
+
+    fn spelled(combos: &[Vec<Branch>]) -> Vec<String> {
+        combos
+            .iter()
+            .map(|combo| combo.iter().map(|b| b.smiles.as_str()).collect::<Vec<_>>().join(","))
+            .collect()
+    }
+
+    /// `itertools.product("ab", "xyz")`: the rightmost input varies fastest.
+    #[test]
+    fn the_product_is_in_itertools_order() {
+        let got = product(&[leaves("a", 2), leaves("x", 3)], None);
+        assert_eq!(spelled(&got), ["a0,x0", "a0,x1", "a0,x2", "a1,x0", "a1,x1", "a1,x2"]);
+    }
+
+    #[test]
+    fn the_cut_keeps_the_first_combinations_in_that_order() {
+        let got = product(&[leaves("a", 2), leaves("x", 3)], Some(4));
+        assert_eq!(spelled(&got), ["a0,x0", "a0,x1", "a0,x2", "a1,x0"]);
+    }
+
+    #[test]
+    fn an_empty_input_means_no_combinations_and_no_inputs_means_one() {
+        assert!(product(&[leaves("a", 2), Vec::new()], None).is_empty());
+        let none = product(&[], None);
+        assert!(none.len() == 1 && none[0].is_empty());
+        assert!(product(&[], Some(0)).is_empty());
+    }
+
+    /// Three precursors with 500 sub-routes each is 125 million combinations,
+    /// of which upstream's generator makes 500 before `get_rxn_paths` breaks.
+    /// Building them all first is what could not be done; see `product`.
+    #[test]
+    fn a_cut_product_is_never_built_whole() {
+        let wide = [leaves("a", 500), leaves("b", 500), leaves("c", 500)];
+        let got = product(&wide, Some(500));
+        assert_eq!(got.len(), 500);
+        assert_eq!(spelled(&got[499..]), ["a0,b0,c499"]);
+    }
 }
