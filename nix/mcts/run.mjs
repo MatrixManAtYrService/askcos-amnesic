@@ -11,7 +11,7 @@
 // No chemistry module, no weights, no inference backend: everything the search
 // would have asked a service for is in the request. See
 // `modules/mcts/src/recorded.rs` for why the comparison is built that way.
-import { createReadStream, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, createReadStream, openSync, readFileSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,7 +28,15 @@ await mcts.default({
   module_or_path: readFileSync(resolve(moduleDir, "mcts/mcts_bg.wasm")),
 });
 
-const answers = [];
+// Written as they come, not joined at the end: a sweep of one large search is
+// hundreds of trees of megabytes each, and together they are longer than the
+// longest string V8 will build.
+const out = openSync(resolve(outPath), "w");
+let answered = 0;
+const answer = (text) => {
+  writeSync(out, text + "\n");
+  answered += 1;
+};
 const lines = createInterface({
   input: createReadStream(resolve(requestsPath)),
   crlfDelay: Infinity,
@@ -40,7 +48,7 @@ for await (const text of lines) {
   const trimmed = text.trim();
   if (!trimmed || trimmed.startsWith("#")) continue;
   try {
-    answers.push(mcts.searchRecorded(trimmed));
+    answer(mcts.searchRecorded(trimmed));
   } catch (error) {
     // A request the module refused to read at all. Recorded as an answer of
     // its own rather than thrown: a run that stopped early is otherwise
@@ -51,7 +59,7 @@ for await (const text of lines) {
     } catch {
       target = "";
     }
-    answers.push(
+    answer(
       JSON.stringify({
         outcome: "unreadable_request",
         target,
@@ -62,5 +70,5 @@ for await (const text of lines) {
   }
 }
 
-writeFileSync(resolve(outPath), answers.join("\n") + "\n");
-console.error(`mcts: ${answers.length} answer(s) -> ${outPath}`);
+closeSync(out);
+console.error(`mcts: ${answered} answer(s) -> ${outPath}`);

@@ -63,12 +63,17 @@ class Params:
     """What the run was submitted with (`--param name=value`)."""
 
     targets: str = "corpus/crossed.txt"
-    # The expand_one stack and the planner that searches over it.
-    modules: str = "mongo,gateway,template_relevance,fast_filter,scscore,mcts"
+    # The planner, the expansion service it asks through the gateway, and the
+    # three models and the database that service asks in turn. `expand_one`
+    # has to be named: run 62 left it out, the gateway's request to it was
+    # refused, and MCTS read that as twelve targets with no precursors.
+    modules: str = "mongo,gateway,template_relevance,fast_filter,scscore,expand_one,mcts"
     model: str = "bkms_metabolic"
     profile: str = "bkms"
-    # The crossing runs every budget up to this one.
-    budget: int = 30
+    # The crossing runs every budget up to this one. Not 30: a sweep's answers
+    # are each a whole tree, and at 30 one target's came to more than the
+    # port's runner could hold (run 62).
+    budget: int = 20
     # The end-to-end arm asks upstream's stack once a budget, so only these.
     budgets: str = "5,10,20,30"
     # 0 reverses exact ties and moves no score; the largest is the control.
@@ -226,6 +231,15 @@ def ended(
             )
         else:
             upstream[target] = answers
+
+    if upstream and not any(
+        answers[str(top)]["stats"]["total_reactions"] for answers in upstream.values()
+    ):
+        raise Broken(
+            f"upstream's stack found no reaction for any of {len(upstream)} target(s) at "
+            f"{top} iterations: its expansion is failing, which MCTS reports as a dead end "
+            "and not as an error. See the gateway's and mcts's logs."
+        )
 
     cases = work / "live.cases.jsonl"
     asked = crossed.live_cases(planner, list(targets), top)
