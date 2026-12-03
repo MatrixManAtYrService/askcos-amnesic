@@ -1062,8 +1062,29 @@ remains, and is the one real conversion.
   recorder inside upstream's process, because everything the search's callees
   told it is in the answer upstream gives back;
   `docs/equivalence/tree_search.md` carries the numbers, the five deliberate
-  divergences and the named gaps. The route-level amplification gap is
-  unchanged by it: the table is too small to ask the question.
+  divergences and the named gaps. The route-level amplification gap was
+  unchanged by it — the table is too small to ask the question — and is
+  closed, as far as a table can close it, by the next item.
+- **Both planners are measured over generated tables, with no stack**
+  (2026-12-02, `askcos-verify fuzz`, on the laptop): upstream's own planner
+  class run in its own process with its callees answering from a table
+  (`nix/golden/search_in_process.py`), over 100 tables for MCTS and 33 for
+  Retro\*, at every iteration budget up to exhaustion — 6,533 and 8,279
+  searches. No search
+  differs between upstream and the port once one fault was fixed, and that
+  fault is the reason to keep the instrument: the port's route enumeration
+  built a whole cartesian product before cutting it to `max_trees`, and ran
+  out of memory on a search upstream answered in seconds. The amplification
+  arm now has a partial regime to look at. At the ports' measured error of
+  1e-4, MCTS loses no route and changes order only where scores tie exactly;
+  Retro\* changes order at 41% of budgets and changed the routes found at one
+  budget of 2,139. That is the "`Routes` first, `Explored` second" decision
+  below borne out by measurement, with one sharpening: for Retro\* driven by
+  the port's own scores, `Routes` has to be a set comparison with a stated
+  allowance, not an identity. `verify/README.md`, "Many tables, with no
+  stack", has the numbers and the cautions about reading them. Still open: the
+  same question under a real model's score distribution, and this run on
+  x86_64 at upstream's own pins.
 - **`expand_one` is measured** (run 54, 2026-12-02): upstream's own
   controller with its six callees recorded, the port replaying them, 2,025
   outcomes over 75 molecules agreeing on precursors, order, properties and
@@ -1268,6 +1289,92 @@ endpoint's shape:
     already has them; neither is currently exposed by it.
 
 ### 6. UI, cache, telemetry
+
+**Revised 2026-12-02, after the prior-art review of the amnesic pattern**
+(`RESEARCH_PROMPT_AMNESIC.md` asks, `RESEARCH_PROMPT_AMNESIC_RESULT.md`
+answers). What follows this block is the phase as first written; where the two
+disagree, this block wins, and the stages below are the order of work.
+
+What the review changed:
+
+- **A service worker is required, not an extra.** Checked in upstream's
+  frontend at our pin: every API call but three goes through the one `fetch`
+  in `common/api.js`, and molecule images do not — `common/drawing.js` builds
+  `/api/draw/?...` and the browser loads it by URL, in about ten places. A
+  `fetch` patch alone is a UI with no structures. So: one dispatcher in the
+  page, two ways in — the patched `fetch`, and a service worker that forwards
+  URL-loaded requests to the tab that made them. The worker holds no state; a
+  browser kills it after about thirty seconds.
+- **A state file is downloaded and uploaded.** The file pickers are
+  Chromium-only and OPFS persistence is unreliable across browsers, so OPFS is
+  a cache between saves at most, and is not in the first build at all. The
+  "cache lives in OPFS" decision in the table above waits on a measurement.
+- **A change to state is a row operation from the first one**: upsert or
+  delete, by primary key, with an operation id and a clock. Nothing consumes
+  that yet. It is the one choice that keeps an overlay over immutable Parquet,
+  a CRDT and a social-protocol store possible, and it costs nothing now.
+- **The file says what it was made against**: format version, build, and per
+  dataset a content hash and a schema version. Refuse on a schema mismatch
+  rather than guess.
+- **Decided to wait**: the CRDT library, ATproto (its private data went to
+  public beta the day the review was written), the extension, a hosted mode,
+  OPFS quotas.
+
+**The recording is the bus.** The review's second recommendation is one call
+bus that is both the trace and the replay log. It exists already: it is the
+`Recording` each port replays, and the `Incomplete { missing }` a port answers
+with when its recording is short. So a live search is a loop — run the search
+over the recording, fetch the first missing answer from the live modules, add
+it, run again — until nothing is missing. Three things follow:
+
+- no verified code changes: what ran 14,812 comparisons against upstream is
+  what runs in the tab;
+- the state file, the debug panel and the cache are one object, and a saved
+  recording replays with no model loaded, which is this phase's exit;
+- a recording made by the live port is a table, so
+  `nix/golden/search_in_process.py` runs upstream's planner over it on a
+  laptop — agreement and amplification under a real model's scores, which is
+  the gap phase 5 left open.
+
+The cost is one re-run of the search per expansion. Expected to be nothing
+beside a 120 ms expansion; **not measured**, and if it is wrong the fallback
+is a resumable search, not a different design.
+
+**Three decisions, 2026-12-02:**
+
+- **The clone sits in an iframe inside our shell.** Upstream's layout owns the
+  whole viewport, so a bar injected into it would be fought by it; an iframe
+  keeps our chrome and CSS out of the clone entirely. The runtime lives in the
+  shell, so both views still talk to the same objects ("Why one page with two
+  views" stands). The price is mirroring the clone's URL into the address bar.
+- **`amnesic/` is a directory here with a flake of its own**, as the crates
+  are, under one rule: it imports nothing from ASKCOS. It holds the
+  dispatcher, the service worker, the bus, the state-file codec, the storage
+  adapters and the shell. Schemas, routes and services stay in `web/`.
+  Publishing waits. ("Amnesic" is also Tails' word, for nearly the same
+  thing.)
+- **The first build ships `bkms_metabolic`**, because it is the one measured;
+  `pistachio` is the first thing after it, by the same pipeline, because
+  enzymatic chemistry alone is a weak demonstration.
+
+**Stages**, each checked before the next:
+
+| | Deliverable | Checked by |
+|---|---|---|
+| 1 | live `expand_one` under node: chemistry, template relevance, filter, scorer and pricer composed for the first time | upstream's service on the fermenter, over the expand_one corpus |
+| 2 | a live search under node, by the loop above | upstream's planner over the port's own recording (laptop); routes as a set against upstream end to end (fermenter) |
+| 3 | the runtime in a tab: workers, the submit-then-poll job runner, one dispatcher | the tab's state file replayed under node gives the same digest |
+| 4 | upstream's frontend, patched at its one `fetch`, with the service worker for images | one target searched in the Tree Builder; an unported path answers "not in this build" |
+| 5 | the shell: top bar, save and load, the debug panel over the recording, the capabilities panel | save, close the tab, load, replay with no model fetched |
+| 6 | one static bundle on a LAN with the isolation headers | a second laptop, internet unplugged |
+
+Not in the first build: the dataset terms switch, the OPFS cache, Retro\*'s
+value network, the pathway ranker, clustering, hosting the model anywhere but
+beside the page.
+
+Known and unsized: **drawing**. `nix/chem` exposes none, and upstream's
+`/api/draw` is its own Python over RDKit. The plan is RDKit's SVG drawer
+behind the same route, held to "looks right" and not to identity.
 
 Two deliverables: the clone, and the control surface beside it ("The two
 views"). The clone first, because the amnesic view's job is to manage state
