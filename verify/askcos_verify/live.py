@@ -29,11 +29,14 @@ What may differ, and is counted rather than hidden:
   template can be in one arm and out of the other on rounding. A result one
   arm lacks is allowed only if its score is at or below the lowest score the
   other arm kept; anything higher is a template one arm lost.
-- **Order between precursors whose scores the model's rounding can swap.**
-  `precursor_score` is `K / s`: a numerator from prices and shapes, divided
-  by the model score. So order is not claimed. What is claimed is that `K`
-  agrees to rounding and `s` agrees to the model's bound — and then every
-  reordering is counted, with the largest score gap one crossed.
+- **Order among precursors the reference scores exactly equal.**
+  `rdchiral_cpp` gathers one template's outcomes in a `std::unordered_set`,
+  so they arrive in whatever order that C++ library's string hash gives:
+  libstdc++ in upstream's build, libc++ in the port's WASM. Outcomes of one
+  template share a model score, and isomers share a numerator, so they tie on
+  `precursor_score` and the stable sort keeps the arrival order. The claim is
+  that nothing else is reordered: any swapped pair whose reference scores
+  differ at all refutes it.
 
 `undecided` wherever a claim could not have failed: no shared questions, no
 plausibility on each side of the threshold, no molecule with a price.
@@ -100,7 +103,12 @@ class Leaf:
                 self.notes.append(f"{where} (by {delta:.3g})")
 
     def as_json(self) -> dict[str, Any]:
-        return dataclasses.asdict(self)
+        # An answer one arm lacks differs "by infinity", which JSON cannot
+        # carry: a report holding one could be written and never read back.
+        found = dataclasses.asdict(self)
+        if not math.isfinite(self.worst):
+            found["worst"] = None
+        return found
 
 
 def _relative(a: float, b: float) -> float:
@@ -126,6 +134,9 @@ def _retro(
     """Compare one retro answer. Returns the raw outcomes allowed as tail."""
     if a is None or b is None:
         if a is not b:
+            # Asked of both and answered by one: a compared question, or a
+            # backend that failed everywhere would leave the claim undecided.
+            leaf.shared += 1
             leaf.differ(math.inf, f"{smiles}: the backend answered one arm only", beyond=True)
         return set()
     mine: dict[str, list[float]] = {}
@@ -461,6 +472,32 @@ def judge(
     claims.append(
         _leaf_claim(numerators, arms, "the rerank's numerator (prices and shapes) the same", None)
     )
+    # rdchiral_cpp gathers one template's outcomes in a hash set, so the order
+    # they arrive in belongs to the C++ library it was built with, and the
+    # stable sort carries that order through wherever the scores tie exactly.
+    # Those are the only reorderings a faithful arm may show.
+    order = "the same order, except among precursors the reference scores exactly equal"
+    if not molecules:
+        claims.append(expansion_claim("order", order, "undecided", "nothing was compared"))
+    elif widest_gap > 0:
+        claims.append(
+            expansion_claim(
+                "order",
+                order,
+                "refuted",
+                f"a pair {widest_gap:.3g} apart (relative) changed places at {widest_where}",
+            )
+        )
+    else:
+        claims.append(
+            expansion_claim(
+                "order",
+                order,
+                "confirmed",
+                f"{same_order} of {len(molecules)} molecule(s) in the same order; "
+                f"{reordered} reordered, every swapped pair an exact tie",
+            )
+        )
 
     return Report(
         arms,

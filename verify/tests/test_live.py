@@ -10,6 +10,7 @@ claim says `undecided` when it could not have failed.
 from __future__ import annotations
 
 import copy
+import json
 from typing import Any
 
 from askcos_verify import expansions, live
@@ -120,6 +121,7 @@ def test_an_arm_against_itself_confirms_every_claim() -> None:
         "precursors",
         "model_scores",
         "numerators",
+        "order",
     }
 
 
@@ -190,12 +192,28 @@ def test_a_precursor_only_one_arm_kept_is_refuted_unless_the_retro_tail_explains
     assert report.expansion["excused_at_the_retro_tail"] == 1
 
 
-def test_a_reordering_is_counted_and_not_claimed() -> None:
+def test_a_reordering_refutes_unless_the_pair_tied_exactly() -> None:
     both = recording("upstream").expansions[0].outcomes
     report = judged(b=recording("live", both[::-1]))
-    assert report.verdict == "confirmed"
+    assert verdicts(report)["order"] == "refuted"
     assert report.expansion["reordered"] == 1 and report.expansion["same_order"] == 0
     assert report.expansion["widest_score_gap_reordered"] > 0
+
+    # Two outcomes of one template: one model score, one numerator, one score.
+    tied = [outcome("CC(=O)O.O=C(O)c1ccccc1O", 0.6, -16.0, 1), outcome("CCO.OCC", 0.6, -16.0, 1)]
+    report = live.judge(
+        recording("upstream", tied), recording("live", tied[::-1]), callees(), callees()
+    )
+    assert verdicts(report)["order"] == "confirmed"
+    assert report.expansion["reordered"] == 1
+
+
+def test_a_report_with_a_one_sided_answer_is_still_json() -> None:
+    lost = copy.deepcopy(callees())
+    lost[TARGET]["retro"][KEY] = None
+    report = judged(lost)
+    assert verdicts(report)["retro"] == "refuted"
+    json.dumps(report.as_json(), allow_nan=False)
 
 
 def test_a_numerator_that_moved_is_refuted_while_a_model_score_inside_the_bound_is_not() -> None:

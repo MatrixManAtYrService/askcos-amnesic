@@ -1368,6 +1368,34 @@ is a resumable search, not a different design.
 | 5 | the shell: top bar, save and load, the debug panel over the recording, the capabilities panel | save, close the tab, load, replay with no model fetched |
 | 6 | one static bundle on a LAN with the isolation headers | a second laptop, internet unplugged |
 
+**Where the stages stand, 2026-12-03.**
+
+- **Stage 1: done, with two findings** (`docs/equivalence/live_expand_one.md`,
+  run 61). Every leaf inside its own bound; the same precursors for the 73
+  molecules upstream's stack answered. Upstream's retro service failed on two
+  molecules and reported them as dead ends; the port expanded both. And the
+  order of precursors that tie exactly differs, on 39 of 75 molecules,
+  because `rdchiral_cpp` returns one template's outcomes in hash-set order
+  and the WASM build has a different hash. That one reaches a search: the
+  planner expands children in rank order.
+- **Stage 2: begun.** Both planners search live under node
+  (`web/runtime/search.mjs`). Upstream's MCTS over the port's live recording
+  agrees on all 480 searches (laptop). Still owed: the same crossing on x86
+  at upstream's pins, which Retro\* needs because the laptop's RDKit cannot
+  read some `bkms_metabolic` precursors; and routes as a set against
+  upstream end to end, which is also what will say how much the tie order
+  costs.
+- **The loop is not free.** "Expected negligible" above was wrong. Rerunning
+  the search from the start after every expansion is about a third of the
+  time at 100 iterations and grows with the square of the budget. It also
+  exposed a cubic `Tree::hops` in `search_graph`, since fixed (4.4 s to
+  155 ms for one replay, content unchanged). Budgets much beyond the default
+  will need the search to resume rather than replay.
+- **Sensitivity is higher on real scores than on generated tables.** Moving
+  scores by 1e-4 changed MCTS's routes at 2 of 120 budgets and its order at
+  13, against none on the tables. The ports' measured error is 2.4e-5 on a
+  model score.
+
 Not in the first build: the dataset terms switch, the OPFS cache, Retro\*'s
 value network, the pathway ranker, clustering, hosting the model anywhere but
 beside the page.

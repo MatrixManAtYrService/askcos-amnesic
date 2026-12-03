@@ -586,6 +586,54 @@ genuine port bug, `serde_json` parsing floats without `float_roundtrip`.
 Reproducing it took seconds locally once the lens had pointed at it.
 `docs/equivalence/expand_one.md` carries the numbers and the gaps.
 
+## One expansion, live
+
+`expand_one_matches.py` has a third arm. After upstream has been recorded and
+the port has replayed that recording, the stages `catalogue` and `lived`
+write the buyables as the slim Parquet the tab reads and run
+`nix run .#live-expand-run` over the same corpus: the port expanding with its
+own chemistry, models and catalogue, nothing replayed. It leaves the same two
+files upstream's recorder does, answers and `callees.jsonl`, and
+`askcos_verify/live.py` judges them in two layers: each kind of callee over
+the questions both arms asked it, then which precursors survived.
+
+The live claims are printed as `live_claim=` and stored under `live` in the
+report. They do not move the experiment's own verdict, which is still the
+replay's: a live difference is a fact about the composition, and the replay
+is what says the orchestration is right.
+
+Run 61 confirmed every leaf and found two differences that are not rounding:
+upstream's retro service failed on two molecules, and precursors that tie
+exactly come out in a different order. `docs/equivalence/live_expand_one.md`
+has both. The second is now a claim of its own, `order`.
+
+## A search over the port's own expansions
+
+`askcos-verify crossed` is `fuzz` with the generated table replaced by what
+the port actually found. It runs the port's live search for each target
+(`nix run .#live-search-run`), takes the expansions out of the finished
+recording as the table, and runs upstream's planner over that table at every
+budget. Where upstream asks for a molecule the table lacks, the port's
+services are asked (`nix run .#live-world-run`) and the search is run again,
+up to eight rounds.
+
+```
+nix run ./verify# -- crossed mcts --catalogue buyables-slim.parquet \
+    --targets corpus/crossed.txt --budget 20 --out crossed.json
+```
+
+A hole in the base table on the first round means upstream's planner wanted
+an expansion the port's search never asked for, and refutes agreement
+whatever the rest says. Price and popularity asks are not that: on a machine
+whose RDKit is not upstream's they are mostly the same molecule spelled
+differently, and are counted as `respelled_by_upstream`.
+
+On the laptop, MCTS, six targets, budgets to 20: 480 of 480 searches agree
+with no score difference; a jitter of 1e-4 changed the order found at 13 of
+120 budgets and the routes at 2. Retro\* does not run there, because RDKit
+2026 cannot read some of the precursors and upstream's Retro\* raises on
+them. Both want the fermenter.
+
 ## The data, and why a fermenter can be deleted
 
 ```
