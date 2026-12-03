@@ -4,18 +4,11 @@
 # now everything ran under node; a tab is a different place, with a different
 # inference backend (ONNX Runtime Web rather than onnxruntime-python), real
 # download sizes and a memory ceiling.
-{ pkgs, lib, chem, modulesWasm, weights, duckdb, pricerFiles, pricerFixture }:
+{ pkgs, lib, chem, modulesWasm, weights, duckdb, ort, pricerFiles, pricerFixture }:
 let
   model = weights.templateRelevance.bkms_metabolic;
 
-  # ONNX Runtime Web is not in nixpkgs, so take the published package, pinned.
-  # 1.24.3 is the closest release to the onnxruntime the harness compares
-  # against (python 1.24.4); the web package has no 1.24.4.
-  ortVersion = "1.24.3";
-  ort = pkgs.fetchzip {
-    url = "https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-${ortVersion}.tgz";
-    hash = "sha256-rDv6xEn83YRcUgGHs/MiihUFlqvk/WWIbozUJnxYDiU=";
-  };
+  # Pinned in `nix/ort`, which the live node runner shares.
 
   page = pkgs.runCommand "askcos-browser-page" { } ''
     mkdir -p $out/chem $out/module $out/model $out/ort $out/duckdb

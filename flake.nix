@@ -44,7 +44,7 @@
             modulesWasm = modules.wasm;
           };
           browser = import ./nix/browser {
-            inherit pkgs lib chem weights duckdb;
+            inherit pkgs lib chem weights duckdb ort;
             modulesWasm = modules.wasm;
             # The page serves the same SQL and the same fixture the node arm
             # reads, rather than a second copy of either.
@@ -72,6 +72,13 @@
             modulesWasm = modules.wasm;
           };
           duckdb = import ./nix/duckdb { inherit pkgs lib; };
+          ort = import ./nix/ort { inherit pkgs; };
+          liveRun = import ./nix/live {
+            inherit pkgs lib chem weights duckdb ort;
+            modulesWasm = modules.wasm;
+            pricerFiles = pricerRun.runner;
+            pricerFixture = pricerRun.fixture;
+          };
           pricerRun = import ./nix/pricer {
             inherit pkgs lib duckdb;
             modulesWasm = modules.wasm;
@@ -79,12 +86,12 @@
         in
         f {
           inherit system pkgs upstream weights chem modules harness browser scscoreRun fastFilterRun
-            expandOneRun mctsRun retroStarRun duckdb pricerRun;
+            expandOneRun mctsRun retroStarRun duckdb pricerRun liveRun;
         });
     in
     {
       packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun
-        , expandOneRun, mctsRun, retroStarRun, duckdb, pricerRun, ... }:
+        , expandOneRun, mctsRun, retroStarRun, duckdb, pricerRun, liveRun, ... }:
         upstream.packages // {
           default = upstream.packages.upstream-stack;
 
@@ -119,6 +126,8 @@
           duckdb-wasm-node = duckdb.node;
           duckdb-wasm-browser = duckdb.browser;
           pricer-fixture = pricerRun.fixture;
+          live-expand-run = liveRun.expand;
+          live-expand-smoke = liveRun.check;
         } // browser.packages);
 
       apps = forAllSystems ({ system, harness, browser, ... }:
@@ -134,7 +143,7 @@
           (name: drv: { type = "app"; program = "${drv}/bin/${name}"; })
           (harness.apps // browser.apps));
 
-      checks = forAllSystems ({ harness, modules, pricerRun, expandOneRun, mctsRun, retroStarRun, ... }:
+      checks = forAllSystems ({ harness, modules, pricerRun, expandOneRun, mctsRun, retroStarRun, liveRun, ... }:
         harness.checks // {
           modules = modules.native;
           # Builds the runner and runs it over a fixture catalogue.
@@ -142,6 +151,9 @@
           # The same for the expansion runner, over a fixture recording: the
           # one shape two languages have to agree on by hand.
           expand-one-smoke = expandOneRun.check;
+          # The expansion with nothing recorded: the port's own chemistry,
+          # models and catalogue, and its recording replayed back.
+          live-expand-smoke = liveRun.check;
           # And for the tree search's, over the same table the comparison runs
           # on: the first case's expected answer is the tree upstream itself
           # produced from it in run 36.

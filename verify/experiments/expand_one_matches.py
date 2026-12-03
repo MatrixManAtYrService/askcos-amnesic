@@ -59,6 +59,20 @@ The stages, cheapest first:
    mapping is off on this path.
 3. `recorded` — upstream's own process, patched, one expansion per molecule.
 4. `replayed` — the port, over exactly that recording, under node.
+5. `lived` — the port again with **nothing recorded**: its own chemistry
+   module, its own template model, filter and scorer, its own catalogue.
+
+**The fifth stage is a different comparison, and is reported apart.** The
+first four isolate the orchestration, which is what gives a difference a
+name. They would confirm just as loudly if no two ported components had ever
+been run on each other's output — and until `nix/live` none had. The live arm
+expands the same corpus with the tab's services composed, and
+`askcos_verify.live` judges it against upstream in two layers: every callee's
+answers laid beside upstream's recorded ones, over the questions both were
+asked, and then the precursors that survived. Its claims are under `live` in
+the report and do not move this experiment's own verdict, which stays the
+orchestration's: a difference there is the port's reshaping, and a difference
+here could be any component's rounding, so the two are not one number.
 """
 
 from __future__ import annotations
@@ -71,13 +85,15 @@ from pathlib import Path
 from ferment.flow import FlowExperiment, experiment, note, stage
 from pydantic import BaseModel
 
-from askcos_verify import compare, datasets, expansions, stack
+from askcos_verify import buyables, compare, datasets, expansions, live, pricer, stack
 from askcos_verify.stages import (
     REPO,
     Broken,
     Deployed,
     Seeded,
     arch,
+    catalogue_path,
+    data_root,
     present,
     run_fetching,
     seed_key,
@@ -434,6 +450,115 @@ def replayed(upstream: Recording, commit: str, digest: str) -> Recording:
     return _described(recording, answers)
 
 
+@stage(
+    "expand-one-catalogue-{key}", checkpoint=True, uses_stack=False, reads=True, code=(buyables,)
+)
+def catalogue(start: Seeded, key: str, files: tuple[tuple[str, str], ...]) -> str:
+    """The catalogue the live arm prices from: the slim Parquet a page fetches.
+
+    Built from the files Mongo was seeded from, by the conversion
+    `pricer_matches` holds against the collection row for row
+    (`buyables.collapse`, upsert on `_id` in load order). That experiment is
+    where the conversion is judged; this stage only needs its output, and
+    writes it beside the run's recordings for the reason `catalogue_path`
+    gives.
+    """
+    root = data_root()
+    ordered = [(name, root / name) for name, _ in files]
+    if not ordered:
+        raise Broken(
+            "the profile named no buyables files, so the live arm would price everything at "
+            f"zero while upstream reads a seeded catalogue: use a priced profile "
+            f"({', '.join(sorted(datasets.PROFILES))})"
+        )
+    rows, census = buyables.collapse(ordered)
+    slim = buyables.write(rows, catalogue_path(key, "buyables-slim"), columns=buyables.ANSWER)
+    note(catalogue=str(slim), rows=census.rows, megabytes=f"{slim.stat().st_size / 1e6:.2f}")
+    return str(slim)
+
+
+@stage("expand-one-live-{commit}-{digest}", checkpoint=True, uses_stack=False, reads=True)
+def lived(
+    upstream: Recording,
+    commit: str,
+    digest: str,
+    model: str,
+    molecules: tuple[str, ...],
+    parquet: str,
+) -> Recording:
+    """Expand the corpus with the port's own services, nothing recorded.
+
+    `nix run .#live-expand-run` is the tab's runtime under node: the
+    Emscripten chemistry module, the template model under ONNX Runtime Web's
+    CPU-WASM build, the filter and scorer crates, DuckDB-WASM over `parquet`.
+    It writes the two files upstream's recorder writes, in the same shapes.
+
+    `upstream` is taken for its directory and so that this arm is not reused
+    beside a reference it was not run next to; none of its answers reach the
+    runner.
+    """
+    if not Path(parquet).exists():
+        raise Broken(f"no catalogue for the live arm to price from at {parquet}")
+    out = Path(upstream.path).parent
+    answers, callees = out / "live.jsonl", out / "live.callees.jsonl"
+    listing = _listing(molecules, commit)
+    said = run_fetching(
+        f"nix run .#live-expand-run -- {parquet} {listing} {answers} {callees} {model}",
+        what="expanding the corpus with the port's own services",
+    )
+    for line in (said or "").splitlines():
+        if line.startswith("live:"):
+            note(runner=line)
+    held = expansions.read_upstream(upstream.path)
+    recording = expansions.read_port(answers, arm="live", options=held.options, callees="live")
+    for expansion in recording.expansions:
+        if expansion.refused is not None:
+            note(refused=expansion.smiles, why=expansion.refused)
+    note(
+        arm=recording.arm,
+        molecules=len(recording.expansions),
+        outcomes=recording.outcomes,
+        dead_ends=recording.dead_ends,
+        refused=len(recording.refused),
+        recording=str(answers),
+    )
+    return _described(recording, answers)
+
+
+def _live_has_teeth(held: expansions.Recording, callees: live.Callees) -> dict[str, str]:
+    """Would the live comparison notice? Asked of the real recording.
+
+    Upstream against itself must confirm wherever it can decide, and against a
+    copy with one kept reaction's plausibility moved below the threshold must
+    refute. Cheap, and it is over the data the claims are about to be made on
+    rather than over a fixture that might be easier.
+    """
+    same = live.judge(held, held.model_copy(update={"arm": "copy"}), callees, callees)
+    threshold = held.options.filter_threshold
+    doctored = json.loads(json.dumps(callees))
+    moved = None
+    for smiles, recording in doctored.items():
+        for reaction, score in recording["plausibility"].items():
+            if score >= threshold:
+                recording["plausibility"][reaction] = threshold / 2
+                moved = f"{smiles}: {reaction}"
+                break
+        if moved:
+            break
+    broken = live.judge(held, held.model_copy(update={"arm": "doctored"}), callees, doctored)
+    plaus = next(j.verdict for j in broken.judgements if j.lens == "plausibility")
+    if same.verdict == "refuted" or (moved and plaus != "refuted"):
+        raise Broken(
+            f"the live comparison has no teeth: upstream against itself is {same.verdict}, and "
+            f"against a copy with {moved} pushed under the threshold `plausibility` is {plaus}"
+        )
+    return {
+        "against_itself": same.verdict,
+        "doctored_plausibility": plaus,
+        "moved": moved or "none",
+    }
+
+
 # -- the experiment -----------------------------------------------------------
 
 
@@ -479,6 +604,31 @@ def expand_one_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     for claim in judged.judgements:
         x.note(claim=f"{claim.verdict}: {claim.prediction} - {claim.why}")
 
+    # -- the port with nothing recorded -----------------------------------------
+    files = tuple(
+        (name, d)
+        for name, d in found
+        if f"{datasets.BY_NAME[name].database}.{datasets.BY_NAME[name].collection}"
+        == pricer.COLLECTION
+    )
+    parquet = catalogue(ready, key, files)
+    alive = lived(upstream, commit, digest, p.model, molecules, parquet)
+    here = Path(upstream.path).parent
+    upstream_callees = live.read_callees(here / "callees.jsonl")
+    live_callees = live.read_callees(here / "live.callees.jsonl")
+    teeth = _live_has_teeth(held, upstream_callees)
+    live_recording = expansions.read_port(
+        alive.path, arm="live", options=held.options, callees="live"
+    )
+    composed = live.judge(held, live_recording, upstream_callees, live_callees)
+    for claim in composed.judgements:
+        x.note(live_claim=f"{claim.verdict}: {claim.prediction} - {claim.why}")
+    x.note(
+        live_same_order=composed.expansion.get("same_order"),
+        live_reordered=composed.expansion.get("reordered"),
+        live_widest_gap=composed.expansion.get("widest_score_gap_reordered"),
+    )
+
     report = compare.summarise([judged])
     return x.report(
         commit=commit,
@@ -487,6 +637,7 @@ def expand_one_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         corpus_digest=digest,
         model=p.model,
         comparison_checked=checked,
-        arms={arm.arm: arm.model_dump() for arm in (upstream, ported)},
+        arms={arm.arm: arm.model_dump() for arm in (upstream, ported, alive)},
+        live={"teeth": teeth, **composed.as_json()},
         **report,
     )
