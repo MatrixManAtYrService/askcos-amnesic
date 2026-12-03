@@ -219,7 +219,70 @@ export function makeServices(deps) {
     }
   }
 
-  return { fill, spent };
+  return {
+    fill,
+    spent,
+    charge,
+    // The same services by name, for a caller one level up (`search.mjs`),
+    // which asks some of the same questions with different spellings.
+    prices,
+    scscore: (smiles) => scorer.scoreSmiles(smiles, scorerFp),
+    // `Chem.MolToSmiles(Chem.MolFromSmiles(x), isomericSmiles=True)`: no
+    // atom-map clearing, which is the search's canonical form and not
+    // `expand_one`'s.
+    canonicalPlain: (smiles) => chem.canonSmiles(smiles, false) || null,
+    numRings: (smiles) => chem.numRings(smiles),
+  };
+}
+
+// The port's answer in the shape upstream's `expand_one` returns, which is
+// what a search is handed. Upstream's last block moves every key it does not
+// keep at the top level into `precursor_properties` or `reaction_properties`
+// by name (`PRECURSOR_PROPS`, `FINAL_RESULT_KEYS`); this writes the result of
+// that directly.
+//
+// `canonical_reaction_smiles` is the string a search keys a reaction node on,
+// so it is upstream's spelling exactly: canonical precursors, `>>`, the
+// product's canonical form.
+//
+// Two things upstream carries are not here, and nothing on a search path
+// reads either: `model_metadata[].source.template`, the template's own
+// record, and the real `attributes`. The page will want the first to show a
+// template beside a step.
+export function upstreamResults(expanded) {
+  const { answer, request } = expanded;
+  if (answer.outcome !== "expanded") return null;
+  const product = request.recording.canonical[request.smiles];
+  return answer.expansion.outcomes.map((outcome) => ({
+    outcome: outcome.outcome,
+    average_model_score: outcome.average_model_score,
+    precursor_score: outcome.precursor_score,
+    precursor_rank: outcome.precursor_rank,
+    model_metadata: outcome.contributors.map((c) => ({
+      model_score: c.model_score,
+      normalized_model_score: c.normalized_model_score,
+      direction: "retro",
+      backend: c.backend,
+      model_name: c.model_name,
+      attributes: {},
+      rank: c.rank,
+      source: { template: null, reaction_data: null },
+    })),
+    precursor_properties: {
+      scscore: outcome.scscore,
+      rms_molwt: outcome.rms_molwt,
+      num_rings: outcome.num_rings,
+      precursor_prices: Object.fromEntries(
+        outcome.prices.map((price) => [price.fragment, { ppg: price.ppg, source: price.source }])
+      ),
+    },
+    reaction_properties: {
+      canonical_reaction_smiles: `${outcome.outcome}>>${product}`,
+      plausibility: outcome.plausibility,
+      mapped_smiles: "",
+      reacting_atoms: [],
+    },
+  }));
 }
 
 // Expand one molecule. `expandOne` is the wasm-bindgen module of

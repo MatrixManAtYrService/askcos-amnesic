@@ -989,6 +989,76 @@ def fuzz(
         raise typer.Exit(1)
 
 
+@app.command()
+def crossed(
+    planner: Annotated[str, typer.Argument(help="mcts or retro_star")] = "mcts",
+    catalogue: Annotated[
+        Path, typer.Option(help="The buyables as the page reads them: the slim Parquet")
+    ] = Path("buyables-slim.parquet"),
+    targets: Annotated[
+        Path, typer.Option(help="Molecules to search for, one SMILES a line")
+    ] = Path("corpus/crossed.txt"),
+    budget: Annotated[
+        int, typer.Option(help="The largest iteration budget; every smaller one is run too")
+    ] = 30,
+    jitters: Annotated[
+        str,
+        typer.Option(help="Score perturbations to run, comma-separated; the largest is the control"),
+    ] = "1e-4,1e-2,0.2",
+    measured: Annotated[
+        float, typer.Option(help="The jitter whose verdict is reported: the ports' measured error")
+    ] = 1e-4,
+    jobs: Annotated[int, typer.Option(help="Upstream processes to run at once")] = 4,
+    out: Annotated[Path, typer.Option(help="Where the report is written")] = Path("crossed.json"),
+    work: Annotated[
+        Path | None,
+        typer.Option(envvar="ASKCOS_VERIFY_WORK", help="Where requests and answers are kept"),
+    ] = None,
+) -> None:
+    """Run upstream's planner over the port's own live expansions, on this machine.
+
+    The port searches live — its own chemistry, template model, filter and
+    catalogue — and what its callees said becomes the world upstream's planner
+    searches, in its own environment. The expansions are the same bytes on
+    both sides, so a difference is the planner's; and the scores are a real
+    model's, which is the question `fuzz` could not ask of a generated table.
+    `askcos_verify.crossed` has the reasoning.
+    """
+    from askcos_verify import crossed as crossing  # noqa: PLC0415
+    from askcos_verify import fuzz as fuzzing  # noqa: PLC0415
+
+    try:
+        root = _repo_root()
+        listed = targets if targets.is_absolute() else root / targets
+        molecules = [
+            line.strip()
+            for line in listed.read_text().splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+        kept = (work or out.with_suffix(".work")).resolve()
+        log(f"{len(molecules)} target(s), budgets up to {budget}, {planner}, live...")
+        report = crossing.measure(
+            root,
+            planner,
+            molecules,
+            budget=budget,
+            jitters=[float(j) for j in jitters.split(",") if j.strip()],
+            measured=measured,
+            catalogue=catalogue.resolve(),
+            work=kept,
+            jobs=jobs,
+        )
+    except (ValueError, KeyError, OSError, fuzzing.Broken) as e:
+        _fail(e)
+    out.write_text(json.dumps(report, indent=1) + "\n")
+    for name in ("agreement", "amplification"):
+        log(f"{name}: {report[name]['verdict']} — {report[name]['why']}")
+    log(f"covering: {report['covering']['rounds']}")
+    log(f"{report['upstream_searches']} upstream searches -> {out}")
+    if "refuted" in (report["agreement"]["verdict"], report["amplification"]["verdict"]):
+        raise typer.Exit(1)
+
+
 def main() -> None:
     app()
 

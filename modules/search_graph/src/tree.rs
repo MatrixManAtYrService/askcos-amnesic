@@ -366,23 +366,32 @@ impl Tree {
     }
 
     /// Hops from `from` to `to` along the edges, or `None` if unreachable:
-    /// `networkx.shortest_path_length` on an unweighted graph, which is a BFS.
+    /// `networkx.shortest_path_length` on an unweighted graph.
+    ///
+    /// Searched **backwards**, from `to` up its predecessors. The length of a
+    /// shortest path does not depend on which end the search starts from, and
+    /// networkx's own is bidirectional for the same reason this is backwards:
+    /// MCTS asks for the depth of a precursor it has just added, whose
+    /// ancestors are a handful of nodes, while a search down from the target
+    /// visits most of the tree before it reaches a new leaf. Forwards, with a
+    /// list for the visited set, a hundred-iteration search over a real model
+    /// (2,256 chemicals) took 4.4 seconds to replay.
     pub fn hops(&self, from: &str, to: &str) -> Option<usize> {
         if from == to {
             return Some(0);
         }
-        let mut seen: Vec<&str> = vec![from];
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        seen.insert(to);
         let mut queue: std::collections::VecDeque<(&str, usize)> =
             std::collections::VecDeque::new();
-        queue.push_back((from, 0));
+        queue.push_back((to, 0));
         while let Some((at, depth)) = queue.pop_front() {
-            for next in self.successors(at) {
-                if next == to {
+            for before in self.predecessors(at) {
+                if before == from {
                     return Some(depth + 1);
                 }
-                if !seen.contains(&next.as_str()) {
-                    seen.push(next);
-                    queue.push_back((next, depth + 1));
+                if seen.insert(before.as_str()) {
+                    queue.push_back((before, depth + 1));
                 }
             }
         }
@@ -439,5 +448,60 @@ impl Tree {
             }
         }
         seen
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn graph(edges: &[(&str, &str)]) -> Tree {
+        let mut tree = Tree::new();
+        for (from, to) in edges {
+            for key in [from, to] {
+                if !tree.contains(key) {
+                    tree.add_node(key, Node::chemical(key.to_string(), History::default(), 0.0, serde_json::Value::Null, false));
+                }
+            }
+            tree.add_edge(from, to);
+        }
+        tree
+    }
+
+    /// The definition, written the obvious way: breadth-first from `from`.
+    fn forwards(tree: &Tree, from: &str, to: &str) -> Option<usize> {
+        let mut depth = std::collections::HashMap::from([(from.to_string(), 0usize)]);
+        let mut queue = std::collections::VecDeque::from([from.to_string()]);
+        while let Some(at) = queue.pop_front() {
+            if at == to {
+                return Some(depth[&at]);
+            }
+            for next in tree.successors(&at) {
+                if !depth.contains_key(next) {
+                    depth.insert(next.clone(), depth[&at] + 1);
+                    queue.push_back(next.clone());
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn hops_is_the_shortest_path_whichever_end_it_is_searched_from() {
+        // A diamond with a shortcut, a loop back to the root, a node only
+        // reachable the long way, and one nothing points at.
+        let tree = graph(&[
+            ("a", "b"), ("a", "c"), ("b", "d"), ("c", "d"), ("d", "e"),
+            ("a", "e"), ("e", "a"), ("e", "f"), ("f", "g"), ("b", "g"),
+            ("x", "g"),
+        ]);
+        for from in tree.keys() {
+            for to in tree.keys() {
+                assert_eq!(tree.hops(from, to), forwards(&tree, from, to), "{from} -> {to}");
+            }
+        }
+        assert_eq!(tree.hops("a", "g"), Some(2));
+        assert_eq!(tree.hops("a", "x"), None);
+        assert_eq!(tree.hops("a", "a"), Some(0));
     }
 }

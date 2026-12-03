@@ -101,6 +101,35 @@ try {
 }
 check("a template set that is not loaded is named", said.includes("reaxys") && said.includes(model), said);
 
+// -- a search, one level up -------------------------------------------------------
+// Three iterations of each planner. The answer's text is not compared: the
+// planners serialise some maps in hash order, so two replays of one request
+// agree in content and not in bytes.
+const sameContent = (a, b) => {
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return a === b;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) if (!sameContent(a[key], b[key])) return false;
+  return true;
+};
+for (const planner of ["mcts", "retro_star"]) {
+  const searched = await runtime.search(
+    planner, "CC(=O)Oc1ccccc1C(=O)O", { max_iterations: 3 }, { ...options, banned_chemicals: [], banned_reactions: [] }
+  );
+  const stats = searched.answer.payload?.stats ?? {};
+  check(
+    `${planner}: three iterations over live expansions`,
+    searched.answer.outcome === "searched" && stats.total_iterations === 3 && stats.total_reactions > 0,
+    `${stats.total_chemicals} chemical(s), ${stats.total_reactions} reaction(s), ${searched.rounds} round(s)`
+  );
+  check(
+    `${planner}: asked for no expansion it did not use`,
+    Object.keys(searched.expansions).length === searched.answer.asked.filter((s, i, all) => all.indexOf(s) === i).length,
+    `${Object.keys(searched.expansions).length} expanded, ${searched.answer.asked.length} asked`
+  );
+  const replayed = JSON.parse(runtime.planners[planner].replay(JSON.stringify(searched.request)));
+  check(`${planner}: its recording replays to the same answer`, sameContent(replayed, searched.answer));
+}
+
 runtime.close();
 if (failures.length) {
   console.error(`live: ${failures.length} check(s) failed`);

@@ -22,6 +22,7 @@ export async function loadRuntime(dirs, { model = "bkms_metabolic" } = {}) {
   };
 
   const { makeServices, expandLive } = await load(`${runtimeDir}/web/runtime/expand.mjs`);
+  const { searchLive } = await load(`${runtimeDir}/web/runtime/search.mjs`);
 
   const chem = await timed("chem", async () =>
     (await load(`${chemDir}/chem.mjs`)).default());
@@ -33,8 +34,18 @@ export async function loadRuntime(dirs, { model = "bkms_metabolic" } = {}) {
     });
     return module;
   };
-  const [expandOne, templRel, fastFilter, scscore, pricer] = await timed("modules", () =>
-    Promise.all(["expand_one", "template_relevance", "fast_filter", "scscore", "pricer"].map(wasm)));
+  const [expandOne, templRel, fastFilter, scscore, pricer, mcts, retroStar] = await timed(
+    "modules",
+    () =>
+      Promise.all(
+        ["expand_one", "template_relevance", "fast_filter", "scscore", "pricer", "mcts", "retro_star"]
+          .map(wasm)
+      )
+  );
+  const planners = {
+    mcts: { name: "mcts", replay: (request) => mcts.searchRecorded(request) },
+    retro_star: { name: "retro_star", replay: (request) => retroStar.retroStarRecorded(request) },
+  };
 
   // -- the template model -----------------------------------------------------
   const ort = await load(`${ortDir}/dist/ort.wasm.min.mjs`);
@@ -113,6 +124,16 @@ export async function loadRuntime(dirs, { model = "bkms_metabolic" } = {}) {
   return {
     services,
     expand: (smiles, options) => expandLive(expandOne, services, smiles, options),
+    search: (planner, target, options, expandOptions) => {
+      if (!planners[planner]) throw new Error(`no planner called ${planner}`);
+      return searchLive(
+        { planner: planners[planner], expandOne, services },
+        target,
+        options,
+        expandOptions
+      );
+    },
+    planners,
     timings,
     versions: { rdkit: chem.rdkitVersion(), ort: ort.env.versions.common },
     close() {

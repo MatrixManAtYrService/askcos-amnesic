@@ -27,10 +27,12 @@
 export class Stalled extends Error {}
 
 // `run(recording)` returns `{ done: true, value }` or
-// `{ done: false, missing: [...] }`. `fill(recording, missing)` must add an
-// answer for every item of `missing` it is given, and returns nothing.
-// `fingerprint(missing)` names a round, so that a round asking for exactly
-// what the last one asked for is caught as a stall rather than run forever.
+// `{ done: false, missing: [...] }`, the misses in the order they were met.
+// `fill(recording, missing)` must answer at least the first of them and
+// returns nothing. It need not answer the rest, and often should not: a port
+// carries on past a miss with a neutral value, so everything it asks after the
+// first miss it may be asking by mistake. A round that asks for exactly what
+// the last one asked for is a stall, and is an error rather than a spin.
 export async function replayToFixpoint({ recording, run, fill, limit = 10000 }) {
   let rounds = 0;
   let last = null;

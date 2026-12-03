@@ -16,9 +16,12 @@ let
   runner = pkgs.runCommand "live-runner" { } ''
     mkdir -p $out/web/runtime $out/amnesic $out/nix/live
     cp ${../../web/runtime/expand.mjs} $out/web/runtime/expand.mjs
+    cp ${../../web/runtime/search.mjs} $out/web/runtime/search.mjs
     cp ${../../amnesic/replay.mjs} $out/amnesic/replay.mjs
     cp ${./load.mjs} $out/nix/live/load.mjs
     cp ${./expand.mjs} $out/nix/live/expand.mjs
+    cp ${./search.mjs} $out/nix/live/search.mjs
+    cp ${./world.mjs} $out/nix/live/world.mjs
     cp ${./check.mjs} $out/nix/live/check.mjs
   '';
 
@@ -44,6 +47,25 @@ let
     exec ${lib.getExe pkgs.nodejs} ${runner}/nix/live/expand.mjs ${dirs} "$@"
   '';
 
+  search = pkgs.writeShellScriptBin "live-search-run" ''
+    if [ $# -lt 3 ]; then
+      echo "usage: live-search-run <catalogue.parquet> <cases.jsonl> <out dir> [model]" >&2
+      echo "       a case is {id, planner: mcts|retro_star, target, options}" >&2
+      exit 2
+    fi
+    export HOME=${duckdb.home}
+    exec ${lib.getExe pkgs.nodejs} ${runner}/nix/live/search.mjs ${dirs} "$@"
+  '';
+
+  world = pkgs.writeShellScriptBin "live-world-run" ''
+    if [ $# -lt 3 ]; then
+      echo "usage: live-world-run <catalogue.parquet> <asks.json> <out.json> [model]" >&2
+      exit 2
+    fi
+    export HOME=${duckdb.home}
+    exec ${lib.getExe pkgs.nodejs} ${runner}/nix/live/world.mjs ${dirs} "$@"
+  '';
+
   # Three molecules over the fixture catalogue. It cannot say the answers are
   # upstream's — that is the fermenter's job — but it can say the things a
   # build can know: every piece loads, the loop reaches a fixed point, and the
@@ -58,5 +80,5 @@ let
   '';
 in
 {
-  inherit expand check runner;
+  inherit expand search world check runner;
 }

@@ -127,6 +127,8 @@
           duckdb-wasm-browser = duckdb.browser;
           pricer-fixture = pricerRun.fixture;
           live-expand-run = liveRun.expand;
+          live-search-run = liveRun.search;
+          live-world-run = liveRun.world;
           live-expand-smoke = liveRun.check;
         } // browser.packages);
 
