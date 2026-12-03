@@ -28,7 +28,7 @@ from ferment.flow import Handoff, note, stage
 from ferment.lab import outcome
 from pydantic import BaseModel
 
-from askcos_verify import settings
+from askcos_verify import buyables, datasets, pricer, settings
 
 REPO = Path(os.environ.get("ASKCOS_AMNESIC_REPO") or Path.home() / settings.VM_REPO)
 STATE = Path(os.environ.get("FERMENT_STATE") or Path.home() / settings.VM_STATE)
@@ -419,3 +419,40 @@ def seeded(
         modules=start.modules,
         ports=start.ports,
     )
+
+
+def buyables_files(found: list[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
+    """Of the seed files present, the ones the pricer's collection is loaded from."""
+    return tuple(
+        (name, digest)
+        for name, digest in found
+        if f"{datasets.BY_NAME[name].database}.{datasets.BY_NAME[name].collection}"
+        == pricer.COLLECTION
+    )
+
+
+@stage(
+    "expand-one-catalogue-{key}", checkpoint=True, uses_stack=False, reads=True, code=(buyables,)
+)
+def catalogue(start: Seeded, key: str, files: tuple[tuple[str, str], ...]) -> str:
+    """The catalogue a live arm prices from: the slim Parquet a page fetches.
+
+    Built from the files Mongo was seeded from, by the conversion
+    `pricer_matches` holds against the collection row for row
+    (`buyables.collapse`, upsert on `_id` in load order). That experiment is
+    where the conversion is judged; this stage only needs its output, and
+    writes it beside the run's recordings for the reason `catalogue_path`
+    gives.
+    """
+    root = data_root()
+    ordered = [(name, root / name) for name, _ in files]
+    if not ordered:
+        raise Broken(
+            "the profile named no buyables files, so the live arm would price everything at "
+            f"zero while upstream reads a seeded catalogue: use a priced profile "
+            f"({', '.join(sorted(datasets.PROFILES))})"
+        )
+    rows, census = buyables.collapse(ordered)
+    slim = buyables.write(rows, catalogue_path(key, "buyables-slim"), columns=buyables.ANSWER)
+    note(catalogue=str(slim), rows=census.rows, megabytes=f"{slim.stat().st_size / 1e6:.2f}")
+    return str(slim)

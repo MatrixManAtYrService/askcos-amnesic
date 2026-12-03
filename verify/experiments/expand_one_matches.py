@@ -85,15 +85,15 @@ from pathlib import Path
 from ferment.flow import FlowExperiment, experiment, note, stage
 from pydantic import BaseModel
 
-from askcos_verify import buyables, compare, datasets, expansions, live, pricer, stack
+from askcos_verify import compare, datasets, expansions, live, stack
 from askcos_verify.stages import (
     REPO,
     Broken,
     Deployed,
     Seeded,
     arch,
-    catalogue_path,
-    data_root,
+    buyables_files,
+    catalogue,
     present,
     run_fetching,
     seed_key,
@@ -450,33 +450,6 @@ def replayed(upstream: Recording, commit: str, digest: str) -> Recording:
     return _described(recording, answers)
 
 
-@stage(
-    "expand-one-catalogue-{key}", checkpoint=True, uses_stack=False, reads=True, code=(buyables,)
-)
-def catalogue(start: Seeded, key: str, files: tuple[tuple[str, str], ...]) -> str:
-    """The catalogue the live arm prices from: the slim Parquet a page fetches.
-
-    Built from the files Mongo was seeded from, by the conversion
-    `pricer_matches` holds against the collection row for row
-    (`buyables.collapse`, upsert on `_id` in load order). That experiment is
-    where the conversion is judged; this stage only needs its output, and
-    writes it beside the run's recordings for the reason `catalogue_path`
-    gives.
-    """
-    root = data_root()
-    ordered = [(name, root / name) for name, _ in files]
-    if not ordered:
-        raise Broken(
-            "the profile named no buyables files, so the live arm would price everything at "
-            f"zero while upstream reads a seeded catalogue: use a priced profile "
-            f"({', '.join(sorted(datasets.PROFILES))})"
-        )
-    rows, census = buyables.collapse(ordered)
-    slim = buyables.write(rows, catalogue_path(key, "buyables-slim"), columns=buyables.ANSWER)
-    note(catalogue=str(slim), rows=census.rows, megabytes=f"{slim.stat().st_size / 1e6:.2f}")
-    return str(slim)
-
-
 @stage("expand-one-live-{commit}-{digest}", checkpoint=True, uses_stack=False, reads=True)
 def lived(
     upstream: Recording,
@@ -605,12 +578,7 @@ def expand_one_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         x.note(claim=f"{claim.verdict}: {claim.prediction} - {claim.why}")
 
     # -- the port with nothing recorded -----------------------------------------
-    files = tuple(
-        (name, d)
-        for name, d in found
-        if f"{datasets.BY_NAME[name].database}.{datasets.BY_NAME[name].collection}"
-        == pricer.COLLECTION
-    )
+    files = buyables_files(found)
     parquet = catalogue(ready, key, files)
     alive = lived(upstream, commit, digest, p.model, molecules, parquet)
     here = Path(upstream.path).parent

@@ -1003,8 +1003,11 @@ def crossed(
     ] = 30,
     jitters: Annotated[
         str,
-        typer.Option(help="Score perturbations to run, comma-separated; the largest is the control"),
-    ] = "1e-4,1e-2,0.2",
+        typer.Option(
+            help="Score perturbations to run, comma-separated; the largest is the control, "
+            "and 0 reverses exact ties instead of moving a score"
+        ),
+    ] = "0,1e-4,1e-2,0.2",
     measured: Annotated[
         float, typer.Option(help="The jitter whose verdict is reported: the ports' measured error")
     ] = 1e-4,

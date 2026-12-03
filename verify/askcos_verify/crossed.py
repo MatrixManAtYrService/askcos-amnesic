@@ -29,6 +29,11 @@ different things:
   it could not answer are put to the live runtime (`live-world-run`) and
   upstream is run again, until nothing is missing.
 
+**One arm moves no score.** A jitter of zero (`TIES`) reverses every run of
+precursors that tie exactly, which is the one way two faithful builds of the
+expansion are known to differ (`tie_reversed`). It is counted with the other
+arms, under `0`.
+
 Everything else is `fuzz.judge`: the same lenses at the same tolerance, the
 same refusals to confirm what could not have failed.
 """
@@ -36,6 +41,7 @@ same refusals to confirm what could not have failed.
 from __future__ import annotations
 
 import ast
+import itertools
 import json
 import re
 import shutil
@@ -49,6 +55,12 @@ from askcos_verify import expander, fuzz
 #: How many times upstream is re-run while its perturbed searches are still
 #: reaching molecules the world does not hold.
 ROUNDS = 8
+
+#: The "jitter" that moves no score and reverses every exact tie instead. Zero
+#: because that is what it is as a perturbation of the scores, and because it
+#: lets the arm ride through `fuzz.judge` beside the others: the same budgets,
+#: the same counts, the same replay through the port.
+TIES = 0.0
 
 _HOLE = re.compile(r"^(expand_one|price|historian)\((.*)\)$", re.DOTALL)
 
@@ -120,6 +132,8 @@ def jittered(world: dict[str, Any], jitter: float | None) -> dict[str, Any]:
     """
     if jitter is None:
         return world
+    if jitter == TIES:
+        return tie_reversed(world)
     moved = expander.Jitter(model_score=jitter, plausibility=0.0, salt="crossed")
     expansions = {}
     for product, results in world["expansions"].items():
@@ -142,6 +156,51 @@ def jittered(world: dict[str, Any], jitter: float | None) -> dict[str, Any]:
             )
         expansions[product] = out
     return {**world, "expansions": expansions}
+
+
+def tie_reversed(world: dict[str, Any]) -> dict[str, Any]:
+    """The same world with every run of exactly tied precursors turned round.
+
+    What a different build of `rdchiral_cpp` does to an expansion, taken to
+    its limit. One template's outcomes come back in the iteration order of a
+    `std::unordered_set`, which is the C++ library's; outcomes that then tie
+    exactly on `precursor_score` keep that order through upstream's stable
+    sort (docs/equivalence/live_expand_one.md). So two faithful builds may
+    differ by any permutation inside a run of equal scores and by nothing
+    else. Reversal is the permutation that moves the most, and it is the same
+    every time.
+
+    Ranks stay with positions: the first of a run still carries the run's
+    lowest `precursor_rank`.
+    """
+    expansions = {}
+    for product, results in world["expansions"].items():
+        out: list[dict[str, Any]] = []
+        start = 0
+        while start < len(results):
+            end = start + 1
+            while (
+                end < len(results)
+                and results[end]["precursor_score"] == results[start]["precursor_score"]
+            ):
+                end += 1
+            run = results[start:end]
+            ranks = [result["precursor_rank"] for result in run]
+            out.extend(
+                {**result, "precursor_rank": rank}
+                for result, rank in zip(reversed(run), ranks, strict=True)
+            )
+            start = end
+        expansions[product] = out
+    return {**world, "expansions": expansions}
+
+
+def tied_expansions(world: dict[str, Any]) -> int:
+    """How many expansions hold a run that `tie_reversed` would turn round."""
+    return sum(
+        any(a["precursor_score"] == b["precursor_score"] for a, b in itertools.pairwise(results))
+        for results in world["expansions"].values()
+    )
 
 
 def has_exact_tie(world: dict[str, Any]) -> bool:
@@ -335,6 +394,7 @@ def measure(
         "expansions_in_the_live_search": asked_live,
         "expansions_after_covering": [len(world["expansions"]) for world in worlds],
         "exact_ties": [has_exact_tie(world) for world in worlds],
+        "expansions_with_tied_precursors": [tied_expansions(world) for world in worlds],
         "covering": covering,
         **report,
     }

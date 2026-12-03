@@ -183,3 +183,27 @@ def test_a_price_upstream_asked_under_another_spelling_is_counted_and_is_not_a_f
     assert covering["covered"] and covering["diverged"] == []
     assert covering["respelled_by_upstream"] == 1
     assert "X" in worlds[0]["price"] and "X" in worlds[0]["historian"]
+
+
+def test_reversing_ties_turns_round_exact_ties_and_nothing_else() -> None:
+    def ranked(outcome: str, score: float, rank: int) -> dict[str, Any]:
+        return {**result(outcome, score), "precursor_rank": rank}
+
+    base = {
+        **world(),
+        "expansions": {
+            "T": [ranked("A", 0.5, 1), ranked("B", 0.25, 2), ranked("C", 0.25, 3), ranked("D", 0.25, 4), ranked("E", 0.1, 5)],
+            "A": [ranked("F", 0.5, 1), ranked("G", 0.4999999, 2)],
+        },
+    }
+    turned = crossed.jittered(base, crossed.TIES)
+    assert [r["outcome"] for r in turned["expansions"]["T"]] == ["A", "D", "C", "B", "E"]
+    # Ranks belong to positions, and no score moved.
+    assert [r["precursor_rank"] for r in turned["expansions"]["T"]] == [1, 2, 3, 4, 5]
+    assert sorted(r["average_model_score"] for r in turned["expansions"]["T"]) == sorted(
+        r["average_model_score"] for r in base["expansions"]["T"]
+    )
+    # A near tie is not a tie.
+    assert turned["expansions"]["A"] == base["expansions"]["A"]
+    assert crossed.tied_expansions(base) == 1
+    assert fuzz.arm_name(crossed.TIES) != fuzz.arm_name(None)
