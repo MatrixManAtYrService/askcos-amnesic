@@ -207,3 +207,22 @@ def test_reversing_ties_turns_round_exact_ties_and_nothing_else() -> None:
     assert turned["expansions"]["A"] == base["expansions"]["A"]
     assert crossed.tied_expansions(base) == 1
     assert fuzz.arm_name(crossed.TIES) != fuzz.arm_name(None)
+
+
+def test_a_world_is_renamed_to_upstreams_spelling_and_its_answers_are_left_alone() -> None:
+    held = {
+        "expansions": {"old": [{"outcome": "old.B"}], "same": []},
+        "price": {"old": 1.0},
+        "historian": {},
+    }
+    moved = crossed.respell(held, {"old": "new", "same": "same", "gone": None})
+    assert moved == ["old"]
+    assert held["expansions"] == {"new": [{"outcome": "old.B"}], "same": []}
+    assert held["price"] == {"new": 1.0}
+    assert crossed.respell(held, {"new": "new"}) == []
+
+
+def test_two_molecules_upstream_spells_as_one_is_not_papered_over() -> None:
+    held = {"expansions": {"a": [{"outcome": "X"}], "b": [{"outcome": "Y"}]}}
+    with pytest.raises(fuzz.Broken, match="different molecule"):
+        crossed.respell(held, {"a": "b", "b": "b"})

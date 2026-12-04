@@ -34,9 +34,14 @@ import dataclasses
 import json
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 from askcos_verify import trees
+
+# Seconds, for every clock of upstream's this module sets. What is compared is
+# what upstream computes; how long it took on this machine is not.
+NEVER = 10**9
 
 
 class Failed(RuntimeError):
@@ -78,9 +83,9 @@ def gateway_request(
         "build_tree_options": {
             **tree,
             "max_iterations": budget,
-            # Far past any of these: the iteration count is the bound, and a
-            # recording the clock ended says so and is not compared.
-            "expansion_time": 3600,
+            # The iteration count is the bound; upstream's wall clock is not
+            # allowed to be one.
+            "expansion_time": NEVER,
             "buyable_logic": "and",
         },
         "enumerate_paths_options": {
@@ -91,7 +96,50 @@ def gateway_request(
     }
 
 
-def ask_mcts(port: int, body: dict[str, Any], timeout: float = 4000) -> dict[str, Any]:
+# What upstream's services print when a callee failed and they carried on with
+# an empty answer in its place. Every caller in the stack does this
+# (`api/*_api.py` in expand_one, mcts and retro_star), so a failed expansion
+# reaches the search as a molecule with no precursors and the response says
+# nothing. The logs are the only place it shows.
+SWALLOWED = (
+    "An error occurred",
+    "Connection error for",
+    "Read timed out",
+    "500 Internal Server Error",
+)
+# Upstream's own services; Mongo and the supervisor repeat or say nothing.
+QUIET_LOGS = ("mongo.log", "process-compose.log")
+
+
+def log_marks(logs: Path) -> dict[str, int]:
+    """Where each of upstream's logs ends now."""
+    return {
+        log.name: log.stat().st_size
+        for log in sorted(logs.glob("*.log"))
+        if log.name not in QUIET_LOGS
+    }
+
+
+def swallowed(logs: Path, marks: dict[str, int]) -> dict[str, int]:
+    """Failures upstream's services logged and carried on from since `marks`,
+    counted by log and by what was said. Empty when there were none."""
+    found: dict[str, int] = {}
+    for log in sorted(logs.glob("*.log")):
+        if log.name in QUIET_LOGS:
+            continue
+        start = marks.get(log.name, 0)
+        with log.open("rb") as handle:
+            # A service that restarted began its log again.
+            handle.seek(start if start <= log.stat().st_size else 0)
+            text = handle.read().decode(errors="replace")
+        for said in SWALLOWED:
+            count = sum(said in line for line in text.splitlines())
+            if count:
+                found[f"{log.stem}: {said}"] = count
+    return found
+
+
+def ask_mcts(port: int, body: dict[str, Any], timeout: float = 24 * 3600) -> dict[str, Any]:
     """One synchronous tree search through the gateway; the payload, unwrapped."""
     url = f"http://127.0.0.1:{port}/api/tree-search/mcts/call-sync-without-token"
     request = urllib.request.Request(  # noqa: S310 (loopback)
@@ -110,6 +158,44 @@ def ask_mcts(port: int, body: dict[str, Any], timeout: float = 4000) -> dict[str
     if not result.get("uds"):
         raise Failed(f"no tree in the answer: {json.dumps(answered)[:400]}")
     return result
+
+
+def _spelled(smiles: str, spelling: dict[str, str | None]) -> str:
+    if ">>" in smiles:
+        reactants, _, product = smiles.partition(">>")
+        parts = sorted(spelling.get(part) or part for part in reactants.split("."))
+        return ".".join(parts) + ">>" + (spelling.get(product) or product)
+    return spelling.get(smiles) or smiles
+
+
+def spelled(recording: trees.Recording, spelling: dict[str, str | None]) -> trees.Recording:
+    """The same search with every molecule named as `spelling` names it.
+
+    Both arms are passed through this before they are compared, with upstream's
+    planner's spelling (`nix/golden/spell.py`): the port names a molecule as
+    RDKit 2021.03.5 writes it and upstream's planner as 2026.3.6 does, and a
+    route is the same route under either name. A reaction's reactants are put
+    in order as well, since the order they were written in follows the names.
+    """
+    return recording.model_copy(
+        update={
+            "nodes": [
+                node.model_copy(update={"smiles": _spelled(node.smiles, spelling)})
+                for node in recording.nodes
+            ],
+            "edges": [(_spelled(a, spelling), _spelled(b, spelling)) for a, b in recording.edges],
+            "routes": [sorted(_spelled(step, spelling) for step in route) for route in recording.routes],
+        }
+    )
+
+
+def molecules(recording: trees.Recording) -> set[str]:
+    """Every molecule a search names, reactions taken apart."""
+    found: set[str] = set()
+    for node in recording.nodes:
+        for side in node.smiles.split(">>"):
+            found.update(part for part in side.split(".") if part)
+    return found
 
 
 def _routes(recording: trees.Recording) -> set[tuple[str, ...]]:

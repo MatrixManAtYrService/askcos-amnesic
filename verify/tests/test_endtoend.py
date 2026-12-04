@@ -92,3 +92,33 @@ def test_the_gateway_is_asked_for_the_search_the_port_runs() -> None:
         endtoend.gateway_request(
             "T", "m", {**options["build_tree"], "termination_logic": {"or": ["buyable"]}}, {}, 5
         )
+
+
+def test_a_failure_upstream_carried_on_from_is_counted_from_the_mark(tmp_path):
+    log = tmp_path / "mcts.log"
+    log.write_text("An error occurred for ExpandOneAPI:\n")
+    (tmp_path / "mongo.log").write_text("An error occurred\n")
+    marks = endtoend.log_marks(tmp_path)
+    assert endtoend.swallowed(tmp_path, marks) == {}
+    with log.open("a") as handle:
+        handle.write("Tree expansion complete.\nAn error occurred for ExpandOneAPI:\n")
+    (tmp_path / "gateway.log").write_text("HTTPConnectionPool: Read timed out. (read timeout=100)\n")
+    assert endtoend.swallowed(tmp_path, marks) == {
+        "mcts: An error occurred": 1,
+        "gateway: Read timed out": 1,
+    }
+
+
+def test_a_log_that_began_again_is_read_from_its_start(tmp_path):
+    log = tmp_path / "expand_one.log"
+    log.write_text("x" * 500)
+    marks = endtoend.log_marks(tmp_path)
+    log.write_text("An error occurred for RetroAPI:\n")
+    assert endtoend.swallowed(tmp_path, marks) == {"expand_one: An error occurred": 1}
+
+
+def test_no_clock_of_upstreams_bounds_the_search():
+    body = endtoend.gateway_request(
+        "CCO", "bkms_metabolic", {"termination_logic": {"and": ["buyable"]}}, {}, 5
+    )
+    assert body["build_tree_options"]["expansion_time"] == endtoend.NEVER

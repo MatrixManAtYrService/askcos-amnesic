@@ -31,8 +31,9 @@ let
     "tree_search_retro_star"
   ];
 
-  # A config for the gateway that enables only the working set. It is added
-  # next to upstream's configs; no upstream file is edited.
+  # A config for the gateway that enables only the working set and removes
+  # its deadlines. It is added next to upstream's configs; no upstream file is
+  # edited.
   gatewayConfig = pkgs.writeText "module_config_working_set.py" ''
     import os
 
@@ -58,6 +59,19 @@ let
         module_config["tree_search_expand_one"]["deployment"][
             "custom_prediction_url"
         ] = _expand_one
+
+    # No timeouts. Upstream gives each module a deadline tuned for a shared
+    # deployment (10 s for a model, 100 s for one expansion, 1200 s for a
+    # search), and every caller reads a missed deadline as an empty answer:
+    # an expansion that ran long becomes a molecule with no precursors, and
+    # the search carries on as if that were chemistry. On the fermenter's VM
+    # one expansion in six missed its deadline. What is compared here is what
+    # upstream computes, not how fast, so the deadlines go. `None` is what
+    # `requests` takes to mean "wait".
+    for _module in module_config.values():
+        _deployment = _module.get("deployment") if isinstance(_module, dict) else None
+        if isinstance(_deployment, dict) and "timeout" in _deployment:
+            _deployment["timeout"] = None
   '';
 
   torchStack = {
@@ -146,6 +160,13 @@ in
     # exactly what it did, the first time this was a preStart.
     preLaunch = ''
       torchserve --stop >/dev/null 2>&1 || true
+    '';
+    # torchserve kills a worker that takes longer than 120 s to answer, and
+    # the handler applies the templates as well as scoring them. Same reason
+    # as the gateway's deadlines above: a day, which is to say never.
+    preStart = ''
+      grep -q '^default_response_timeout=' config.properties \
+        || printf '\ndefault_response_timeout=86400\n' >> config.properties
     '';
     stopCmd = "torchserve --stop";
     # An open port is not readiness here. torchserve binds 9410 immediately

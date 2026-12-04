@@ -207,8 +207,10 @@ def ended(
 
     upstream: dict[str, dict[str, Any]] = {}
     failed: dict[str, str] = {}
+    logs = STATE / "logs"
     for target in targets:
         answers: dict[str, Any] = {}
+        marks = endtoend.log_marks(logs)
         for budget in sorted(budgets):
             body = endtoend.gateway_request(
                 target, model, options["build_tree"], options["enumerate_paths"], budget
@@ -230,7 +232,16 @@ def ended(
                 seconds=f"{time.monotonic() - began:.0f}",
             )
         else:
-            upstream[target] = answers
+            # A search that answered is not a search that worked: upstream's
+            # services turn a failed callee into an empty answer and say so
+            # only in their logs. Such a target is set aside with the failures.
+            lost = endtoend.swallowed(logs, marks)
+            if lost:
+                why = "; ".join(f"{said} x{count}" for said, count in sorted(lost.items()))
+                failed[target] = f"upstream carried on from failures of its own: {why}"
+                note(upstream_failed=target, why=failed[target][:600])
+            else:
+                upstream[target] = answers
 
     if upstream and not any(
         answers[str(top)]["stats"]["total_reactions"] for answers in upstream.values()
@@ -281,29 +292,45 @@ def ended(
     for (index, budget), answer in zip(lower, replayed, strict=True):
         ported[targets[index]][str(budget)] = answer
 
-    out = work / "answers.json"
-    out.write_text(
-        json.dumps({"upstream": upstream, "upstream_failed": failed, "port": ported})
+    held: dict[str, Any] = {"upstream": upstream, "upstream_failed": failed, "port": ported}
+    # How upstream's planner spells every molecule either arm named: the two
+    # arms canonicalise with RDKit five years apart (`nix/golden/spell.py`).
+    named: set[str] = set()
+    for _, _, pair in _pairs(held, budgets):
+        if not isinstance(pair, str):
+            named |= endtoend.molecules(pair[0]) | endtoend.molecules(pair[1])
+    asked_path, spelling_path = work / "smiles.json", work / "spelling.json"
+    asked_path.write_text(json.dumps(sorted(named)))
+    run_fetching(
+        f"nix run .#upstream-python-mcts -- {REPO}/nix/golden/spell.py {asked_path} {spelling_path}",
+        what="asking upstream's planner how it spells what both arms named",
     )
-    note(answers=str(out), upstream_answered=len(upstream), upstream_failed=len(failed))
+    held["spelling"] = json.loads(spelling_path.read_text())
+
+    out = work / "answers.json"
+    out.write_text(json.dumps(held))
+    note(
+        answers=str(out),
+        upstream_answered=len(upstream),
+        upstream_failed=len(failed),
+        molecules=len(named),
+    )
     return str(out)
 
 
 # -- the experiment -----------------------------------------------------------
 
 
-def _compared(path: str, budgets: tuple[int, ...]) -> tuple[dict, list[str], list[str]]:
-    """Read both arms' answers and compare them, target by target."""
+def _pairs(held: dict[str, Any], budgets: tuple[int, ...]):
+    """Both arms' recordings for each target and budget upstream answered; a
+    string in place of the pair where the port did not search."""
     planner = fuzz.PLANNERS["mcts"]
     options = crossed.default_options(planner)
-    held = json.loads(Path(path).read_text())
-    found: dict[str, dict[int, dict]] = {}
-    faults: list[str] = []
     for target, answers in held["upstream"].items():
         for budget in sorted(budgets):
             theirs = held["port"][target].get(str(budget), {})
             if theirs.get("outcome") != "searched":
-                faults.append(
+                yield target, budget, (
                     f"{target} at {budget}: the port answered "
                     f"{theirs.get('outcome')}: {theirs.get('why', theirs.get('missing'))}"
                 )
@@ -313,7 +340,7 @@ def _compared(path: str, budgets: tuple[int, ...]) -> tuple[dict, list[str], lis
                 answers[str(budget)],
                 arm="upstream",
                 target=target,
-                options=asked.model_copy(update={"expansion_time": 3600}),
+                options=asked.model_copy(update={"expansion_time": endtoend.NEVER}),
                 expansions=[],
             )
             ours = trees.from_response(
@@ -323,9 +350,27 @@ def _compared(path: str, budgets: tuple[int, ...]) -> tuple[dict, list[str], lis
                 options=asked,
                 expansions=list(theirs.get("asked", [])),
             )
-            found.setdefault(target, {})[budget] = endtoend.compare(up, ours)
+            yield target, budget, (up, ours)
+
+
+def _compared(path: str, budgets: tuple[int, ...]) -> tuple[dict, list[str], list[str], int]:
+    """Read both arms' answers and compare them, target by target, under
+    upstream's planner's spelling. Also: how many molecules that renamed."""
+    held = json.loads(Path(path).read_text())
+    spelling: dict[str, str | None] = held["spelling"]
+    found: dict[str, dict[int, dict]] = {}
+    faults: list[str] = []
+    for target, budget, pair in _pairs(held, budgets):
+        if isinstance(pair, str):
+            faults.append(pair)
+            continue
+        up, ours = pair
+        found.setdefault(target, {})[budget] = endtoend.compare(
+            endtoend.spelled(up, spelling), endtoend.spelled(ours, spelling)
+        )
     failed = [f"{target} ({why})" for target, why in held["upstream_failed"].items()]
-    return found, failed, faults
+    renamed = sum(1 for smiles, theirs in spelling.items() if theirs and theirs != smiles)
+    return found, failed, faults, renamed
 
 
 @experiment()
@@ -359,18 +404,8 @@ def search_live_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
 
     warm = warmed(commit, planners)
 
-    # -- end to end -------------------------------------------------------------
-    answers = ended(ready, warm, commit, key, p.model, targets, budgets, parquet)
-    compared, failed, faults = _compared(answers, budgets)
-    summary = endtoend.summarise(compared, failed)
-    x.note(end_to_end=f"{summary.verdict}: {summary.why}")
-    for line in summary.differing:
-        x.note(end_to_end_differs=line)
-    for line in failed:
-        x.note(end_to_end_upstream_failed=line)
-    for line in faults:
-        x.note(end_to_end_fault=line)
-
+    # First, because it needs nothing of upstream's stack and is hours shorter:
+    # a fault here should not cost the end-to-end arm's answers.
     # -- the planners, over the port's own expansions ----------------------------
     reports = {}
     for planner in planners:
@@ -378,6 +413,19 @@ def search_live_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
             warm, commit, planner, targets, p.budget, jitters, p.measured, parquet, p.jobs
         )
         reports[planner] = json.loads(Path(path).read_text())
+
+    # -- end to end -------------------------------------------------------------
+    answers = ended(ready, warm, commit, key, p.model, targets, budgets, parquet)
+    compared, failed, faults, renamed = _compared(answers, budgets)
+    summary = endtoend.summarise(compared, failed)
+    x.note(end_to_end=f"{summary.verdict}: {summary.why}")
+    x.note(end_to_end_renamed=f"{renamed} molecule(s) upstream's planner spells another way")
+    for line in summary.differing:
+        x.note(end_to_end_differs=line)
+    for line in failed:
+        x.note(end_to_end_upstream_failed=line)
+    for line in faults:
+        x.note(end_to_end_fault=line)
 
     verdicts = [report["agreement"]["verdict"] for report in reports.values()]
     verdict = (

@@ -235,6 +235,38 @@ def merge(world: dict[str, Any], filled: dict[str, Any], zeros: set[str]) -> Non
         world["historian"].setdefault(smiles, {"as_reactant": 0, "as_product": 0})
 
 
+def respell(world: dict[str, Any], canonical: dict[str, str | None]) -> list[str]:
+    """Rename what the world answers about to upstream's spelling of it.
+
+    The port's chemistry is RDKit 2021.03.5, which is what upstream's template
+    service runs; upstream's planners pin 2026.3.6, and the two do not always
+    write one molecule the same way (`O[C@H]1C=Cc2ccccc2[C@H]1O` against
+    `O[C@@H]1c2ccccc2C=C[C@@H]1O`). In upstream's stack that costs nothing:
+    the planner asks the expansion service by its own spelling and the service
+    canonicalises what it is asked. A world keyed by the port's spelling would
+    leave upstream's planner asking about a molecule the world holds under
+    another name. So the keys move; the answers, which the planner respells
+    for itself, stay as the port gave them. Returns what was renamed.
+    """
+    moved: list[str] = []
+    for kind in ("expansions", "price", "historian"):
+        held = world.get(kind, {})
+        for smiles in sorted(held):
+            theirs = canonical.get(smiles)
+            if not theirs or theirs == smiles:
+                continue
+            if theirs in held and held[theirs] != held[smiles] and kind == "expansions":
+                raise fuzz.Broken(
+                    f"upstream's RDKit spells {smiles} as {theirs}, which the port expanded "
+                    "as a different molecule"
+                )
+            held.setdefault(theirs, held[smiles])
+            del held[smiles]
+            if kind == "expansions":
+                moved.append(smiles)
+    return moved
+
+
 Fill = Callable[[dict[str, list[str]]], dict[str, Any]]
 Upstream = Callable[[list[dict[str, Any]], Path], list[dict[str, Any]]]
 
@@ -255,6 +287,8 @@ def cover(
     options = default_options(planner)
     diverged: list[str] = []
     respelled = 0
+    renamed_molecules: list[str] = []
+    judged = False
     history: list[dict[str, int]] = []
     for round_ in range(ROUNDS):
         cases: dict[str, dict[str, Any]] = {}
@@ -269,7 +303,20 @@ def cover(
                 }
         lines = upstream(list(cases.values()), work / f"round-{round_}")
         holes = holes_of(lines)
-        if round_ == 0:
+        moved = 0
+        for line in lines:
+            index, arm = line["id"].split("/")
+            if arm == "base" and "canonical" in line:
+                renamed = respell(worlds[int(index)], line["canonical"])
+                renamed_molecules.extend(renamed)
+                moved += len(renamed)
+        if moved:
+            # This round's searches asked a world that held those molecules
+            # under another name, so what they went on to ask says nothing.
+            history.append({"round": round_, "searches": len(lines), "renamed": moved})
+            continue
+        if not judged:
+            judged = True
             # Before anything is filled in: upstream, over exactly what the
             # port recorded and at budgets no larger, asked for more.
             for case_id, kinds in holes.items():
@@ -283,11 +330,8 @@ def cover(
                 # precursor from what the expansion carried, by its canonical
                 # SMILES, and ask only when that name is not there. So it is
                 # upstream's RDKit spelling a precursor another way than the
-                # port's did — which the substituted environment on a machine
-                # that is not x86_64-linux does (RDKit 2026 there, against
-                # the port's 2021.03.5 and upstream's own 2020.09.5). Counted,
-                # and a reason to read such a run as evidence and not as the
-                # reference.
+                # port's did: upstream's planners pin RDKit 2026.3.6, the
+                # port's chemistry is 2021.03.5 (see `respell`). Counted.
                 respelled += len(kinds.get("price", set()) | kinds.get("historian", set()))
         asked_for = sum(len(v) for kinds in holes.values() for v in kinds.values())
         history.append({"round": round_, "searches": len(lines), "unanswered": asked_for})
@@ -296,6 +340,7 @@ def cover(
                 "rounds": history,
                 "diverged": diverged,
                 "respelled_by_upstream": respelled,
+                "renamed_to_upstreams_spelling": sorted(set(renamed_molecules)),
                 "covered": True,
             }
         for index, world in enumerate(worlds):
@@ -311,6 +356,7 @@ def cover(
         "rounds": history,
         "diverged": diverged,
         "respelled_by_upstream": respelled,
+        "renamed_to_upstreams_spelling": sorted(set(renamed_molecules)),
         "covered": False,
     }
 
