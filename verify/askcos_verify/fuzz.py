@@ -54,7 +54,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from askcos_verify import compare, expander, tables, trees
+from askcos_verify import compare, expander, memo, tables, trees
 
 #: The lenses `judge_trees` reports, in its order.
 LENSES = ("explored", "joins", "routes", "totals", "asked", "tree-scores")
@@ -214,6 +214,8 @@ def record_upstream(
     for case in cases:
         by_table[case["id"].split("/")[0]].append(case)
     grouped = list(by_table.values())
+    if memo.on():
+        return _kept_sweeps(repo, planner, by_table, work, jobs)
     # A table's arms stay together and in order, so its searches come back as
     # one run of lines and `judge` can finish with a table before the next.
     shards = [
@@ -243,6 +245,46 @@ def record_upstream(
         for done in running:
             done.result()
     return outs
+
+
+def _kept_sweeps(
+    repo: Path,
+    planner: Planner,
+    by_table: dict[str, list[dict[str, Any]]],
+    work: Path,
+    jobs: int,
+) -> list[Path]:
+    """`record_upstream` with a process a table, each kept under what made it.
+
+    A table's sweep depends on the planner's environment, the recorder and the
+    table's own cases, which carry the whole world, and on nothing else: so a
+    world that did not change is not searched again, and one that did is the
+    only one that is (`askcos_verify.memo`).
+    """
+    made_by = memo.producer(repo, f"upstream-python-{planner.name}")
+
+    def sweep(table: str, table_cases: list[dict[str, Any]]) -> Path:
+        text = "".join(json.dumps(case) + "\n" for case in table_cases)
+
+        def make(out: Path) -> None:
+            given = work / f"upstream-{table}.cases.jsonl"
+            given.write_text(text)
+            _nix_run(
+                repo,
+                f"upstream-python-{planner.name}",
+                str(repo / RECORDER),
+                planner.name,
+                str(given),
+                str(out),
+            )
+            given.unlink()
+
+        key = memo.digest(made_by, repo / RECORDER, planner.name, text)
+        return memo.kept(f"upstream-sweep-{planner.name}", key, make)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        running = [pool.submit(sweep, table, cases) for table, cases in by_table.items()]
+        return [done.result() for done in running]
 
 
 def read_upstream(outs: list[Path]) -> Iterator[dict[str, Any]]:

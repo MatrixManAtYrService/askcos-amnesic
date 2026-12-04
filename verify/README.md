@@ -634,6 +634,36 @@ with no score difference; a jitter of 1e-4 changed the order found at 13 of
 2026 cannot read some of the precursors and upstream's Retro\* raises on
 them. Both want the fermenter.
 
+## Iterating without paying for everything again
+
+A stage is named by the commit it ran at, so a commit that only changes how
+two answers are compared used to send upstream through every search again.
+`askcos_verify/memo.py` keeps the three expensive things under the hash of
+what made each one:
+
+| Kept | Under |
+|---|---|
+| one target's sweep through upstream's planner, in process | the planner environment's derivation, the recorder script, the cases (which carry the whole world) |
+| the port's live search, and what it fills in for upstream | the runner's derivation, the catalogue's bytes, the cases |
+| one search through upstream's stack | the stack's key, the seed's key, the request |
+
+A change to the port's Rust moves the port's entries and leaves upstream's. A
+change to a lens, a test or a document moves nothing, and the run takes
+minutes. A search that failed, or that answered over a failure upstream logged
+and carried on from, is not kept, so the next run does exactly those again.
+Comparing and judging are never kept.
+
+A key holds what was thought of. If something changes an answer without
+changing its key, a kept answer goes on agreeing with itself. So every report
+says how much was recomputed (`recomputed`), and a result is taken from a run
+that read nothing:
+
+```
+nix run ./verify# -- experiment run askcos verify/experiments/search_live_matches.py --param fresh=true
+```
+
+Only `search_live_matches.py` uses this so far.
+
 ## The data, and why a fermenter can be deleted
 
 ```

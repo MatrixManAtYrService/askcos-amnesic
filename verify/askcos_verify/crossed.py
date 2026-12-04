@@ -50,7 +50,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from askcos_verify import expander, fuzz
+from askcos_verify import expander, fuzz, memo
 
 #: How many times upstream is re-run while its perturbed searches are still
 #: reaching molecules the world does not hold.
@@ -382,12 +382,25 @@ def measure(
 
     given = work / "live.cases.jsonl"
     given.write_text("".join(json.dumps(case) + "\n" for case in live_cases(planner, targets, budget)))
-    live_out = work / "live"
-    fuzz._nix_run(repo, "live-search-run", str(catalogue), str(given), str(live_out))  # noqa: SLF001
+
+    def search(out: Path) -> None:
+        fuzz._nix_run(repo, "live-search-run", str(catalogue), str(given), str(out))  # noqa: SLF001
+        asked = [json.loads(line) for line in (out / "requests.jsonl").read_text().splitlines()]
+        failed = [targets[i] for i, request in enumerate(asked) if not request.get("recording")]
+        if failed:
+            said = (out / "answers.jsonl").read_text()[-1500:]
+            raise fuzz.Broken(f"the live search failed for {failed}: {said}")
+
+    if memo.on():
+        live_out = memo.kept(
+            "port-live-search",
+            memo.digest(memo.producer(repo, "live-search-run"), catalogue, given.read_text()),
+            search,
+        )
+    else:
+        live_out = work / "live"
+        search(live_out)
     requests = [json.loads(line) for line in (live_out / "requests.jsonl").read_text().splitlines()]
-    failed = [targets[i] for i, request in enumerate(requests) if not request.get("recording")]
-    if failed:
-        raise fuzz.Broken(f"the live search failed for {failed}: see {live_out / 'answers.jsonl'}")
     worlds = [world_of(request) for request in requests]
     asked_live = [len(world["expansions"]) for world in worlds]
 
@@ -403,7 +416,18 @@ def measure(
         fills += 1
         asks_path, out_path = work / f"asks-{fills}.json", work / f"filled-{fills}.json"
         asks_path.write_text(json.dumps(asks))
-        fuzz._nix_run(repo, "live-world-run", str(catalogue), str(asks_path), str(out_path))  # noqa: SLF001
+
+        def answer(out: Path) -> None:
+            fuzz._nix_run(repo, "live-world-run", str(catalogue), str(asks_path), str(out))  # noqa: SLF001
+
+        if memo.on():
+            out_path = memo.kept(
+                "port-live-world",
+                memo.digest(memo.producer(repo, "live-world-run"), catalogue, asks_path.read_text()),
+                answer,
+            )
+        else:
+            answer(out_path)
         return json.loads(out_path.read_text())
 
     cases, lines, covering = cover(planner, worlds, targets, budget, jitters, upstream, fill, work)

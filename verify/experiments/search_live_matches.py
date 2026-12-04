@@ -39,7 +39,7 @@ from typing import Any
 
 from ferment.flow import FlowExperiment, experiment, note, stage
 
-from askcos_verify import crossed, datasets, endtoend, fuzz, stack, trees
+from askcos_verify import crossed, datasets, endtoend, fuzz, memo, stack, trees
 from askcos_verify.stages import (
     REPO,
     STATE,
@@ -56,6 +56,10 @@ from askcos_verify.stages import (
     upstream_up,
     wait_until_up,
 )
+
+# On at import, so that a stage has it however it is entered; the experiment
+# sets it again with what it was asked for.
+memo.configure(STATE / "memo")
 
 
 @dataclasses.dataclass
@@ -81,6 +85,10 @@ class Params:
     measured: float = 1e-4
     planners: str = "mcts,retro_star"
     jobs: int = 4
+    #: Read no kept answer: compute everything and overwrite what was kept. The
+    #: run a result is taken from; without it a run recomputes only what its
+    #: changes could have moved.
+    fresh: bool = False
 
 
 def _targets(path: Path) -> tuple[str, ...]:
@@ -181,6 +189,7 @@ def ended(
     warm: str,
     commit: str,
     key: str,
+    stack_key: str,
     model: str,
     targets: tuple[str, ...],
     budgets: tuple[int, ...],
@@ -208,21 +217,27 @@ def ended(
     upstream: dict[str, dict[str, Any]] = {}
     failed: dict[str, str] = {}
     logs = STATE / "logs"
-    for target in targets:
-        answers: dict[str, Any] = {}
-        marks = endtoend.log_marks(logs)
-        for budget in sorted(budgets):
-            body = endtoend.gateway_request(
-                target, model, options["build_tree"], options["enumerate_paths"], budget
-            )
+
+    def searched(target: str, budget: int) -> dict[str, Any]:
+        """One search through upstream's stack, kept under the stack, the seed
+        and the request. A search that failed, or that answered over a failure
+        of upstream's own, raises and is not kept: it is what gets run again."""
+        body = endtoend.gateway_request(
+            target, model, options["build_tree"], options["enumerate_paths"], budget
+        )
+
+        def make(out: Path) -> None:
+            marks = endtoend.log_marks(logs)
             began = time.monotonic()
-            try:
-                answers[str(budget)] = endtoend.ask_mcts(port, body)
-            except endtoend.Failed as exc:
-                failed[target] = f"at {budget}: {exc}"
-                note(upstream_failed=target, why=failed[target])
-                break
-            stats = answers[str(budget)]["stats"]
+            answer = endtoend.ask_mcts(port, body)
+            # A search that answered is not a search that worked: upstream's
+            # services turn a failed callee into an empty answer and say so
+            # only in their logs.
+            lost = endtoend.swallowed(logs, marks)
+            if lost:
+                why = "; ".join(f"{said} x{count}" for said, count in sorted(lost.items()))
+                raise endtoend.Failed(f"upstream carried on from failures of its own: {why}")
+            stats = answer["stats"]
             note(
                 upstream=target,
                 budget=budget,
@@ -231,17 +246,22 @@ def ended(
                 paths=stats["total_paths"],
                 seconds=f"{time.monotonic() - began:.0f}",
             )
-        else:
-            # A search that answered is not a search that worked: upstream's
-            # services turn a failed callee into an empty answer and say so
-            # only in their logs. Such a target is set aside with the failures.
-            lost = endtoend.swallowed(logs, marks)
-            if lost:
-                why = "; ".join(f"{said} x{count}" for said, count in sorted(lost.items()))
-                failed[target] = f"upstream carried on from failures of its own: {why}"
+            out.write_text(json.dumps(answer))
+
+        name = memo.digest(stack_key, key, json.dumps(body, sort_keys=True))
+        return json.loads(memo.kept("upstream-stack-search", name, make).read_text())
+
+    for target in targets:
+        answers: dict[str, Any] = {}
+        for budget in sorted(budgets):
+            try:
+                answers[str(budget)] = searched(target, budget)
+            except endtoend.Failed as exc:
+                failed[target] = f"at {budget}: {exc}"
                 note(upstream_failed=target, why=failed[target][:600])
-            else:
-                upstream[target] = answers
+                break
+        else:
+            upstream[target] = answers
 
     if upstream and not any(
         answers[str(top)]["stats"]["total_reactions"] for answers in upstream.values()
@@ -255,14 +275,23 @@ def ended(
     cases = work / "live.cases.jsonl"
     asked = crossed.live_cases(planner, list(targets), top)
     cases.write_text("".join(json.dumps(case) + "\n" for case in asked))
-    live_out = work / "live"
-    said = run_fetching(
-        f"nix run .#live-search-run -- {parquet} {cases} {live_out} {model}",
-        what="searching every target with the port's own services",
+
+    def live(out: Path) -> None:
+        said = run_fetching(
+            f"nix run .#live-search-run -- {parquet} {cases} {out} {model}",
+            what="searching every target with the port's own services",
+        )
+        for line in (said or "").splitlines():
+            if line.startswith("live:"):
+                note(runner=line[:600])
+
+    live_out = memo.kept(
+        "port-live-search",
+        memo.digest(
+            memo.producer(REPO, "live-search-run"), Path(parquet), cases.read_text(), model
+        ),
+        live,
     )
-    for line in (said or "").splitlines():
-        if line.startswith("live:"):
-            note(runner=line[:600])
     requests = [json.loads(line) for line in (live_out / "requests.jsonl").read_text().splitlines()]
     tops = [json.loads(line) for line in (live_out / "answers.jsonl").read_text().splitlines()]
 
@@ -394,7 +423,11 @@ def search_live_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         arch=arch(),
     )
 
-    deployed: Deployed = upstream_up(stack.stack_key(REPO, list(modules)), modules)
+    # Kept answers (`askcos_verify.memo`): iterate on them, and take a result
+    # from a run with `fresh`, which reads none of them.
+    memo.configure(STATE / "memo", fresh=p.fresh)
+    stack_name = stack.stack_key(REPO, list(modules))
+    deployed: Deployed = upstream_up(stack_name, modules)
     names = [d.name for d in datasets.wanted(None, p.profile)]
     found = present(names)
     key = seed_key(found)
@@ -415,7 +448,7 @@ def search_live_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         reports[planner] = json.loads(Path(path).read_text())
 
     # -- end to end -------------------------------------------------------------
-    answers = ended(ready, warm, commit, key, p.model, targets, budgets, parquet)
+    answers = ended(ready, warm, commit, key, stack_name, p.model, targets, budgets, parquet)
     compared, failed, faults, renamed = _compared(answers, budgets)
     summary = endtoend.summarise(compared, failed)
     x.note(end_to_end=f"{summary.verdict}: {summary.why}")
@@ -426,6 +459,9 @@ def search_live_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         x.note(end_to_end_upstream_failed=line)
     for line in faults:
         x.note(end_to_end_fault=line)
+
+    for kind, counts in memo.tally().items():
+        x.note(recomputed=f"{kind}: {counts['computed']} computed, {counts['kept']} kept")
 
     verdicts = [report["agreement"]["verdict"] for report in reports.values()]
     verdict = (
@@ -462,4 +498,6 @@ def search_live_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
             for name, report in reports.items()
         },
         end_to_end={**summary.as_json(), "faults": faults, "by_target": compared},
+        recomputed=memo.tally(),
+        fresh=p.fresh,
     )
