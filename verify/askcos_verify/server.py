@@ -11,7 +11,7 @@ ferment's own app (the clock, checkpoints, the board, logs), plus:
 
 The clock is the VM's own, on real time: nothing in the retro working set reads
 the date, and the split-VM arrangement ferment offers for a faked clock is not
-used here (../FERMENT.md).
+used here (docs/fermenter.md).
 """
 
 from __future__ import annotations
@@ -125,7 +125,7 @@ def build_app():
         versioned=[VolumeSnapshots(agent)],
         provenance="upstream",
         # Restores put the data back, not the clock. Nothing here reads the
-        # date (FERMENT.md's decision table), and a stage restored ten minutes
+        # date (docs/fermenter.md), and a stage restored ten minutes
         # after it was taken would leave the guest ten minutes behind — which
         # is how a run came to report `seconds: -127`. Said here rather than
         # left to the default, because correcting a drifted clock goes through

@@ -1,6 +1,6 @@
 """askcos-verify: stand the verification flow up on a machine, and take it down.
 
-    askcos-verify fermenter create NAME --host amd64-askcos
+    askcos-verify fermenter create NAME --host my-host
     askcos-verify attach NAME                 # tunnel + outbound, hold it open
     askcos-verify stack up NAME               # build upstream's launchers, run them
     askcos-verify stack down NAME             # stop them; the volume stays
@@ -184,7 +184,7 @@ def _host(cfg: dict, name: str | None = None, *, host: str | None = None) -> tup
     if not hosts:
         raise ValueError(
             "no VM hosts configured: add a [hosts.NAME] table to "
-            f"{config.config_path()} (../FERMENT.md has one to copy)"
+            f"{config.config_path()} (docs/fermenter.md has one to copy)"
         )
     if host:
         if host not in hosts:

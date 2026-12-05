@@ -33,12 +33,12 @@ from askcos_verify import buyables, datasets, pricer, settings
 REPO = Path(os.environ.get("ASKCOS_AMNESIC_REPO") or Path.home() / settings.VM_REPO)
 STATE = Path(os.environ.get("FERMENT_STATE") or Path.home() / settings.VM_STATE)
 # The volume: upstream's conda environments, Mongo's data, and the seed files
-# `data push` sends. One snapshot captures all of it (FERMENT.md).
+# `data push` sends. One snapshot captures all of it (docs/fermenter.md).
 ASKCOS_STATE = Path(os.environ.get("ASKCOS_AMNESIC_STATE") or Path.home() / "ferment" / "askcos")
 SERVER = f"http://127.0.0.1:{settings.VM_SERVER_PORT}"
 # The module whose answers the comparison is about. Its own port, not the
 # gateway's: `record_templ_rel.py` speaks torchserve's `/predictions/<model>`,
-# and the gateway applies defaults of its own (FERMENT.md).
+# and the gateway applies defaults of its own.
 MODULE = "template_relevance"
 
 

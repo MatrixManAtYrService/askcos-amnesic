@@ -9,7 +9,7 @@ the end of the list. That is not the port disagreeing with upstream; it is
 float arithmetic deciding a boundary case, and `nix/checks/compare_templ_rel.mjs`
 has set those aside and counted them since phase 2.
 
-This brings the same rule to the lenses, as FERMENT.md's design for them says:
+This brings the same rule to the lenses, as the design for them says:
 *keep the items above the cut, and how many there were*. So the rule is applied
 to each recording on its own, before any comparison:
 

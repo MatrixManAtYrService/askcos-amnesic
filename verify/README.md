@@ -10,21 +10,21 @@ never evaluate it. Reach for it when an upstream version moves, or when you want
 the reference that a laptop cannot produce: upstream's own `rdchiral_cpp` pin, on
 x86_64.
 
-The design, the machines, and the decisions behind both are in
-[../FERMENT.md](../FERMENT.md). The framework underneath is
+How to get a fermenter and use one is in
+[../docs/fermenter.md](../docs/fermenter.md). The framework underneath is
 [ferment](https://github.com/MatrixManAtYrService/ferment), pinned in
 `flake.lock`.
 
 ## What it does today
 
-Increments 1 to 3 of the ladder in FERMENT.md: setup and teardown, the
+The first three increments: setup and teardown, the
 candidate's page driven with nobody attached, and the comparison as an
 experiment the fermenter runs by itself. A *fermenter* is a VM that holds
 ferment's server, a btrfs volume that checkpoints are snapshots of, and
 upstream's stack as process-compose processes.
 
 ```
-nix run ./verify# -- fermenter create askcos --host amd64-askcos
+nix run ./verify# -- fermenter create askcos --host my-host
 nix run ./verify# -- attach askcos            # hold this open in a terminal
 nix run ./verify# -- stack up askcos          # build upstream's launchers, run them
 nix run ./verify# -- board askcos             # what's ready, what's still starting
@@ -708,7 +708,7 @@ fermenter rather than about the chore: Mongo starts empty, template relevance
 takes its templates from the weights, and the first real export came to 943
 bytes of the gateway's own configuration. Seeding Mongo with upstream's data
 archive is a fetch of gigabytes through the attach and a decision about which
-of it this comparison needs; FERMENT.md says where that stands. The mechanism
+of it this comparison needs. The mechanism
 is exercised and the key is stable — the gateway's call log is deliberately
 left out, because reference data cannot include a record of who read it.
 
@@ -773,7 +773,6 @@ vm/bootstrap.sh      runs on the VM after a push: build, then start two units
 Still to come: the reference data itself, so `export_refdata` has something
 worth exporting and both arms can be required to start from one blob; and the
 port's own tree search, whose arm `tree_search_matches` already names.
-FERMENT.md's increment table is the running list.
 
 ## Working on it
 
@@ -814,7 +813,7 @@ checkpoint is a snapshot *of*.
 **An arm that builds something needs the hosts it fetches from.** The VM has
 no egress of its own, so a stage that runs `nix build` or `nix run` needs an
 attached client *and* every host it fetches from on that client's `outbound`
-list (`~/.config/ferment/config.toml`, see ../FERMENT.md). The attach re-reads
+list (`~/.config/ferment/config.toml`, see ../docs/fermenter.md). The attach re-reads
 that list while it is held and says when it changes, so adding a host and
 re-submitting is enough. It was not always: an attach used to enforce the list
 it started with, and one left running under `nohup` for three days refused a

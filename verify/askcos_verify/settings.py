@@ -29,7 +29,7 @@ DEFAULT_CONFIG: dict = {
         # downloads), shelf (blobs, claims, archived checkpoints).
         "caches": ["nix", "data", "shelf"],
         # One VM, on real time. The split exists to keep builds and TLS away
-        # from a faked clock, and nothing here reads the date (../FERMENT.md).
+        # from a faked clock, and nothing here reads the date (docs/fermenter.md).
         "split": False,
         # Hosts the VM reaches through this machine while deploy or attach
         # runs. A host's own `outbound` wins: it is that network that has no

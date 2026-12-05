@@ -1,6 +1,6 @@
 """Does upstream's tree search give the same tree twice, and will it give the same one as the port?
 
-Increment 5 of FERMENT.md. The comparison this builds toward is the port's
+Increment 5. The comparison this builds toward is the port's
 tree search against upstream's; the port has no tree search yet (PLAN.md phase
 5), so what runs today is the upstream arm twice, the claim that it is
 reproducible at all, and a third arm that answers a question the port is not
@@ -326,7 +326,7 @@ def searched(
     back the volume with upstream's buyables in Mongo, so the search
     terminates on real purchasability. Taking `Deployed` here would roll the
     volume back past the seed — which is exactly how `export_refdata` came to
-    export nothing and report success (FERMENT.md). The expander runs in this process — it is a
+    export nothing and report success. The expander runs in this process — it is a
     table and a socket, nothing worth a process of its own — and what it was
     asked goes into the recording, because that is the only evidence the search
     did its own work rather than reading the gateway's cache.

@@ -1,6 +1,6 @@
-# askcos2_amnesic
+# askcos_amnesic
 
-ASKCOS in a browser tab. The design and the remaining phases are in
+ASKCOS v2 in a browser tab. The design and the remaining phases are in
 [PLAN.md](PLAN.md); this file is what exists and how to run it.
 
 Built so far: phase 0 (the upstream working set running natively), phase 1
@@ -47,7 +47,7 @@ started · ⏸ deferred, with the reason in PLAN.md
 | `rdchiral_cpp` 1.1.2 (template application) | the same C++ under Emscripten, in the same module | compiled | ✅ | [rdchiral's 43 cases pass; precursors identical, 76/76](docs/equivalence/chemistry.md) |
 | PyTorch 1.12 under TorchServe | ONNX Runtime Web over a converted graph | converted + external | ✅ for template relevance | [logits within 6.3e-5 of PyTorch; browser within 5.7e-6 of that](docs/equivalence/inference.md) |
 | TensorFlow 2.7 (`fast_filter`) | a Rust port in WASM; `tf2onnx` was abandoned, see the page | ported | ✅ | [the model it served now runs with no TensorFlow and no ONNX in the tab](docs/equivalence/fast_filter.md) |
-| MongoDB, seeded with reference data | DuckDB-WASM over static Parquet, pinned in `nix/duckdb` | external | ✅ for the buyables | [a tab reading the buyables as Parquet answers as the running service does, and the file holds what the collection holds row for row, 739,719 rows](docs/equivalence/pricer.md) — the other collections are not converted yet ([775,812 documents seeded](FERMENT.md#the-reference-data-done-775812-documents-on-the-shelf)) |
+| MongoDB, seeded with reference data | DuckDB-WASM over static Parquet, pinned in `nix/duckdb` | external | ✅ for the buyables | [a tab reading the buyables as Parquet answers as the running service does, and the file holds what the collection holds row for row, 739,719 rows](docs/equivalence/pricer.md) — the other collections are not converted yet (775,812 documents seeded) |
 | Celery, RabbitMQ, Redis | an in-page job runner speaking the same submit-then-poll protocol | ported | ☐ | — |
 | The FastAPI gateway (`askcos2_core`) | an in-page adapter answering `/api/*` | ported | ☐ | — |
 | The Vue frontend (`askcos-vue-nginx`) | built from source with a one-line API patch | upstream's own | ☐ | — |
@@ -137,8 +137,8 @@ stack runs but is **not** the reference for equivalence; phase 2 builds that on
 x86_64-linux.
 
 That x86_64 reference is the one piece that needs a machine other than a
-laptop, and [FERMENT.md](FERMENT.md) is the plan for it and the record of how
-far it has got: the upstream stack and this one stood up side by side on a
+laptop, and [docs/fermenter.md](docs/fermenter.md) says how to use one, and
+[verify/README.md](verify/README.md) is the record of how far it has got: the upstream stack and this one stood up side by side on a
 Linux box under
 [ferment](https://github.com/MatrixManAtYrService/ferment), walked through the
 same trial, and compared. It is the **verification flow** — what to run when an

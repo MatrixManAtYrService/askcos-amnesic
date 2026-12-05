@@ -3,7 +3,7 @@
 
   # A flake of its own, on purpose. Nobody who only wants askcos in a browser
   # tab should have to evaluate ferment, so the repo's top-level flake knows
-  # nothing about this directory. See ../FERMENT.md.
+  # nothing about this directory. See ../docs/fermenter.md.
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     # Sources only: ferment is a library, built here against nixpkgs' python

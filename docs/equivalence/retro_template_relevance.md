@@ -84,5 +84,4 @@ nix run ./verify# -- experiment run askcos verify/experiments/templ_rel_matches.
 ```
 
 The full account is "What the comparison found" in the
-[README](../../README.md#what-the-comparison-found) and the comparison section
-of [FERMENT.md](../../FERMENT.md).
+[README](../../README.md#what-the-comparison-found) and [verify/README.md](../../verify/README.md).

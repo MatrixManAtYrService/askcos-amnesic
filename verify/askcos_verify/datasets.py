@@ -210,7 +210,7 @@ BY_NAME = {d.name: d for d in MANIFEST}
 PROFILES: dict[str, tuple[str, ...]] = {
     # What this repo's comparison needs and nothing more: the free enzymatic
     # set, plus the buyables, because without them nothing is purchasable and
-    # a tree search has to be told what to stop at (FERMENT.md, increment 5's
+    # a tree search has to be told what to stop at (increment 5's
     # `custom_buyables`).
     "bkms": (
         "templates/retro.templates.bkms_metabolic.json.gz",

@@ -242,7 +242,7 @@ def wipe(client: Client, manifest: dict[str, Any], databases: list[str] | None =
     from a run two commits earlier, and the stage's key said the state was the
     three files it had loaded.
 
-    That is the same fault as the `export_refdata` one (FERMENT.md): a name
+    That is the same fault as the `export_refdata` one: a name
     that claims a data state while the data comes from somewhere else. A key
     is only worth having if the same key means the same Mongo, so what is
     *absent* has to be part of what the stage establishes.

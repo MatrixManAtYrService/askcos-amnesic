@@ -369,7 +369,7 @@ docs/equivalence/    one page per component: what was compared with upstream,
 web/                 planned: the two views, API adapter, job runner, cache,
                      session state, dataset registry, debug recorder, telemetry
 verify/              the verification flow, with a flake of its own: both stacks
-                     on a Linux box under ferment, compared (FERMENT.md)
+                     on a Linux box under ferment, compared (docs/fermenter.md)
 ```
 
 Two directories are deliberately at arm's length from the rest:
@@ -388,7 +388,7 @@ Per module, three derivations compared at the module's JSON API:
 
 1. **Golden**: upstream source + weights + corpus → recorded responses. Built
    on the amd64 box as a Nix remote builder; cached until an input changes.
-   The amd64 box does more than build: [FERMENT.md](FERMENT.md) is the plan for
+   The amd64 box does more than build: [docs/fermenter.md](docs/fermenter.md) is how to use ferment for
    standing both stacks up there under
    [ferment](https://github.com/MatrixManAtYrService/ferment) and comparing
    them as arms of one experiment, which is also where the gateway's own
