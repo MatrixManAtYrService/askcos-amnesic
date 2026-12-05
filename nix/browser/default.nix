@@ -1,0 +1,182 @@
+# The page: everything the candidate needs, laid out for a static host.
+#
+# This exists to test the project's premise rather than any one module. Up to
+# now everything ran under node; a tab is a different place, with a different
+# inference backend (ONNX Runtime Web rather than onnxruntime-python), real
+# download sizes and a memory ceiling.
+{ pkgs, lib, chem, modulesWasm, weights, duckdb, ort, pricerFiles, pricerFixture }:
+let
+  model = weights.templateRelevance.bkms_metabolic;
+
+  # Pinned in `nix/ort`, which the live node runner shares.
+
+  page = pkgs.runCommand "askcos-browser-page" { } ''
+    mkdir -p $out/chem $out/module $out/model $out/ort $out/duckdb
+
+    cp ${./index.html} $out/index.html
+    cp ${./app.mjs} $out/app.mjs
+    cp ${./pipeline.mjs} $out/pipeline.mjs
+    cp ${../../corpus/template_relevance.txt} $out/corpus.txt
+
+    # The pricer is a second page rather than a second panel on the first.
+    # Not for tidiness: the retro page spends tens of seconds loading a 157 MB
+    # ONNX graph before it is ready, and a visitor -- or a driver -- who only
+    # wants to know what a molecule costs should not pay for that. The two
+    # share the host, the server, the driver and `catalogue.mjs`; they share no
+    # boot.
+    cp ${./pricer.html} $out/pricer.html
+    cp ${./pricer.mjs} $out/pricer.mjs
+    cp ${pricerFiles}/catalogue.mjs $out/catalogue.mjs
+
+    # The engine, its worker and the parquet extension, all from this origin:
+    # see `nix/duckdb` for why the extension is here rather than fetched.
+    cp ${duckdb.browser}/duckdb.mjs ${duckdb.browser}/duckdb-worker.js \
+       ${duckdb.browser}/duckdb.wasm $out/duckdb/
+    cp -r ${duckdb.extensionRepository} $out/duckdb-extensions
+
+    # A catalogue to answer from when nothing is laid over it. The real one is
+    # 739,719 rows built from Mongo by the verification flow and handed to the
+    # server as an overlay; this is six rows and five molecules, so that
+    # opening the page is enough to see it work.
+    cp ${pricerFixture}/catalogue.parquet $out/catalogue.parquet
+    cp ${pricerFixture}/corpus.txt $out/pricer-corpus.txt
+
+    cp ${chem}/chem.mjs ${chem}/chem.wasm $out/chem/
+    cp -r ${modulesWasm}/template_relevance $out/module/
+    cp -r ${modulesWasm}/pricer $out/module/
+    cp ${model.onnx}/model.onnx ${model.onnx}/meta.json \
+       ${model.onnx}/templates.jsonl $out/model/
+
+    # Only the backend the page asks for: the asyncify, jsep and jspi builds
+    # are 16 to 26 MB each and nothing here uses them.
+    cp ${ort}/dist/ort.wasm.min.mjs $out/ort/
+    cp ${ort}/dist/ort-wasm-simd-threaded.mjs \
+       ${ort}/dist/ort-wasm-simd-threaded.wasm $out/ort/
+
+    chmod -R u+w $out
+    # Everything the host serves, before compression. Not what one visitor
+    # downloads: the two pages share no assets, so the retro page costs the
+    # model and ORT and the pricer page costs the engine, the extension and the
+    # catalogue. Both are written down, because "does this fit in a tab" is a
+    # question each page answers for itself.
+    du -sh $out | cut -f1 > $out/.total-size
+    du -shc $out/duckdb $out/duckdb-extensions $out/catalogue.parquet \
+            $out/module/pricer | tail -1 | cut -f1 > $out/.pricer-size
+    echo "page: $(cat $out/.total-size) in all, pricer $(cat $out/.pricer-size)"
+  '';
+
+  # digest.mjs imports pipeline.mjs beside it, so they have to share a
+  # directory rather than be two store paths.
+  scripts = pkgs.runCommand "askcos-browser-scripts" { } ''
+    mkdir -p $out
+    cp ${./digest.mjs} $out/digest.mjs
+    cp ${./pipeline.mjs} $out/pipeline.mjs
+  '';
+
+  # headless.mjs spawns serve.mjs from beside itself, for the same reason.
+  driver = pkgs.runCommand "askcos-browser-driver" { } ''
+    mkdir -p $out
+    cp ${./headless.mjs} $out/headless.mjs
+    cp ${./serve.mjs} $out/serve.mjs
+  '';
+
+  # The candidate's answers without a person clicking anything: a real
+  # browser, the page as a visitor gets it, the digest written out. chromium
+  # is Linux-only in nixpkgs, which is one more reason this arm belongs on the
+  # fermenter rather than on the Mac.
+  headless = pkgs.writeShellApplication {
+    name = "browser-headless";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = ''
+      exec node ${driver}/headless.mjs ${lib.getExe pkgs.chromium} ${page} \
+        "''${1:--}" "''${2:-8099}"
+    '';
+  };
+
+  serve = pkgs.writeShellApplication {
+    name = "browser-page";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = ''
+      echo "page size: $(cat ${page}/.total-size)" >&2
+      exec node ${./serve.mjs} ${page} "''${1:-8099}" "''${2:-browser-digest.json}" "''${@:3}"
+    '';
+  };
+
+  # The pricer's answers from a tab, over a catalogue a run decides. Same page,
+  # same server and same driver as the retro arm; what differs is which page is
+  # opened, which flag says it is ready and which function is called.
+  headlessPricer = pkgs.writeShellApplication {
+    name = "browser-pricer";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = ''
+      if [ $# -lt 1 ]; then
+        echo "usage: browser-pricer <answers.json> [catalogue.parquet] [corpus.txt] [port]" >&2
+        echo "       with no catalogue or corpus, the page's own fixture answers" >&2
+        exit 2
+      fi
+      overlay=()
+      if [ -n "''${2:-}" ]; then overlay+=(--overlay "catalogue.parquet=$2"); fi
+      if [ -n "''${3:-}" ]; then overlay+=(--overlay "pricer-corpus.txt=$3"); fi
+      echo "pricer page: $(cat ${page}/.pricer-size)" >&2
+      exec node ${driver}/headless.mjs ${lib.getExe pkgs.chromium} ${page} \
+        "$1" "''${4:-8098}" \
+        --path /pricer.html --ready __pricerReady --call __runPricer "''${overlay[@]}"
+    '';
+  };
+
+  # Deliberately not a `nix` check. A build sandbox would have to run chromium
+  # with its own sandbox disabled and a writable HOME, and a check that needs
+  # those is a worse witness to "a browser and a static host are enough" than
+  # the same run on the fermenter, where the page is served and driven exactly
+  # as the comparison drives it. The fixture is what makes the latter cheap:
+  # `browser-pricer answers.json` with no catalogue answers five molecules in
+  # seconds and needs nothing from Mongo.
+
+  # The same candidate under node, digested the same way, so the two can be
+  # compared. The only difference is where the logits come from.
+  digest = pkgs.writeShellApplication {
+    name = "digest-templ-rel";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = ''
+      if [ $# -lt 1 ]; then
+        echo "usage: digest-templ-rel <logits.json> [out.json]" >&2
+        exit 2
+      fi
+      exec node ${scripts}/digest.mjs ${chem} ${modulesWasm} ${model.onnx} \
+        ${../../corpus/template_relevance.txt} "$1" "''${2:--}"
+    '';
+  };
+
+  diffDigest = pkgs.writeShellApplication {
+    name = "diff-digest";
+    runtimeInputs = [ pkgs.python3 ];
+    text = ''
+      if [ $# -lt 2 ]; then
+        echo "usage: diff-digest <a.json> <b.json>" >&2
+        exit 2
+      fi
+      exec python3 ${./diff_digest.py} "$1" "$2"
+    '';
+  };
+  # chromium is not packaged for darwin in nixpkgs.
+  runsBrowser = pkgs.stdenv.hostPlatform.isLinux;
+in
+{
+  packages = {
+    browser-page = page;
+    browser-serve = serve;
+    digest-templ-rel = digest;
+    diff-digest = diffDigest;
+  } // lib.optionalAttrs runsBrowser {
+    browser-headless = headless;
+    browser-pricer = headlessPricer;
+  };
+  apps = {
+    browser-page = serve;
+    digest-templ-rel = digest;
+    diff-digest = diffDigest;
+  } // lib.optionalAttrs runsBrowser {
+    browser-headless = headless;
+    browser-pricer = headlessPricer;
+  };
+}

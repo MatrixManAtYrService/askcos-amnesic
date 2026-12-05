@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["template_relevance", "scscore", "fast_filter", "expand_one", "pricer", "search_graph", "mcts", "retro_star"]
+
+# Declared once for every crate, so a feature that matters to one of them
+# cannot be missing from another. `float_roundtrip` is the one that matters
+# here: without it serde_json's parser is allowed to be up to 1 ULP off, and
+# every recording this repository compares crosses a JSON boundary twice.
+# Measured, run 52: 30 of 72 outcomes came back with a plausibility or an
+# scscore one bit from what the recording held, which the comparison reported
+# as a disagreement about bookkeeping.
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

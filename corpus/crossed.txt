@@ -1,0 +1,18 @@
+# Targets for `askcos-verify crossed`: the port searching live, and upstream's
+# planner over what the port's expansions answered.
+#
+# Small molecules with enzymatic disconnections, since `bkms_metabolic` is the
+# template set this build ships. Enough branching for a search to have choices
+# to make, which is the only thing a planner comparison can be about.
+CC(=O)Oc1ccccc1C(=O)O
+NC(=O)c1ccccc1O
+CC(=O)Nc1ccc(O)cc1
+COC(=O)c1ccccc1O
+N[C@@H](Cc1ccccc1)C(=O)O
+OC(=O)CCC(=O)O
+O=C(O)c1ccccc1O
+CC(C)C[C@H](N)C(=O)O
+O=C(O)/C=C/c1ccccc1
+CCOC(=O)CC(C)=O
+NCCc1ccc(O)cc1
+COc1cc(C=O)ccc1O

@@ -1,0 +1,80 @@
+{
+  "module": "retro_template_relevance",
+  "note": [
+    "The written contract for this module, checked three ways by",
+    "nix/checks/schema_check.py: against the gateway's pydantic models in",
+    "askcos2_core/wrappers/retro/template_relevance.py, against the serving",
+    "handler in retro/template_relevance/templ_rel_handler.py, and against",
+    "the candidate's own defaults in modules/template_relevance.",
+    "Edit this file only to follow a deliberate upstream change."
+  ],
+  "transport": {
+    "gateway_route": "/api/retro/template-relevance/call-sync",
+    "backend": "POST {prediction_url}/{model_name}",
+    "note": [
+      "The gateway posts input.model_dump() with no exclude_none and no",
+      "by_alias, so every field is sent, model_name included, and the",
+      "handler reads them from data[0]['body']."
+    ]
+  },
+  "request": {
+    "model_name": {
+      "type": "str",
+      "gateway_default": "reaxys",
+      "handler_default": null,
+      "note": "Selects the torchserve model; not seen by the handler's logic."
+    },
+    "smiles": {
+      "type": "list[str]",
+      "gateway_default": null,
+      "handler_default": null,
+      "note": "Required. The handler canonicalises each entry before use."
+    },
+    "max_num_templates": {
+      "type": "int",
+      "gateway_default": 1000,
+      "handler_default": 1000
+    },
+    "max_cum_prob": {
+      "type": "float",
+      "gateway_default": 0.995,
+      "handler_default": 0.999,
+      "note": [
+        "The two defaults differ. Because the gateway always sends the field,",
+        "0.995 is what a request through the gateway uses; 0.999 applies only",
+        "to a direct call that omits it. The candidate follows the handler, so",
+        "a direct call behaves the same."
+      ]
+    },
+    "attribute_filter": {
+      "type": "list[AttributeFilter]",
+      "gateway_default": [],
+      "handler_default": []
+    }
+  },
+  "attribute_filter": {
+    "name": { "type": "str" },
+    "logic": {
+      "type": "enum",
+      "gateway_values": [">", ">=", "<", "<=", "=="],
+      "candidate_values": [">", ">=", "<", "<=", "==", "!="],
+      "note": [
+        "The candidate accepts != as well. The gateway rejects it, so it",
+        "cannot arrive through the gateway; accepting it is harmless and",
+        "makes the comparison operators complete."
+      ]
+    },
+    "value": { "type": "int | float" }
+  },
+  "response": {
+    "per_smiles": {
+      "templates": "list[dict[str, Any]]",
+      "reactants": "list[str]",
+      "scores": "list[float]"
+    },
+    "shape": [
+      "The backend returns a list with one list of results, which the",
+      "gateway's RootModel flattens to one result per input SMILES."
+    ]
+  }
+}

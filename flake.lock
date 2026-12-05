@@ -1,0 +1,197 @@
+{
+  "nodes": {
+    "askcos-vue-nginx": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793830967,
+        "narHash": "sha256-SShjpGkCUoeCTbL8cp5V4VvBh7koifqnAbZq8+iH+24=",
+        "ref": "refs/heads/main",
+        "rev": "cd28ae46b59a31ad6292a97a4175da3ba1d324d8",
+        "revCount": 1379,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/askcos-vue-nginx.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/askcos-vue-nginx.git"
+      }
+    },
+    "askcos2-core": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794857770,
+        "narHash": "sha256-z0X3V+e+ciKsz5GNhpmPs2TZmuCaHyxzeWx622bn4H0=",
+        "ref": "refs/heads/main",
+        "rev": "c768e569061dd1f866263f0c64e10b45ed4ba4e4",
+        "revCount": 698,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/askcos2_core.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/askcos2_core.git"
+      }
+    },
+    "expand-one": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793830998,
+        "narHash": "sha256-XF8puHj5AbIbahbDOw/IRZwgm6pOPPEsY2tVQV9bzbo=",
+        "ref": "refs/heads/main",
+        "rev": "9cb7a6773e1409335802c2cb37ddfc898918f998",
+        "revCount": 70,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/tree_search/expand_one.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/tree_search/expand_one.git"
+      }
+    },
+    "fast-filter": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793831109,
+        "narHash": "sha256-N0a/Bqa6VRIAgqBzdPop8QlMnbKLBE9qGZJ/LYyvLlo=",
+        "ref": "refs/heads/main",
+        "rev": "0863a58d4280f4bfaccc67a9181c665bb841b509",
+        "revCount": 35,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/fast_filter.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/fast_filter.git"
+      }
+    },
+    "mcts": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794857789,
+        "narHash": "sha256-gV5OR2MqX58hnBu0+68IpzCZ14gPGg7eNTA03TQgd+0=",
+        "ref": "refs/heads/main",
+        "rev": "4cf571761f0bfe8c2fd06cbe3569e5efe1b61080",
+        "revCount": 64,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/tree_search/mcts.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/tree_search/mcts.git"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1795502373,
+        "narHash": "sha256-CiSQ3/bsP5gXG2SQzOgwhqwl9MkBRhQQqJd3YmpaYL4=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "5b31ff946309736077f0c4ee23bb85d0a0a1c181",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.05",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "rdchiral-cpp": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1777141503,
+        "narHash": "sha256-co5f4vjlZbVim882+fY9H47tgn/kV3/pnNgMvfOBjv0=",
+        "ref": "refs/heads/master",
+        "rev": "014c11d243f5f5bb60ea1e52f3350befc92b20a6",
+        "revCount": 125,
+        "type": "git",
+        "url": "https://gitlab.com/ljn917/rdchiral_cpp.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/ljn917/rdchiral_cpp.git"
+      }
+    },
+    "retro-star": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793830973,
+        "narHash": "sha256-+7+ckigUAYwJ6meRIUmpA8m6OmRFvjZhlibzSBE0+Mg=",
+        "ref": "refs/heads/main",
+        "rev": "7a35905499605f99f746c4d15fb436963cd461a6",
+        "revCount": 50,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/tree_search/retro_star.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/tree_search/retro_star.git"
+      }
+    },
+    "root": {
+      "inputs": {
+        "askcos-vue-nginx": "askcos-vue-nginx",
+        "askcos2-core": "askcos2-core",
+        "expand-one": "expand-one",
+        "fast-filter": "fast-filter",
+        "mcts": "mcts",
+        "nixpkgs": "nixpkgs",
+        "rdchiral-cpp": "rdchiral-cpp",
+        "retro-star": "retro-star",
+        "rxnmapper": "rxnmapper",
+        "scscore": "scscore",
+        "template-relevance": "template-relevance"
+      }
+    },
+    "rxnmapper": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793831341,
+        "narHash": "sha256-WBcGFWn570LVzxOW3PXNWtr5eY6/mfseh7LG8+VfVgY=",
+        "ref": "refs/heads/main",
+        "rev": "07d079913061c10ac64ce31ecf75160567448505",
+        "revCount": 35,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/atom_map/rxnmapper.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/atom_map/rxnmapper.git"
+      }
+    },
+    "scscore": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793831007,
+        "narHash": "sha256-qYk1/YdYay8LpxGnUqCvyLK70fRlfO1W3HvpS0ewuaM=",
+        "ref": "refs/heads/main",
+        "rev": "6543194cfe7133be8fe9c374f9268e42058a9e03",
+        "revCount": 24,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/scscore.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/scscore.git"
+      }
+    },
+    "template-relevance": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793831009,
+        "narHash": "sha256-Le/wx5XBUf4avd7V8kLVgzIIsxdcu132ghHz4TF5UH0=",
+        "ref": "refs/heads/main",
+        "rev": "41dd64403acdf64b079b28cd2a8976652ed8efa1",
+        "revCount": 85,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/retro/template_relevance.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/retro/template_relevance.git"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
