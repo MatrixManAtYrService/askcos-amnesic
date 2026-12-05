@@ -145,9 +145,12 @@
           (name: drv: { type = "app"; program = "${drv}/bin/${name}"; })
           (harness.apps // browser.apps));
 
-      checks = forAllSystems ({ harness, modules, pricerRun, expandOneRun, mctsRun, retroStarRun, liveRun, ... }:
+      checks = forAllSystems ({ harness, modules, chem, pricerRun, expandOneRun, mctsRun, retroStarRun, liveRun, ... }:
         harness.checks // {
           modules = modules.native;
+          # The chemistry module's outcome order is libstdc++'s, which is
+          # upstream's: held to the real table under GCC.
+          gnu-order = chem.orderCheck;
           # Builds the runner and runs it over a fixture catalogue.
           pricer-smoke = pricerRun.check;
           # The same for the expansion runner, over a fixture recording: the

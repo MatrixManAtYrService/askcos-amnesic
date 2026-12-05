@@ -88,6 +88,39 @@ let
     };
   };
 
+  # rdchiral_cpp with its outcome set made libstdc++'s. It hands a template's
+  # outcomes back in the iteration order of a `std::unordered_set`, which is
+  # the standard library's business: upstream's build is GCC's libstdc++, and
+  # Emscripten's is libc++, so the same outcomes came back in another order
+  # and exactly tied ones reached a search the other way round. `gnu_order.hpp`
+  # is libstdc++'s table as far as order goes; `orderCheck` holds it to the
+  # real one. Only the string sets are replaced: the sets of integers in
+  # rdchiral are asked whether they contain something and never walked.
+  rdchiralOrdered = pkgs.runCommand "rdchiral-cpp-gnu-order" { } ''
+    mkdir -p $out
+    cp -r ${rdchiralSrc}/rdchiral $out/rdchiral
+    chmod -R u+w $out
+    cp ${./gnu_order.hpp} $out/rdchiral/gnu_order.hpp
+    for source in reaction.cpp clean.cpp clean.hpp; do
+      substituteInPlace $out/rdchiral/$source \
+        --replace-fail "std::unordered_set<std::string>" "gnu_order::string_set"
+      # Each names the type, and not each includes a header that would bring it.
+      { echo '#include "rdchiral/gnu_order.hpp"'; cat $out/rdchiral/$source; } > with-include
+      mv with-include $out/rdchiral/$source
+    done
+    if grep -rn --exclude=gnu_order.hpp "unordered_set<std::string>" $out/rdchiral; then
+      echo "a set of strings is left that still has libc++'s order" >&2
+      exit 1
+    fi
+  '';
+
+  # The same operations through `gnu_order::string_set` and through
+  # libstdc++'s own set, which needs GCC to mean anything.
+  orderCheck = pkgs.runCommand "gnu-order-check" { nativeBuildInputs = [ pkgs.gcc ]; } ''
+    g++ -std=c++20 -O1 -Wall -Wextra -Werror -I${./.} ${./gnu_order_test.cpp} -o check
+    ./check | tee $out
+  '';
+
   # rdchiral's own cases whose outcomes a release spells another way than the
   # text the cases were written with: the same molecules, checked as such by
   # `test.mjs`. 2026 writes the slashes of the two stilbenes the other way up.
@@ -107,10 +140,10 @@ let
       ${emSetup}
       mkdir -p out
       em++ -std=c++20 ${cxxFlags} \
-        -I${rdkit}/include/rdkit -I${rdkit.boost.dev}/include -I${rdchiralSrc} \
+        -I${rdkit}/include/rdkit -I${rdkit.boost.dev}/include -I${rdchiralOrdered} \
         -DRDK_BUILD_COORDGEN_SUPPORT=OFF \
         chem.cpp \
-        ${rdchiralSrc}/rdchiral/{rdkit_helper,clean,bonds,chiral,reactants,reaction,smarts_util,template_extractor}.cpp \
+        ${rdchiralOrdered}/rdchiral/{rdkit_helper,clean,bonds,chiral,reactants,reaction,smarts_util,template_extractor}.cpp \
         ${rdkit}/lib/*.a \
         -lembind \
         -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createChemModule \
@@ -157,4 +190,4 @@ let
   # were ones the old release reads and the planners' release refuses.
   planner = "2026.03.6";
 in
-variants.${default} // { inherit variants; planner = variants.${planner}; }
+variants.${default} // { inherit variants orderCheck; planner = variants.${planner}; }
