@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url";
 const load = (path) => import(pathToFileURL(resolve(path)).href);
 
 export async function loadRuntime(dirs, { model = "bkms_metabolic" } = {}) {
-  const { chemDir, moduleDir, modelDir, filterDir, scorerDir, duckdbDir, ortDir, runtimeDir,
+  const { chemDir, plannerChemDir, moduleDir, modelDir, filterDir, scorerDir, duckdbDir, ortDir, runtimeDir,
     pricerDir, cataloguePath } = dirs;
   const timings = {};
   const timed = async (name, body) => {
@@ -26,6 +26,10 @@ export async function loadRuntime(dirs, { model = "bkms_metabolic" } = {}) {
 
   const chem = await timed("chem", async () =>
     (await load(`${chemDir}/chem.mjs`)).default());
+  // Upstream's planners are on a newer RDKit than its models, and it reads
+  // and spells molecules differently; a search asks this one.
+  const plannerChem = await timed("planner chem", async () =>
+    (await load(`${plannerChemDir}/chem.mjs`)).default());
 
   const wasm = async (name) => {
     const module = await load(`${moduleDir}/${name}/${name}.js`);
@@ -113,6 +117,7 @@ export async function loadRuntime(dirs, { model = "bkms_metabolic" } = {}) {
 
   const services = makeServices({
     chem,
+    plannerChem,
     templateSets: { [model]: { set, meta, logitsFor } },
     filter,
     filterMeta: JSON.parse(filterMetaText),
@@ -135,7 +140,7 @@ export async function loadRuntime(dirs, { model = "bkms_metabolic" } = {}) {
     },
     planners,
     timings,
-    versions: { rdkit: chem.rdkitVersion(), ort: ort.env.versions.common },
+    versions: { rdkit: chem.rdkitVersion(), planner_rdkit: plannerChem.rdkitVersion(), ort: ort.env.versions.common },
     close() {
       conn.close();
       db.reset?.();

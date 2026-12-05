@@ -1,10 +1,17 @@
 // Build-time check of the chemistry module, run under node.
-// usage: node test.mjs <chem.mjs> <rdchiral test_rdchiral_cases.json>
+// usage: node test.mjs <chem.mjs> <rdchiral test_rdchiral_cases.json> [respelled cases]
+//
+// rdchiral's expected outcomes are text written under an old RDKit. A newer
+// one can give the same molecules spelled another way (2026 writes a
+// trans-alkene's slashes the other way up). That is not a wrong outcome, and
+// it is not nothing either, so it is counted: the third argument is how many
+// cases are expected to be respelled, and any other number fails.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [modulePath, casesPath] = process.argv.slice(2);
+const [modulePath, casesPath, respelledArg] = process.argv.slice(2);
+const respelledWanted = Number(respelledArg ?? 0);
 const { default: createChemModule } = await import(pathToFileURL(resolve(modulePath)).href);
 const chem = await createChemModule();
 
@@ -24,19 +31,33 @@ console.log(`RDKit ${chem.rdkitVersion()}`);
 // catch state leaking between runs of a reused Template and Product.
 const cases = JSON.parse(readFileSync(casesPath, "utf8"));
 let passed = 0;
+let respelled = 0;
+// One outcome is several molecules joined by dots; name each as this RDKit does.
+const named = (outcomes) =>
+  outcomes.map((outcome) => outcome.split(".").map((part) => chem.canonSmiles(part, false)).sort().join(".")).sort();
 for (const [i, c] of cases.entries()) {
   const template = new chem.Template(c.smarts);
   const product = new chem.Product(c.smiles);
   let ok = true;
+  let sameMolecules = false;
   for (let repeat = 0; repeat < 3; repeat += 1) {
-    ok = check(`rdchiral case ${i + 1} run ${repeat + 1}: ${c.description}`,
-      template.run(product, false, true), c.expected) && ok;
+    const got = template.run(product, false, true);
+    const name = `rdchiral case ${i + 1} run ${repeat + 1}: ${c.description}`;
+    if (JSON.stringify(got) !== JSON.stringify(c.expected)
+      && JSON.stringify(named(got)) === JSON.stringify(named(c.expected))) {
+      sameMolecules = true;
+      console.log(`respelled ${name}\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(c.expected)}`);
+      continue;
+    }
+    ok = check(name, got, c.expected) && ok;
   }
-  if (ok) passed += 1;
+  if (sameMolecules) respelled += 1;
+  else if (ok) passed += 1;
   template.delete();
   product.delete();
 }
-console.log(`rdchiral cases: ${passed}/${cases.length} passed`);
+console.log(`rdchiral cases: ${passed}/${cases.length} passed, ${respelled} respelled`);
+check("rdchiral cases giving the same molecules under another spelling", respelled, respelledWanted);
 
 check("canonSmiles", chem.canonSmiles("OC(=O)c1ccccc1OC(C)=O", true), "CC(=O)Oc1ccccc1C(=O)O");
 check("canonSmiles strips maps", chem.canonSmiles("[CH3:1][OH:2]", true), "CO");

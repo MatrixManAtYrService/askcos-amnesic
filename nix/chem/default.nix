@@ -46,6 +46,26 @@ let
       inherit (pkgs.python3Packages.rdkit) version src patches;
     };
 
+    # What upstream's planners and gateway run on every platform: the
+    # `rdkit==2026.3.6` wheel in `corePip` (nix/upstream/modules.nix). The
+    # planners canonicalise every precursor with it, and it rejects molecules
+    # the 2020/2021 releases accept and spells others differently, so a search
+    # has to ask this one to name the chemicals upstream names.
+    "2026.03.6" = buildRdkit {
+      version = "2026.03.6";
+      hash = "sha256-JP0ioYCM5jpoURh06kAFMKfjSMPaLsHBRxcKpbXZnvM=";
+      # This release clones better-enums at configure time; hand it the
+      # source instead, at the tag its CMakeLists names.
+      extraCmakeFlags = [
+        "-DFETCHCONTENT_SOURCE_DIR_BETTER_ENUMS=${pkgs.fetchFromGitHub {
+          owner = "aantron";
+          repo = "better-enums";
+          rev = "0.11.3";
+          hash = "sha256-UYldCOkRTySc78oEOJzgoY9h2lB386W/D5Rz3KjVCO8=";
+        }}"
+      ];
+    };
+
     # Upstream's own pin, from `conda install rdkit=2020.09.5` in
     # template_relevance's Dockerfile_cpu. boost178 is of the era: releases
     # this old use headers that current boost has removed.
@@ -68,7 +88,12 @@ let
     };
   };
 
-  buildChem = rdkit: pkgs.stdenv.mkDerivation {
+  # rdchiral's own cases whose outcomes a release spells another way than the
+  # text the cases were written with: the same molecules, checked as such by
+  # `test.mjs`. 2026 writes the slashes of the two stilbenes the other way up.
+  respelled = { "2026.03.6" = 2; };
+
+  buildChem = version: rdkit: pkgs.stdenv.mkDerivation {
     pname = "askcos-chem-wasm";
     version = "0.1.0";
     src = ./.;
@@ -98,7 +123,8 @@ let
     doCheck = true;
     checkPhase = ''
       runHook preCheck
-      node test.mjs out/chem.mjs ${rdchiralSrc}/test/test_rdchiral_cases.json
+      node test.mjs out/chem.mjs ${rdchiralSrc}/test/test_rdchiral_cases.json \
+        ${toString (respelled.${version} or 0)}
       runHook postCheck
     '';
 
@@ -112,7 +138,7 @@ let
     passthru = { inherit rdkit; };
   };
 
-  variants = lib.mapAttrs (_: buildChem) rdkits;
+  variants = lib.mapAttrs buildChem rdkits;
 
   # The default tracks the RDKit the committed recording was made with, which
   # is what makes the comparison exact: at the same version a fingerprint
@@ -121,5 +147,14 @@ let
   # x86_64-linux; see PLAN.md), change this to it — that variant is built and
   # tested too, and measured just as clean against today's recording.
   default = "2021.03.5";
+
+  # Upstream is not on one RDKit, so neither is the port. The model services
+  # run the old pin, which is what decides a fingerprint; the planners run the
+  # current wheel, which is what decides whether a precursor is a molecule at
+  # all and how it is spelled. `planner` is the module a search asks those two
+  # questions of. Two copies of RDKit is the cost of naming the chemicals
+  # upstream names: on the fermenter, 361 of 13,630 molecules a search met
+  # were ones the old release reads and the planners' release refuses.
+  planner = "2026.03.6";
 in
-variants.${default} // { inherit variants; }
+variants.${default} // { inherit variants; planner = variants.${planner}; }

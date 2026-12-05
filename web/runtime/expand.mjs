@@ -48,12 +48,14 @@ const now = () =>
 
 // `deps`:
 //   chem              the Emscripten chemistry module
+//   plannerChem       the same module built on the planners' RDKit; `chem` if absent
 //   templateSets      { [model name]: { set, meta, logitsFor(bits) -> Float32Array } }
 //   filter, filterMeta   modules/fast_filter's Filter and its meta.json
 //   scorer, scorerMeta   modules/scscore's Scorer and its meta.json
 //   prices(smiles[])  -> Promise<[{ ppg }]>, one per molecule, in order
 export function makeServices(deps) {
   const { chem, templateSets, filter, filterMeta, scorer, scorerMeta, prices } = deps;
+  const plannerChem = deps.plannerChem ?? chem;
 
   const apply = (smarts, product) => {
     const template = new chem.Template(smarts);
@@ -230,8 +232,14 @@ export function makeServices(deps) {
     // `Chem.MolToSmiles(Chem.MolFromSmiles(x), isomericSmiles=True)`: no
     // atom-map clearing, which is the search's canonical form and not
     // `expand_one`'s.
-    canonicalPlain: (smiles) => chem.canonSmiles(smiles, false) || null,
-    numRings: (smiles) => chem.numRings(smiles),
+    //
+    // Both are the planner's questions, and upstream's planners answer them
+    // with a newer RDKit than the one its models fingerprint with: it refuses
+    // molecules the older one reads (a five-valent phosphorus, for one) and
+    // spells some stereocentres the other way round. So they go to
+    // `plannerChem` when there is one.
+    canonicalPlain: (smiles) => plannerChem.canonSmiles(smiles, false) || null,
+    numRings: (smiles) => plannerChem.numRings(smiles),
   };
 }
 

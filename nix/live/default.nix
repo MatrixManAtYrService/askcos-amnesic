@@ -27,6 +27,8 @@ let
 
   dirs = pkgs.writeText "live-dirs.json" (builtins.toJSON {
     chemDir = "${chem}";
+    # The planners' RDKit, which is not the models': see `nix/chem`.
+    plannerChemDir = "${chem.planner}";
     moduleDir = "${modulesWasm}";
     modelDir = "${model.onnx}";
     filterDir = "${weights.fastFilter.weights}";
