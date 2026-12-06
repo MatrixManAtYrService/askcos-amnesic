@@ -1,0 +1,277 @@
+# Notes for the write-up
+
+Raw material for a blog post about how the port was validated against
+upstream, where the gaps were, and what got faster or slower. Not a draft.
+Each entry says what happened, what it cost or changed, and where the
+evidence is, so a post can quote a number and link the page behind it.
+
+Add to this file when something is learned, at the time. The equivalence
+pages say what is true now; this file keeps the order things were found in
+and the guesses that were wrong, which the pages have no place for.
+
+Last brought up to date: 2026-12-05, after phase 6 stage 2 (run 69).
+
+## 1. The method, as it ended up
+
+**One question per page.** "If this differs from upstream, is it rounding or
+a degradation?" Every component has a page that states a bound, says why the
+bound is that size, counts what was set aside and says what was not checked
+(`docs/equivalence/README.md`). A README row gets a ✅ only when the running
+upstream service confirmed it, not a recording of it.
+
+**Two levels of evidence, not interchangeable.**
+- A `nix flake check` against upstream's recorded answers. Runs anywhere, in
+  a sandbox, on every change.
+- An experiment on a fermenter: upstream's own stack, at upstream's pins, on
+  x86_64, asked the same question as the port (`docs/fermenter.md`).
+
+**Inputs are judged before outputs.** A comparison is a list of claims in
+order (same canonical SMILES, then same fingerprint, then same templates,
+then same scores), so a difference has an address. This paid for itself the
+first time two arms disagreed on a score because they had been handed
+different molecules.
+
+**A port is a pure function of a recording.** Each ported module takes
+everything its callees said, keyed by what they were asked, and says what is
+missing when the recording is short. Three things came from that one choice:
+- The check and the product run the same code. What was verified by replay
+  is what runs live, unchanged (`amnesic/replay.mjs`).
+- Upstream's planner can be run over the port's recording, and the port's
+  over upstream's. That is the "crossing": both arms read the same
+  expansions, so a difference can only be the planner's.
+- The finished recording is the trace, the cache entry and the saved
+  session at once.
+
+**Crossed before end to end.** End-to-end agreement adds every error up and
+says nothing about where one came from. The crossing isolates the planner;
+the leaf comparisons isolate each model; end to end is then a measurement of
+what is left, and each thing left had a name already.
+
+**Upstream against itself is the floor.** Where upstream offers two routes
+to one answer (single and batch endpoints), comparing them says how tight
+any tolerance can be. scscore's two routes differ by 4.3e-7, the filter's by
+8.9e-7. A port inside that is as close as the question allows.
+
+**Every check has to be able to fail.** Each judge runs with a planted
+difference it must refute; a claim that could not have failed (nothing
+shared, nothing on each side of a threshold) is "undecided", not confirmed.
+The hash-table check refuses to compile unless it is being compared with the
+real libstdc++.
+
+**A sensitivity measurement, with upstream alone.** Move every score by a
+relative jitter and search again. At 1e-4 (the ports' measured error is
+2.4e-5) MCTS's routes changed at 2 of 240 budgets and Retro\*'s at 3 of 20.
+So a search is not continuous in its scores, upstream's included, and
+"within tolerance" at a leaf does not by itself promise the same routes.
+
+**A memo, and a rule about it.** A full run is about 15 hours, nearly all of
+it upstream searching. `verify/askcos_verify/memo.py` keeps the expensive
+answers under the hash of what made them, so a change to a comparison takes
+minutes. The rule: iterate on kept answers, take a result only from a run
+that read nothing (`fresh=true`). Run 69 was that run and reproduced run 68.
+
+## 2. The gaps, in the order they were found
+
+Each is labelled: **port bug**, **upstream behaviour** (deliberate or not),
+**harness**, or **rounding**.
+
+| Gap | Kind | What it took | Where |
+|---|---|---|---|
+| `tf2onnx` would not build on the laptop | tooling | The filter was ported whole to Rust instead of converted. Read node by node it is eleven matmuls and two activations | `fast_filter.md` |
+| A score exactly on the 0.75 threshold | port bug, three times | Upstream rejects on `<`, so equal is kept. Three arms each wrote `>` and discarded it. Now one function all arms call | PLAN.md |
+| `average_model_score` is not an average | upstream behaviour | It divides by the number of backends asked, not the number that answered. Reproduced, not fixed | PLAN.md |
+| A template at the probability cut | rounding | Truncation by cumulative probability is a knife edge; 1 template set aside in 76 molecules | `retro_template_relevance.md` |
+| Rank numbers moving by one | rounding | Two unapplied templates swap on a seventh-decimal logit; the rank counts them. Reported beside the answer, not inside it | `nix/browser/pipeline.mjs` |
+| Hypervalent phosphorus | upstream behaviour | The old RDKit reads and writes five-valent phosphorus that the new one refuses. All from BKMS phosphate templates | `chemistry.md` |
+| Tie order of one template's outcomes | upstream behaviour, unchosen | `rdchiral_cpp` returns a `std::unordered_set` in iteration order: libstdc++ upstream, libc++ under Emscripten. 858 of 1,194 multi-outcome templates differed; 39 of 75 molecules reordered | `live_expand_one.md` |
+| Two molecules upstream "could not expand" | upstream bug | The template service returned a body that was not JSON; the caller logged "An error occurred" and reported a dead end | `live_expand_one.md` |
+| Slow expansions becoming dead ends | upstream bug | Per-module request deadlines: a slow expansion returns nothing, the planner records no precursors, and how many depends on host load. No error reaches the user | `live_search.md` |
+| Chemicals spelled differently | upstream behaviour | Upstream runs three RDKit releases: 2020.09.5 in the models, 2022.09.5 in `expand_one`, 2026.3.6 in the planners. They disagree on spelling (1,198 of 13,630 molecules) and on validity (361) | `live_search.md` |
+| The route at the 200-route cap | rounding | Two routes tie exactly in upstream's filter scores (both saturate to 1.0 in float32) and differ by one float32 step in the port's. Sort, then cap | `live_search.md` |
+
+How the end-to-end number moved as each was dealt with, same 12 targets and
+four budgets:
+
+| After | Searches naming the same chemicals | Searches listing the same routes |
+|---|---|---|
+| upstream's deadlines removed (run 64) | 1 of 44 | not comparable; one target unanswered |
+| the planners' RDKit for the planners' questions (run 67) | 36 of 48 | 46 of 48 |
+| libstdc++'s hash table in `rdchiral_cpp` (run 68, and 69 fresh) | 48 of 48 | 46 of 48 |
+
+## 3. Decisions worth telling
+
+**Conformity over a tidy dependency tree.** The port now ships two copies of
+RDKit and a reimplementation of GNU's hash table. Neither is defensible as
+engineering in isolation. Both exist because upstream's answer depends on
+them, and the alternative was a tolerance for "different chemicals", which
+is not a tolerance.
+
+**Reimplementing `std::unordered_set` on purpose.** Upstream's order is not
+chosen by upstream: it is whatever libstdc++'s 64-bit Murmur hash and prime
+bucket growth give. Matching it meant writing that table
+(`nix/chem/gnu_order.hpp`) and proving it against the real one over 2,000
+rounds of random inserts, erasures, copies and moves. It moved identical
+chemical sets from 36 to 48 of 48.
+
+**Changing upstream to make it comparable.** The reference stack runs with
+its request deadlines removed. That is a change to the reference, made
+because with them in place upstream did not agree with itself from one run
+to the next. It is the only change, it is in one file
+(`nix/upstream/modules.nix`), and every page that depends on it says so.
+
+**Refuse, do not stand in.** Where the port lacks something (Retro\*'s value
+network, stopping on a chemical's history) it refuses the request. A neutral
+stand-in would produce plausible routes that upstream would not.
+
+**A VM, not a laptop, as the reference.** Upstream's pins only exist for
+x86_64 Linux. The arm64 substitutes (a newer RDKit, `tensorflow-macos`,
+pure-Python rdchiral) were close enough to develop against and wrong enough
+that Retro\* could not run at all.
+
+## 4. Guesses that were wrong
+
+Worth keeping, because the post is more honest with them.
+
+- **"The replay loop's cost is negligible."** Rerunning the search from the
+  start after every expansion was about a third of the time at 100
+  iterations and grows with the square of the budget. It also exposed a
+  cubic `Tree::hops` (4.4 s to 155 ms once fixed).
+- **"A jitter of 1e-4 changes nothing."** Stated as a prediction in the
+  experiment; refuted every run.
+- **"Matching the tie order may not be worth it."** The stage 1 page said to
+  wait for a measurement of the cost. The measurement was 12 of 48 searches.
+- **"The routes at the cap differ because upstream's expansion service
+  returns results in another order."** The two graphs turned out identical,
+  edge for edge. The cause was a float32 saturating to 1.0.
+- **"The multiple rounds are upstream being re-asked after failures."** They
+  are the covering rounds: the port filling in what upstream's planner asked
+  for and the port's search had not.
+- **"Fresh will take about five hours."** 14 h 45 min.
+
+## 5. Faster and slower
+
+Read every number here with its caveat. Nothing has been optimised, and
+nothing below was measured in a browser tab unless it says so.
+
+### One search, both on the same VM
+
+Run 69, 16 vCPUs, MCTS at 30 iterations, `bkms_metabolic`. Upstream is its
+whole stack over HTTP on CPU, with deadlines removed. The port is node,
+single-threaded WASM.
+
+| Target | Upstream, s | Port, s |
+|---|---|---|
+| `CC(=O)Oc1ccccc1C(=O)O` | 939 | 242 |
+| `NC(=O)c1ccccc1O` | 563 | 150 |
+| `CC(=O)Nc1ccc(O)cc1` | 1,205 | 176 |
+| `COC(=O)c1ccccc1O` | 3,135 | 326 |
+| `N[C@@H](Cc1ccccc1)C(=O)O` | 1,125 | 214 |
+| `OC(=O)CCC(=O)O` | 2,237 | 349 |
+| `O=C(O)c1ccccc1O` | 715 | 250 |
+| `CC(C)C[C@H](N)C(=O)O` | 760 | 149 |
+| `O=C(O)/C=C/c1ccccc1` | 780 | 245 |
+| `CCOC(=O)CC(C)=O` | 1,487 | 279 |
+| `NCCc1ccc(O)cc1` | 902 | 177 |
+| `COc1cc(C=O)ccc1O` | 1,861 | 285 |
+| total | 15,709 | 2,841 |
+
+The port is about 5.5 times faster here. **Why has not been measured.**
+Upstream was not profiled, so this cannot yet be attributed to HTTP hops,
+serialisation, the model servers or anything else, and a post should not
+guess. Upstream's times also varied a lot between budgets of one target
+(for several targets a smaller budget took longer than a larger one), which suggests
+something other than the search's own work in them. The VM was lightly
+loaded throughout (mean load 1.9 on 16 CPUs).
+
+### Where the port's own time goes
+
+The same 12 searches, 2,841 s in all:
+
+| | Asked | Total, s | Each |
+|---|---|---|---|
+| the plausibility filter | 29,341 | 1,642 | 56 ms |
+| the retro model and template application | 360 | 340 | 0.94 s |
+| prices (DuckDB) | 16,227 | 128 | 7.9 ms |
+| scscore | 15,523 | 124 | 8.0 ms |
+| canonical SMILES, inside expansions | 29,701 | 113 | 3.8 ms |
+| canonical SMILES, for the planner | 15,111 | 85 | 5.6 ms |
+| replaying the planner (the loop's cost) | about 90 rounds a search | 12 to 57 per search | |
+
+The filter is 58% of the port's time. It is scored one reaction at a time
+(`web/runtime/expand.mjs`) where upstream sends a batch, and it is the first thing to optimise. The replay
+loop is 5% to 16% of a search at this budget and is the part that grows
+quadratically.
+
+### Start-up
+
+Node on the VM, run 69: chemistry 165 ms, the planners' chemistry 251 ms,
+the seven WASM modules 257 ms, the ONNX session 4.4 s, the template set
+0.46 s, DuckDB 4.6 s. Upstream's first `stack up` resolves conda
+environments for tens of minutes and seeds Mongo for about twenty.
+
+### One expansion
+
+Run 61: the port took a median 4.5 s per molecule on the VM and 34 s at
+worst; the same corpus on an arm64 laptop took a median 320 ms. Upstream's
+time for the same expansions was not recorded, so there is no ratio.
+
+### The pricer, node and a real tab
+
+Run 49, one cold query each on a busy box, explicitly not a performance
+claim: engine up 4.7 s in node and 4.6 s in a headless tab; 250 molecules in
+one query, 1.7 s and 1.6 s; the catalogue in 104 ms over HTTP.
+
+### Size
+
+| | Upstream | The tab |
+|---|---|---|
+| the buyables | a Mongo collection, 744,180 documents | a 5.42 MB Parquet of the three columns the search reads (38.88 MB with every column) |
+| the engine to query it | Mongo | 34 MB of DuckDB-WASM and a 3.0 MB extension: six or seven times the data |
+| the template model | PyTorch under TorchServe | a 157 MB ONNX graph |
+| the filter | a 56 MB TensorFlow SavedModel and TensorFlow | a Rust crate and the checkpoint's arrays |
+| chemistry | one RDKit per service, three releases | two WASM builds of RDKit; the second is not sized yet |
+
+### What got slower
+
+- **The validation itself.** A full unmemoized run is 14 h 45 min, against a
+  port that does the same searches in 47 minutes.
+- **The laptop to the VM.** The port is about 14 times slower per expansion
+  on the fermenter's VM than on the laptop (4.5 s against 320 ms).
+- **Large budgets**, until the search resumes and does not replay.
+
+### Not measured yet
+
+- Anything about a search in a browser tab: time, memory, download.
+- Upstream's time per expansion, and where upstream's search time goes.
+- The whole bundle's size with both chemistry modules.
+- A second template set. Everything above is `bkms_metabolic`.
+
+## 6. Cases for the debug-recording demo, and for upstream
+
+Candidates for "start recording, reproduce, save the session", and for
+issues against upstream. Nothing has been filed.
+
+1. **Deadlines turn slow expansions into dead ends.** Routes change with
+   host load and no error is shown. Bug.
+2. **A model service's non-JSON body is read as "no precursors".** Two
+   molecules in the corpus. Bug; whether it happens every time is unknown.
+3. **Three RDKit releases in one request path.** The planner drops
+   precursors the expander produced because its RDKit cannot read them.
+   Probably unintended.
+4. **BKMS templates emit five-valent phosphorus** that only the old RDKit
+   accepts. Data, rather than code.
+5. **Outages that look like chemistry.** A pricer failure returns 0.0, which
+   means "not buyable"; a filter failure substitutes 0.5, which discards
+   every precursor. One gives a search that never ends, the other a search
+   that finds nothing, and neither raises.
+6. **`average_model_score` divides by the backends asked.** Behaviour,
+   possibly intended.
+
+## 7. Open, as of this date
+
+- Why upstream's Retro\* raised on 55 of 155 crossing searches (the port
+  refused the same 55).
+- Stage 1 (`expand_one` live) has not been re-run since deadlines were
+  removed and the tie order matched; its page still reports run 61.
+- Retro\* has not been put to upstream's stack end to end.
+- An unexplained "Connection error" on one target in run 64.

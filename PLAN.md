@@ -1368,7 +1368,8 @@ is a resumable search, not a different design.
 | 5 | the shell: top bar, save and load, the debug panel over the recording, the capabilities panel | save, close the tab, load, replay with no model fetched |
 | 6 | one static bundle on a LAN with the isolation headers | a second laptop, internet unplugged |
 
-**Where the stages stand, 2026-12-05.**
+**Where the stages stand, 2026-12-05.** (`docs/blog-notes.md` keeps what was
+learned on the way, in the order it was learned, for the write-up.)
 
 - **Stage 1: done, with two findings** (`docs/equivalence/live_expand_one.md`,
   run 61). Every leaf inside its own bound; the same precursors for the 73
