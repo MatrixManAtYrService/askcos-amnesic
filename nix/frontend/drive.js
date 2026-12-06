@@ -103,9 +103,18 @@
         180_000
       );
       // The structures arrive after the text, each as an image the browser
-      // asks `/api/draw/` for.
-      await sleep(3000);
-      drawn = tab.calls.slice(before).filter((call) => call.path.startsWith("/api/draw") && call.status === 200).length;
+      // asks `/api/draw/` for. How long after depends on the machine and on
+      // how many trees there are to lay out, so this waits for the first
+      // and then for the rest to stop arriving.
+      const draws = () =>
+        tab.calls.slice(before).filter((call) => call.path.startsWith("/api/draw") && call.status === 200).length;
+      try {
+        await until("the Tree Explorer to draw a structure", () => draws() > 0, 120_000);
+        await sleep(3000);
+      } catch {
+        // Counted as none drawn, which is for whoever reads the answer to judge.
+      }
+      drawn = draws();
     }
 
     // What the frontend's client does with a path that is not here.

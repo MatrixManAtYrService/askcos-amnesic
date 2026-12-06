@@ -312,6 +312,84 @@ Headless Chromium 158 on the fermenter's VM, the real catalogue, 12 targets,
   expansions against 35). None of this experiment's stages is a
   checkpoint, so none is ever reused.
 
+## 5b. Upstream's frontend on the runtime (stage 4)
+
+What was learned putting upstream's Vue frontend on the page, before any
+number. `docs/equivalence/frontend.md` is the page.
+
+- **The frontend builds from source under nix with no fuss**: a lockfile, a
+  dependency hash, and Cypress told not to download a browser. 38 MB of
+  static files.
+- **The patch really is one `fetch`**, five lines. Every API call but three (the
+  chatbot, a CAS client and a name resolver) goes through `API.request`. What it does not cover is every
+  picture: structures are `<img src="/api/draw/?smiles=...">`, loaded by the
+  browser. Those need the service worker, which the frontend already has
+  (a PWA plugin), so ours is loaded by theirs with a three-line change to
+  the build config.
+- **A person never calls the route that was validated.** Stages 2 and 3 put
+  `/api/tree-search/mcts/call-async` beside upstream. The Tree Builder posts
+  to `/api/tree-search/controller/call-async`, which files a saved result,
+  runs the search and marks the result done; the page that shows routes
+  then reads the result back by id, and the gateway *recomputes* route
+  figures as it reads (`standardize_result_tb`). So the first real click
+  needed five routes nothing had exercised.
+- **Upstream's defaults are three refusals here.** The frontend's compiled
+  defaults ask for the `reaxys` template set, a search bounded by thirty
+  seconds of wall clock, and reacting atoms. This build has one template
+  set, bounds by iterations so a search can be replayed, and has no atom
+  mapper. "Refuse, do not stand in" was right for an API and is a first
+  click that fails for every visitor. The way out that patches nothing: the
+  frontend keeps its settings in `localStorage`, so a visitor with none
+  saved is given some, written exactly as its own settings panel writes
+  them. The iteration bound (30) is ours; there is no number of iterations
+  that is thirty seconds.
+- **Upstream's search ignores an option its frontend sets.** The frontend
+  sends `return_reacting_atoms: true` with every tree search; upstream's
+  planner sends `false` to `expand_one` regardless ("Tree search always
+  disables atom mapping", in its own comment). Refusing it would have
+  refused every search the UI can make. Read and not obeyed, as upstream.
+- **A default that differs between the gateway and the module.** Retro\*'s
+  `use_value_network` defaults to off in the module and on in the gateway's
+  schema. The port had read "missing" as off, from the module. Through the
+  gateway, missing means on. Found by reading the controller, not by a run.
+- **Dates.** The gateway writes a `datetime` with no zone and the frontend
+  appends a "Z" before parsing. An ISO string with a "Z" already on it shows
+  as "Invalid Date".
+- **One Step needs three other routes first.** Before it asks for an
+  expansion the planner looks up the target's history, price and SCScore,
+  and any of the three failing is a dialog that says "Error". The list of
+  paths the page was asked for and did not have (`missing`) said which, in
+  one look. That list is the 501's whole point.
+- **The pictures were wrong before they were right.** Letting RDKit size the
+  canvas to the molecule drew methanol as large as a steroid, because the
+  network view scales each image to its node. Upstream sizes the canvas
+  from the molecule's extent with a floor; copying that one function fixed
+  it. Everything else of upstream's drawing (abbreviations, fragment
+  splitting, highlighting) is not there.
+- **The service worker caches the scripts that boot the page.** A rebuilt
+  site kept running the old seeded defaults until the worker was
+  unregistered. Fine for a release, a trap while developing, and a thing to
+  design for when a build is replaced under a returning visitor.
+- **A third copy of RDKit, by choice.** The gateway does its own RDKit work
+  (validate, canonicalise, weights, drawing). Adding those four functions
+  to the planners' module would have changed a binary every measurement was
+  made with, so they are a third 2.6 MB module. The two measured modules
+  were checked to be byte-identical before and after (same SHA-256).
+- **Where the runtime lives is still to move.** Here it boots inside the
+  frontend's own document. The plan has it in a shell with the frontend in
+  an iframe; that is stage 5.
+
+Candidates for upstream, not filed:
+
+- `result_id: str = str(uuid.uuid4())` as a field default in four input
+  models (`controller.py`, `mcts.py`, `retro_star.py`, `multi_target.py`):
+  the call runs once, when the class is defined, so every request that does
+  not set it shares one id for the life of the process. The async paths
+  overwrite it; a sync call does not.
+- `results/list` sorts by `dt`, which the gateway never sets.
+- A route's `precursor_cost` is `None` if any leaf's price is falsy, so a
+  leaf priced at zero makes the route unpriced.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for

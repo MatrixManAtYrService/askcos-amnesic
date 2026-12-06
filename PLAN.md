@@ -1420,6 +1420,30 @@ Not in the first build: the dataset terms switch, the OPFS cache, Retro\*'s
 value network, the pathway ranker, clustering, hosting the model anywhere but
 beside the page.
 
+Decided 2026-12-05, for later and not for the first build:
+
+- **The planner's starting settings become a control in the amnesic view.**
+  Upstream does not count them as session state; in this port they behave
+  like it, since the build's template set and iteration bound are what make
+  a first search run at all. Until then they are seeded
+  (`web/frontend/defaults.js`).
+- **One user, and collaboration by file.** The page starts with its one
+  user already logged in; the guest token is a placeholder and stays one.
+  Working with somebody else happens out of band: one person plans, saves a
+  session file and sends it; the other loads it and carries on, as the same
+  one user. So nothing in a session file is anyone's in particular, and
+  nothing in the page needs accounts. If more than one user is ever wanted,
+  that is configured in the amnesic view too.
+- **Drawing is to be ported properly, later**: upstream's abbreviations,
+  fragment splitting, alignment, highlighting and annotation, in the
+  gateway's chemistry module, checked against upstream's `/api/draw` on the
+  fermenter. An exact match probably needs RDKit built with FreeType for
+  WASM. What is there now is described in `docs/equivalence/frontend.md`.
+
+- **The other datasets ship as Parquet too, eventually**, as the buyables
+  do: the historian's reaction counts first among them, which is why the
+  page answers zero for a chemical's history today.
+
 Known and unsized: **drawing**. `nix/chem` exposes none, and upstream's
 `/api/draw` is its own Python over RDKit. The plan is RDKit's SVG drawer
 behind the same route, held to "looks right" and not to identity.
