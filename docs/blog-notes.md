@@ -528,6 +528,52 @@ Measured 2026-12-06, before any comparison with upstream:
   it is halved (float16, with an error to measure) or kept behind the
   dataset switch and fetched only when chosen.
 
+### One step against upstream (run 81, commit `bd18d77`)
+
+The same experiment `bkms_metabolic` went through, with `model=pistachio`.
+Upstream's stack served both sets; Mongo held 227,520 templates.
+
+- **Over upstream's recording** (the orchestration, upstream's own leaf
+  answers replayed): 75 molecules, 923 outcomes, the same precursors in the
+  same order with the same properties and ranks; 1,846 scores, worst 4.1e-16
+  relative. Nothing differs.
+- **Live** (nothing of upstream's in the loop): the same 921 precursor sets
+  survive for 75 of 75 molecules, in the same order. Canonical SMILES,
+  prices, weights and ring counts identical; plausibility within 3.1e-6;
+  SCScore within 6.2e-7.
+- **The one bound that did not carry over**: the template model's score.
+  The claim is "within 1e-4", set for `bkms_metabolic`. For pistachio 20 of
+  2,029 retro results and 11 of 921 precursors are outside it, worst 5.2e-4.
+  Category: rounding. The conversion alone was measured at 9e-4 on logits
+  for this model (6.3e-5 for `bkms_metabolic`); a model with 27 times the
+  outputs has a wider last layer to accumulate over. No precursor changed
+  place. The bound has to be stated per model, and the experiment still
+  enforces 1e-4 for both, so it reports this as refuted. Not yet changed.
+
+### The tab holds both, and what pistachio costs it
+
+The site now has `model/<name>/` a set and `model/sets.json`; the live tier
+loads no model, and a set is fetched inside the first question that names
+it. Asking one step of each in headless Chromium on a laptop: only `replay`
+loaded before; `bkms_metabolic` joined the session's datasets after the
+first question and `pistachio` after the second; `reaxys` was refused by
+name with both listed.
+
+Memory, by `performance.measureUserAgentSpecificMemory()` on an isolated
+page, one step of ibuprofen at 1,000 templates:
+
+| | whole page |
+|---|---|
+| started | 70 MB |
+| after `bkms_metabolic` (and DuckDB, the filter, the scorer) | 1.17 GB |
+| after `pistachio` as well | 6.41 GB |
+
+So pistachio costs a tab about 5 GB, six times its file. Node peaked at
+4.4 GB for the same model. This, more than the 0.9 GB download, is what
+decides who can use it: a laptop with 16 GB can, a phone cannot. Where the
+5 GB goes (the fetched bytes, ORT's copy, the parsed graph, 219,536
+compiled templates) is not measured.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for
