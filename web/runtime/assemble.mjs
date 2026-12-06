@@ -142,6 +142,15 @@ export async function assemble(io, { model = "bkms_metabolic" } = {}) {
         if (!GATEWAY_CHEMISTRY.includes(op)) throw new Error(`the gateway's chemistry has no ${op}`);
         return gatewayChem[op](...args);
       },
+      // The scorer, as upstream's batch route asks it: one score a SMILES,
+      // the highest of its molecules'.
+      scscores: (list) => list.map((smiles) => services.scscore(smiles)),
+      // The lowest price of each molecule over every source, null for one
+      // the catalogue does not hold.
+      async priced(list) {
+        const answers = await prices(list);
+        return answers.map((one) => (one.ppg ? { ppg: one.ppg, source: one.source ?? "" } : null));
+      },
       // `Pricer.list_sources`: every source named, and "none" if a row has none.
       async sources() {
         const rows = await catalogue.query(

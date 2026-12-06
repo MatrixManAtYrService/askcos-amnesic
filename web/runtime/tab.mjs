@@ -29,6 +29,10 @@ export async function bootTab({ base, model = "bkms_metabolic", build = {} }) {
     search: (...args) => remote.call("search", ...args),
     replay: (...args) => remote.call("replay", ...args),
     spent: () => remote.call("spent"),
+    expand: (...args) => remote.call("expand", ...args),
+    replayExpansion: (...args) => remote.call("replayExpansion", ...args),
+    scscores: (...args) => remote.call("scscores", ...args),
+    priced: (...args) => remote.call("priced", ...args),
     chemistry: (...args) => remote.call("chemistry", ...args),
     sources: () => remote.call("sources"),
   };

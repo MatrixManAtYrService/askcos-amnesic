@@ -3,15 +3,17 @@
 Stage 4 of PLAN.md's assembly. Stage 3 asked the runtime page in upstream's
 words from a test page. Here the page is upstream's frontend, built from its
 source with its API client's `fetch` pointed at the page's dispatcher, and it
-is used the way a person uses it: a target typed into the Tree Builder, Build
+is used the way a person uses it: a target typed into the planner, One Step pressed, Build
 Tree pressed, the result opened in the Tree Explorer.
 
 Upstream's stack is not asked anything. What is checked is that the frontend
 and the runtime fit: that every call the frontend makes on that path is one
 the page answers, in the shape the frontend reads.
 
-Three claims:
+Four claims:
 
+- *One Step expands the target.* The Interactive Path Planner's button gets a
+  list of precursors and draws them.
 - *The Tree Builder gets its search.* The job finishes, the saved result is
   complete, and the Tree Explorer shows the trees the result says it has,
   with structures drawn.
@@ -163,6 +165,25 @@ def tree_builder_in_tab(x: FlowExperiment, p: Params) -> dict[str, object]:
         )
     x.note(tree_builder=f"{built}: {built_why}")
 
+    # -- one step -----------------------------------------------------------------------
+    step = site["step"]
+    if step["job"] != "success":
+        stepped, stepped_why = "refuted", f"the expansion ended {step['job']}: {step.get('error')}"
+    elif step["precursors"] is None:
+        stepped, stepped_why = "refuted", "the expansion was answered with no list of precursors"
+    elif not step["precursors"]:
+        stepped, stepped_why = "undecided", "the target has no precursor, so nothing was drawn"
+    elif step["drawn"] < 2:
+        stepped = "refuted"
+        stepped_why = f"{step['precursors']} precursor set(s) came back and {step['drawn']} structure(s) were drawn"
+    else:
+        stepped = "confirmed"
+        stepped_why = (
+            f"{step['precursors']} precursor set(s), {step['drawn']} structure(s) drawn, "
+            f"{step['ms'] / 1000:.1f} s from the button"
+        )
+    x.note(one_step=f"{stepped}: {stepped_why}")
+
     # -- what is not here says so -----------------------------------------------------
     unported = site["unported"]
     said_so = unported["status"] == 501 and str(unported.get("detail", "")).startswith(
@@ -200,7 +221,7 @@ def tree_builder_in_tab(x: FlowExperiment, p: Params) -> dict[str, object]:
         state_megabytes=f"{site['state_bytes'] / 1e6:.1f}",
         user_agent=site.get("user_agent", "")[:200],
     )
-    verdicts = [built, gap, saved]
+    verdicts = [stepped, built, gap, saved]
     verdict = (
         "refuted"
         if "refuted" in verdicts
@@ -214,6 +235,7 @@ def tree_builder_in_tab(x: FlowExperiment, p: Params) -> dict[str, object]:
         target=p.target,
         verdict=verdict,
         claims=[
+            f"{stepped}: One Step puts the target's precursors on the canvas - {stepped_why}",
             f"{built}: upstream's Tree Builder gets its search from the page - {built_why}",
             f"{gap}: a path this build does not answer says so - {gap_why}",
             f"{saved}: what the frontend was shown is what was saved - {saved_why}",

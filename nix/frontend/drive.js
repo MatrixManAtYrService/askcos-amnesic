@@ -6,9 +6,9 @@
 // `data-cy` handles, which its Cypress tests use) and through the address
 // bar's router.
 //
-// `window.__driveTreeBuilder()` types a target into the Tree Builder, presses
-// Build Tree, waits for the job, opens the result in the Tree Explorer and
-// says what the page then showed. It also asks for one path this build does
+// `window.__driveTreeBuilder()` types a target into the planner, presses One
+// Step and waits for the precursors, presses Build Tree and waits for the
+// job, opens the result in the Tree Explorer and says what the page showed. It also asks for one path this build does
 // not have, the way the frontend would.
 (() => {
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -60,9 +60,31 @@
     box.dispatchEvent(new Event("input", { bubbles: true }));
     await sleep(300);
 
+    // One Step first: the Interactive Path Planner expands the target and
+    // puts its precursors on the canvas, each a structure drawn by URL.
+    const drawnBefore = tab.calls.filter((call) => call.path.startsWith("/api/draw")).length;
+    const stepStarted = performance.now();
+    document.querySelector("[data-cy=ipp-one-step]").click();
+    const stepJob = await until(
+      "the expansion to finish",
+      () => tab.jobs.list().find((job) => job.kind === "tree-search/expand-one" && job.finished),
+      30 * 60_000
+    );
+    const stepMs = Math.round(performance.now() - stepStarted);
+    await sleep(3000);
+    await dismiss();
+    const step = {
+      job: stepJob.state,
+      error: stepJob.error ?? null,
+      precursors: stepJob.value?.response?.result?.length ?? null,
+      drawn: tab.calls.filter((call) => call.path.startsWith("/api/draw") && call.status === 200).length - drawnBefore,
+      ms: stepMs,
+    };
+
+    const jobsBefore = tab.jobs.list().length;
     const started = performance.now();
     document.querySelector("[data-cy=ipp-build-tree]").click();
-    await until("the job to be submitted", () => tab.jobs.list().length > 0, 60_000);
+    await until("the job to be submitted", () => tab.jobs.list().length > jobsBefore, 60_000);
     await dismiss();
     await tab.jobs.idle();
     const searchMs = Math.round(performance.now() - started);
@@ -118,6 +140,7 @@
           ms: searchMs,
         },
       ],
+      step,
       unported: { status: elsewhere.status, detail: said.detail },
       digest: await digestOf(rowsOf(tab.store)),
       state_bytes: state.length,

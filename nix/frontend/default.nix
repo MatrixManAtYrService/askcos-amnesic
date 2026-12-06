@@ -68,7 +68,10 @@ let
       # usage: amnesic-site [port] [catalogue.parquet]
       overlay=()
       if [ -n "''${2:-}" ]; then overlay+=("amnesic-runtime/catalogue.parquet=$2"); fi
-      exec node ${serveScript} ${site} "''${1:-8096}" /dev/null --spa "''${overlay[@]}"
+      # The server's one door for a driver writes beside this path; nothing
+      # a visitor does reaches it.
+      kept=$(mktemp -d)/site.json
+      exec node ${serveScript} ${site} "''${1:-8096}" "$kept" --spa "''${overlay[@]}"
     '';
   };
 

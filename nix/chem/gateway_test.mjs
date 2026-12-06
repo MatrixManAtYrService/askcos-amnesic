@@ -53,6 +53,15 @@ if (!chem.drawMolecule("CCO", false).includes("<rect")) {
   failures += 1;
   console.log("FAIL an opaque drawing has no background");
 }
+// The canvas follows the molecule, with a floor: methanol's is smaller than
+// aspirin's and is not a speck.
+const sizeOf = (svg) => [/width='(\d+)px'/.exec(svg)?.[1], /height='(\d+)px'/.exec(svg)?.[1]].map(Number);
+const [smallW, smallH] = sizeOf(chem.drawMolecule("CO", true));
+const [largeW, largeH] = sizeOf(molecule);
+if (!(smallW >= 60 && smallH >= 40 && smallW < largeW && smallH <= largeH)) {
+  failures += 1;
+  console.log(`FAIL canvas sizes: methanol ${smallW}x${smallH}, aspirin ${largeW}x${largeH}`);
+}
 check("drawMolecule, unreadable", chem.drawMolecule("C((", true), null);
 const reaction = chem.drawReaction("CC(=O)O.OCC>>CC(=O)OCC", false, true);
 if (typeof reaction !== "string" || !reaction.includes("<svg")) {

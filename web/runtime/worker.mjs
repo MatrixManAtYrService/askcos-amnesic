@@ -107,6 +107,13 @@ serve(self, {
     return found.replay(requestText);
   },
   spent: () => need().services.spent,
+  async expand(smiles, options) {
+    const { answer, text, request, rounds } = await need().expand(smiles, options);
+    return { answer, text, request, rounds };
+  },
+  replayExpansion: (requestText) => need().modules.expand_one.expandRecorded(requestText),
+  scscores: (list) => need().gateway.scscores(list),
+  priced: (list) => need().gateway.priced(list),
   chemistry: (op, ...args) => need().gateway.chemistry(op, ...args),
   sources: () => need().gateway.sources(),
 });

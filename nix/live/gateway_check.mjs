@@ -119,6 +119,7 @@ const model = "bkms_metabolic";
 const runtime = await loadRuntime(dirs, { model });
 const channel = new MessageChannel();
 let searches = 0;
+let expansions = 0;
 serve(channel.port1, {
   async search(planner, target, options, expandOptions) {
     searches += 1;
@@ -130,6 +131,14 @@ serve(channel.port1, {
   replay: (planner, requestText) => runtime.planners[planner].replay(requestText),
   chemistry: (op, ...args) => runtime.gateway.chemistry(op, ...args),
   sources: () => runtime.gateway.sources(),
+  scscores: (list) => runtime.gateway.scscores(list),
+  priced: (list) => runtime.gateway.priced(list),
+  async expand(smiles, options) {
+    expansions += 1;
+    const { answer, text, request, rounds } = await runtime.expand(smiles, options);
+    return { answer, text, request, rounds };
+  },
+  replayExpansion: (requestText) => runtime.modules.expand_one.expandRecorded(requestText),
 });
 const remote = client(channel.port2);
 const store = makeStore({ build: { versions: runtime.versions }, datasets: runtime.datasets });
@@ -138,6 +147,10 @@ const gateway = makeGateway({
   runtime: {
     search: (...args) => remote.call("search", ...args),
     replay: (...args) => remote.call("replay", ...args),
+    expand: (...args) => remote.call("expand", ...args),
+    replayExpansion: (...args) => remote.call("replayExpansion", ...args),
+    scscores: (...args) => remote.call("scscores", ...args),
+    priced: (...args) => remote.call("priced", ...args),
     chemistry: (...args) => remote.call("chemistry", ...args),
     sources: () => remote.call("sources"),
   },
@@ -343,6 +356,69 @@ check("an unported path says so", elsewhere.status === 501 && gateway.missing.le
       told.depth >= 1 && told.depth <= reactions.length && typeof told.first_step_score === "number" &&
       near(told.precursor_cost, leaves.reduce((sum, leaf) => sum + leaf.purchase_price, 0)),
     JSON.stringify(told)
+  );
+
+  // The Interactive Path Planner's "One Step", with the body it posts.
+  const step = (smiles, more = {}) => ({
+    smiles,
+    ...asked().expand_one_options,
+    template_max_count: undefined,
+    template_max_cum_prob: undefined,
+    filter_threshold: undefined,
+    fast_filter_threshold: 0.75,
+    return_reacting_atoms: false,
+    banned_chemicals: [],
+    banned_reactions: [],
+    ...more,
+  });
+  const clean = (one) => JSON.parse(JSON.stringify(one));
+  const mapped = await post("/api/tree-search/expand-one/call-async", clean(step("CCOC(C)=O", { return_reacting_atoms: true })));
+  check(
+    "one step with reacting atoms, which needs an atom mapper, is refused by name",
+    mapped.status === 422 && mapped.body.detail.includes("return_reacting_atoms"),
+    mapped.body.detail
+  );
+  const livedBefore = expansions;
+  const stepped = await post("/api/tree-search/expand-one/call-sync", clean(step("CCOC(C)=O")));
+  const precursors = stepped.body.result ?? [];
+  check(
+    "one step answers in upstream's shape, from the recording a search already made",
+    stepped.status === 200 && stepped.body.status_code === 200 && precursors.length > 0 && expansions === livedBefore &&
+      precursors.some((one) => one.outcome === "CC(=O)O.CCO") && precursors[0].precursor_rank === 1 &&
+      typeof precursors[0].reaction_properties.plausibility === "number",
+    `${precursors.length} precursor set(s)`
+  );
+  const fresh = await post("/api/tree-search/expand-one/call-async", clean(step("CCCCOC(C)=O")));
+  await jobs.idle();
+  const freshDone = (await get(`/api/legacy/celery/task/${fresh.body}/`)).body;
+  check(
+    "one step on a molecule no search has met runs live, as a task",
+    freshDone.complete === true && expansions === livedBefore + 1 && Array.isArray(freshDone.output.result) &&
+      store.keys("expansions").length > 0,
+    `${freshDone.output?.result?.length} precursor set(s)`
+  );
+
+  // What the planner asks about each molecule it puts on the canvas.
+  const scored = await post("/api/scscore/batch/call-sync", { smiles: ["CCO", "CCO.c1ccccc1"] });
+  check(
+    "a batch of SCScores is one a SMILES, a mixture taking its highest",
+    scored.status === 200 && scored.body.status_code === 200 && scored.body.result.CCO >= 1 &&
+      scored.body.result["CCO.c1ccccc1"] >= scored.body.result.CCO,
+    JSON.stringify(scored.body.result)
+  );
+  const bought = await post("/api/buyables/lookup", { smiles: ["OCC", "CCOC(C)=O"] });
+  check(
+    "a buyables lookup answers for what the catalogue holds, by its canonical name, and omits the rest",
+    bought.status === 200 && bought.body.result.CCO?.ppg > 0 && !("CCOC(C)=O" in bought.body.result) &&
+      bought.body.query.smiles.length === 2,
+    JSON.stringify(bought.body.result)
+  );
+  const sourced = await post("/api/buyables/lookup", { smiles: ["CCO"], source: ["SA"] });
+  check("a buyables lookup narrowed to a source is refused by name", sourced.status === 422, sourced.body.detail);
+  const history = await post("/api/historian/lookup-smiles-list/", { smiles_list: ["CCO"], template_sets: [model] });
+  check(
+    "the historian, which has no data here, counts nothing",
+    history.status === 200 && history.body.CCO.as_reactant === 0 && history.body.CCO.as_product === 0
   );
 
   const valid = await post("/api/rdkit/validate/", { smiles: "CCO" });

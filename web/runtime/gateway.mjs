@@ -41,7 +41,7 @@ const refuse = (message) => {
   throw new Refused(422, `not in this build: ${message}`);
 };
 
-function only(group, object, allowed) {
+export function only(group, object, allowed) {
   for (const key of Object.keys(object)) {
     if (!allowed.includes(key)) refuse(`${group}.${key} is not an option this build reads`);
   }
@@ -49,43 +49,19 @@ function only(group, object, allowed) {
 
 const absent = (value) => value === undefined || value === null;
 
-// Upstream's `MCTSInput` (and Retro*'s, which shares its groups) to the
-// planner's flat options and the expansion's.
-//
-// The rule is the port's everywhere: an option this build does not implement
-// is refused by name. A default that differs from upstream's would give
-// plausible routes upstream would not, and nothing on the screen would say so.
-//
-// `models` is the template sets this build holds; with none given, the name
-// is not checked here.
-export function translate(planner, body, models = null) {
-  if (!body || typeof body !== "object") refuse("a search needs a JSON body");
-  only("the request", body, [
-    "smiles", "description", "tags", "expand_one_options", "build_tree_options",
-    "enumerate_paths_options", "run_async", "result_id",
-  ]);
-  if (typeof body.smiles !== "string" || body.smiles === "") refuse("a search needs smiles");
-
-  // -- one expansion ------------------------------------------------------------
-  const expand = body.expand_one_options ?? {};
-  only("expand_one_options", expand, [
-    "template_max_count", "template_max_cum_prob", "banned_chemicals", "banned_reactions",
-    "retro_backend_options", "use_fast_filter", "filter_threshold", "retro_rerank_backend",
-    "atom_map_backend", "cluster_precursors", "cluster_setting", "extract_template",
-    "return_reacting_atoms", "selectivity_check",
-  ]);
-  // `return_reacting_atoms` is not among them. Upstream's planners send
-  // `false` to `expand_one` whatever a search was asked (`api/expand_one_api.py`:
-  // "Tree search always disables atom mapping"), and its frontend asks for
-  // `true` by default; so it is read and not obeyed here, as it is there.
-  for (const flag of ["cluster_precursors", "extract_template", "selectivity_check"]) {
-    if (expand[flag]) refuse(`expand_one_options.${flag}`);
+// The options of one expansion, from upstream's fields to the crate's.
+// Shared by a search, whose `expand_one_options` carry them, and by
+// `/api/tree-search/expand-one`, whose request is them. The two spell the
+// filter's threshold differently, so it is handed in.
+export function expansionOptions(expand, models, group, threshold) {
+  for (const flag of ["cluster_precursors", "extract_template", "return_reacting_atoms", "selectivity_check"]) {
+    if (expand[flag]) refuse(`${group}.${flag}`);
   }
   const backends = expand.retro_backend_options;
   if (!Array.isArray(backends) || backends.length === 0) {
     // Upstream's default here is its `reaxys` model at 1000 templates, which
     // this build does not have; naming a default of our own would be a guess.
-    refuse("a search has to name its retro_backend_options");
+    refuse("a request has to name its retro_backend_options");
   }
   const named = backends.map((backend) => {
     // `threshold` and `top_k` are read by upstream's `retrosim` backend and by
@@ -114,15 +90,49 @@ export function translate(planner, body, models = null) {
       max_cum_prob: backend.max_cum_prob,
     };
   });
-  const expandOptions = {
+  return {
     backends: named,
     banned_chemicals: expand.banned_chemicals ?? [],
     banned_reactions: expand.banned_reactions ?? [],
     use_fast_filter: expand.use_fast_filter ?? true,
-    filter_threshold: expand.filter_threshold ?? 0.75,
+    filter_threshold: threshold ?? 0.75,
     // `None` reaches upstream's controller as its default.
     rerank: expand.retro_rerank_backend ?? "relevance_heuristic",
   };
+}
+
+// Upstream's `MCTSInput` (and Retro*'s, which shares its groups) to the
+// planner's flat options and the expansion's.
+//
+// The rule is the port's everywhere: an option this build does not implement
+// is refused by name. A default that differs from upstream's would give
+// plausible routes upstream would not, and nothing on the screen would say so.
+//
+// `models` is the template sets this build holds; with none given, the name
+// is not checked here.
+export function translate(planner, body, models = null) {
+  if (!body || typeof body !== "object") refuse("a search needs a JSON body");
+  only("the request", body, [
+    "smiles", "description", "tags", "expand_one_options", "build_tree_options",
+    "enumerate_paths_options", "run_async", "result_id",
+  ]);
+  if (typeof body.smiles !== "string" || body.smiles === "") refuse("a search needs smiles");
+
+  // -- one expansion ------------------------------------------------------------
+  const expand = body.expand_one_options ?? {};
+  only("expand_one_options", expand, [
+    "template_max_count", "template_max_cum_prob", "banned_chemicals", "banned_reactions",
+    "retro_backend_options", "use_fast_filter", "filter_threshold", "retro_rerank_backend",
+    "atom_map_backend", "cluster_precursors", "cluster_setting", "extract_template",
+    "return_reacting_atoms", "selectivity_check",
+  ]);
+  // `return_reacting_atoms` is read and not obeyed. Upstream's planners send
+  // `false` to `expand_one` whatever a search was asked (`api/expand_one_api.py`:
+  // "Tree search always disables atom mapping"), and its frontend asks for
+  // `true` by default.
+  const expandOptions = expansionOptions(
+    { ...expand, return_reacting_atoms: false }, models, "expand_one_options", expand.filter_threshold
+  );
 
   // -- the tree -----------------------------------------------------------------
   const tree = body.build_tree_options ?? {};
@@ -288,6 +298,8 @@ export function makeGateway({ runtime, store, jobs, model = "bkms_metabolic" }) 
   if (runtime.chemistry) {
     routes.push(...frontendRoutes({
       runtime, store, jobs, model, search, translate: (planner, body) => translate(planner, body, [model]),
+      expansionOptions: (expand, group, threshold) => expansionOptions(expand, [model], group, threshold),
+      only, answerHash,
     }));
   }
 

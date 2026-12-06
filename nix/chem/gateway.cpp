@@ -16,15 +16,19 @@
 //
 // The first three are meant to answer as upstream answers. The two drawings
 // are not: upstream's are several hundred lines of abbreviation, splitting,
-// alignment and annotation over RDKit's drawer, and these are RDKit's drawer
-// alone. They are held to "the right structure", not to the same picture.
+// alignment and annotation over RDKit's drawer. These are RDKit's drawer
+// with upstream's options and upstream's canvas size, and nothing else of
+// that. They are held to "the right structure", not to the same picture.
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include <GraphMol/ChemReactions/Reaction.h>
+#include <GraphMol/Depictor/RDDepictor.h>
 #include <GraphMol/ChemReactions/ReactionParser.h>
 #include <GraphMol/Descriptors/MolDescriptors.h>
 #include <GraphMol/GraphMol.h>
@@ -108,8 +112,45 @@ val exactMolWt(const std::string& smiles) {
     }
 }
 
+// `get_options`: upstream's own defaults over RDKit's.
 void dress(RDKit::MolDraw2DSVG& drawer, bool transparent) {
-    if (transparent) drawer.drawOptions().clearBackground = false;
+    auto& options = drawer.drawOptions();
+    options.additionalAtomLabelPadding = 0.15;
+    options.fixedBondLength = 16;
+    options.bondLineWidth = 2;
+    options.minFontSize = 14;
+    options.maxFontSize = 14;
+    if (transparent) options.clearBackground = false;
+}
+
+// `get_scaled_drawer`: a canvas the size of the molecule, with a lower bound
+// so that a two-atom molecule is not a speck, at sixteen pixels a bond.
+// Whoever shows the picture scales it to fit, so a canvas fitted tightly to
+// methanol would show methanol the size of a steroid.
+std::pair<int, int> canvasFor(RDKit::ROMol& mol) {
+    if (!mol.getNumConformers()) RDDepict::compute2DCoords(mol);
+    const auto& conformer = mol.getConformer();
+    double xmin = 0, xmax = 0, ymin = 0, ymax = 0;
+    for (unsigned i = 0; i < mol.getNumAtoms(); ++i) {
+        const auto& at = conformer.getAtomPos(i);
+        if (i == 0) {
+            xmin = xmax = at.x;
+            ymin = ymax = at.y;
+        }
+        xmin = std::min(xmin, at.x);
+        xmax = std::max(xmax, at.x);
+        ymin = std::min(ymin, at.y);
+        ymax = std::max(ymax, at.y);
+    }
+    const double padding = 1.0;
+    double xrange = xmax - xmin;
+    double yrange = ymax - ymin;
+    xrange = std::max(xrange, 1.5 + 0.75 * xrange) + padding + 2.0;
+    yrange = std::max(yrange, 1.5) + padding;
+    const double scale = 16;
+    const double rdPadding = RDKit::MolDrawOptions().padding;
+    return {static_cast<int>(scale * xrange * (1 + 2 * rdPadding)),
+            static_cast<int>(scale * yrange * (1 + 2 * rdPadding))};
 }
 
 // SVG text, or null when the SMILES is not a molecule.
@@ -117,7 +158,8 @@ val drawMolecule(const std::string& smiles, bool transparent) {
     try {
         auto mol = parse(smiles);
         if (!mol) return val::null();
-        RDKit::MolDraw2DSVG drawer(-1, -1);
+        const auto size = canvasFor(*mol);
+        RDKit::MolDraw2DSVG drawer(size.first, size.second);
         dress(drawer, transparent);
         RDKit::MolDraw2DUtils::prepareAndDrawMolecule(drawer, *mol);
         drawer.finishDrawing();

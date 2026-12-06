@@ -14,6 +14,10 @@
 //   runtime   as in `gateway.mjs`, plus
 //               chemistry(op, ...args)   `nix/chem/gateway.cpp`
 //               sources()                the catalogue's source names
+//               scscores(list)           the scorer, one score a SMILES
+//               priced(list)             the catalogue's lowest price of each
+//               expand(smiles, options)  one live expansion
+//               replayExpansion(text)    one expansion from its recording
 //   search    `gateway.mjs`'s own `search(planner, body)`
 //   translate `gateway.mjs`'s, bound to this build's models
 //
@@ -25,6 +29,8 @@
 // reading a result is that replay. So a state file holds one copy of a
 // search, and what the results page shows is what the recording says.
 import { Refused } from "../../amnesic/dispatch.mjs";
+import { contentHash } from "../../amnesic/digest.mjs";
+import { upstreamResults } from "./expand.mjs";
 
 // Upstream's guest. Nobody logs in to a page that has no server; every route
 // that asks who is asking gets this.
@@ -145,7 +151,10 @@ async function draw(runtime, query) {
   return { status: 400, body: { error: "Could not draw requested structure.", request: query } };
 }
 
-export function frontendRoutes({ runtime, store, jobs, model, search, translate, now = () => new Date(), newId = () => crypto.randomUUID() }) {
+export function frontendRoutes({
+  runtime, store, jobs, model, search, translate, expansionOptions, only, answerHash,
+  now = () => new Date(), newId = () => crypto.randomUUID(),
+}) {
   const molwts = async (result) => {
     const weights = {};
     for (const [smiles, node] of Object.entries(result.uds.node_dict)) {
@@ -221,6 +230,48 @@ export function frontendRoutes({ runtime, store, jobs, model, search, translate,
     });
   }
 
+  // -- one step --------------------------------------------------------------------
+  // `ExpandOneWrapper`: the Interactive Path Planner's "One Step". The same
+  // expansion a search asks for, kept in the same table, so one a search has
+  // already made is answered from its recording and one made here is there
+  // for a search.
+  //
+  // On this path upstream does obey `return_reacting_atoms`, with an atom
+  // mapper this build does not have, so asking for it is refused.
+  function expansionOf(body) {
+    if (!body || typeof body !== "object") throw new Refused(422, "an expansion needs a JSON body");
+    only("the request", body, [
+      "smiles", "retro_backend_options", "banned_chemicals", "banned_reactions", "use_fast_filter",
+      "fast_filter_threshold", "retro_rerank_backend", "atom_map_backend", "cluster_precursors", "cluster_setting",
+      "extract_template", "return_reacting_atoms", "selectivity_check",
+    ]);
+    if (typeof body.smiles !== "string" || body.smiles === "") throw new Refused(422, "smiles: field required");
+    // Upstream's default is on, so a request that does not say has asked.
+    const asked = { ...body, return_reacting_atoms: body.return_reacting_atoms ?? true };
+    return { smiles: body.smiles, options: expansionOptions(asked, "the request", body.fast_filter_threshold) };
+  }
+
+  async function expandOne(body) {
+    const { smiles, options } = expansionOf(body);
+    const key = await contentHash({ smiles, options });
+    const held = store.get("expansions", key);
+    let expanded;
+    if (held) {
+      const text = await runtime.replayExpansion(JSON.stringify(held.request));
+      expanded = { answer: JSON.parse(text), request: held.request };
+    } else {
+      expanded = await runtime.expand(smiles, options);
+      if (expanded.answer.outcome === "expanded") {
+        store.upsert("expansions", key, { request: expanded.request, answer_sha256: await answerHash(expanded.text) });
+      }
+    }
+    const result = upstreamResults(expanded);
+    const response = result
+      ? { status_code: 200, message: "expand_one.call_raw() successfully executed.", result }
+      : { status_code: 500, message: `${expanded.answer.outcome}: ${expanded.answer.why ?? ""}`.trim(), result: null };
+    return { key, live: !held, response };
+  }
+
   // -- results ------------------------------------------------------------------------
   const results = () => store.keys("results").map((key) => store.get("results", key));
 
@@ -249,6 +300,19 @@ export function frontendRoutes({ runtime, store, jobs, model, search, translate,
   return [
     { method: "POST", path: "/api/tree-search/controller/call-async", handle: controller },
     { method: "POST", path: "/api/tree-search/call-async", handle: controller },
+    {
+      method: "POST",
+      path: "/api/tree-search/expand-one/call-async",
+      handle: ({ body }) => {
+        expansionOf(body);
+        return jobs.submit("tree-search/expand-one", () => expandOne(body));
+      },
+    },
+    {
+      method: "POST",
+      path: "/api/tree-search/expand-one/call-sync",
+      handle: async ({ body }) => (await expandOne(body)).response,
+    },
 
     // `TreeSearchResultsController`. Upstream sorts by `dt`, which nothing
     // sets; newest first is what its pages then do themselves.
@@ -295,6 +359,66 @@ export function frontendRoutes({ runtime, store, jobs, model, search, translate,
           spelled.push(one);
         }
         return { type: smiles.includes(">") ? "rxn" : "mol", smiles: spelled.join(">") };
+      },
+    },
+
+    // `wrappers/scscore/batch.py`.
+    {
+      method: "POST",
+      path: "/api/scscore/batch/call-sync",
+      handle: async ({ body }) => {
+        if (!Array.isArray(body?.smiles)) throw new Refused(422, "smiles: a list is required");
+        const scores = await runtime.scscores(body.smiles);
+        return {
+          status_code: 200,
+          message: "scscore_batch.call_raw() successfully executed.",
+          result: Object.fromEntries(body.smiles.map((smiles, i) => [smiles, scores[i]])),
+        };
+      },
+    },
+
+    // `utils/buyables.py` `lookup`: the lowest price of each molecule, keyed
+    // by its canonical SMILES; one the catalogue does not hold is left out.
+    // Upstream's rows also carry `lead_time` and `properties`, which the slim
+    // catalogue does not.
+    {
+      method: "POST",
+      path: "/api/buyables/lookup",
+      handle: async ({ body }) => {
+        if (!Array.isArray(body?.smiles)) throw new Refused(422, "smiles: a list is required");
+        const sources = body.source;
+        if (sources !== undefined && sources !== null && sources.length > 0) {
+          throw new Refused(422, "not in this build: a buyables lookup narrowed to a source");
+        }
+        const isomeric = body.isomeric_smiles ?? true;
+        const names = [];
+        for (const smiles of body.smiles) {
+          const canonical = (body.canonicalize ?? true)
+            ? await runtime.chemistry("canonicalize", smiles, isomeric)
+            : null;
+          names.push(canonical || smiles);
+        }
+        const found = await runtime.priced(names);
+        const result = {};
+        names.forEach((name, i) => {
+          if (found[i]) result[name] = { smiles: name, ppg: found[i].ppg, source: found[i].source };
+        });
+        return {
+          result,
+          query: { smiles: body.smiles, source: sources ?? null, canonicalize: body.canonicalize ?? true, isomeric_smiles: isomeric },
+        };
+      },
+    },
+
+    // `utils/historian.py` `lookup_smiles_list`: how often a molecule appears
+    // in the reactions the templates came from. That data is not in this
+    // build, and a search here is told the same zeroes (`search.mjs`).
+    {
+      method: "POST",
+      path: "/api/historian/lookup-smiles-list",
+      handle: ({ body }) => {
+        if (!Array.isArray(body?.smiles_list)) throw new Refused(422, "smiles_list: a list is required");
+        return Object.fromEntries(body.smiles_list.map((smiles) => [smiles, { as_reactant: 0, as_product: 0 }]));
       },
     },
 

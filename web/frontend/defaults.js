@@ -8,7 +8,8 @@
 // a first search that fails for every visitor.
 //
 // So a visitor with no saved settings is given saved settings: upstream's
-// defaults, with the template set this build holds and an iteration bound.
+// defaults, with the template set this build holds, an iteration bound, and
+// reacting atoms not asked for.
 // Settings a visitor has saved are never touched, and nothing is patched in
 // the frontend; this writes what its own settings panel would write.
 //
@@ -48,7 +49,9 @@
       classification_threshold: 0.2,
     },
     extract_template: false,
-    return_reacting_atoms: true,
+    // Upstream's default is `true`: one step then maps atoms with a mapper
+    // this build does not have. A search never obeys it either way.
+    return_reacting_atoms: false,
     selectivity_check: false,
   });
 
