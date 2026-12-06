@@ -98,8 +98,7 @@ Three things about upstream were found while writing these, and are kept:
 
 Run 74, x86_64, headless Chromium 158, the real buyables catalogue,
 `bkms_metabolic`, target `CCOC(=O)CC(C)=O`, the seeded settings (1,000
-templates, 30 iterations), commit `d540d14` and the driver of the commit
-after it. The driver (`nix/frontend/drive.js`) reaches the frontend through
+templates, 30 iterations), commit `5ed9b41`. The driver (`nix/frontend/drive.js`) reaches the frontend through
 what is on the screen: upstream's own `data-cy` handles and its router.
 
 | | What it says | Result |
