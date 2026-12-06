@@ -80,67 +80,82 @@ struct Template {
 }
 
 /// A template set: the rows of a model's `templates.jsonl`, in index order.
+///
+/// A row is kept as its text and read into a `Template` when it is applied.
+/// A question applies at most `max_num_templates` of them, and a set of
+/// 219,536 held read was 735 MB where its text is 94 MB.
 pub struct TemplateSet {
-    templates: Vec<Template>,
+    rows: Vec<Box<str>>,
     /// Attribute name -> value per template (NaN where a template lacks it).
     attributes: HashMap<String, Vec<f64>>,
 }
 
 impl TemplateSet {
-    pub fn from_jsonl(jsonl: &str) -> Result<Self, Error> {
-        let mut templates = Vec::new();
-        let mut rows: Vec<Map<String, Value>> = Vec::new();
-        for (line_no, line) in jsonl.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            let bad = |m: String| Error::BadTemplates(format!("line {}: {m}", line_no + 1));
-            let mut record: Map<String, Value> =
-                serde_json::from_str(line).map_err(|e| bad(e.to_string()))?;
-            record.remove("references");
-            record.remove("rxn");
-            let reaction_smarts = record
-                .get("reaction_smarts")
-                .and_then(Value::as_str)
-                .ok_or_else(|| bad("no reaction_smarts".into()))?
-                .to_string();
-            let flag = |key: &str| record.get(key).map(truthy).unwrap_or(false);
-            rows.push(match record.get("attributes") {
-                Some(Value::Object(attributes)) => attributes.clone(),
-                _ => Map::new(),
-            });
-            templates.push(Template {
-                reaction_smarts_one: format!("({})", reaction_smarts.replace(">>", ")>>(")),
-                reaction_smarts,
-                id: record.get("_id").cloned().unwrap_or(Value::Null),
-                count: record.get("count").cloned().unwrap_or(Value::Null),
-                intra_only: flag("intra_only"),
-                dimer_only: flag("dimer_only"),
-                public: record,
-            });
-        }
+    /// Read one row. `Err` says what is wrong with it.
+    fn read(line: &str) -> Result<(Template, Map<String, Value>), String> {
+        let mut record: Map<String, Value> = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        record.remove("references");
+        record.remove("rxn");
+        let reaction_smarts = record
+            .get("reaction_smarts")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "no reaction_smarts".to_string())?
+            .to_string();
+        let flag = |key: &str| record.get(key).map(truthy).unwrap_or(false);
+        let attributes = match record.get("attributes") {
+            Some(Value::Object(attributes)) => attributes.clone(),
+            _ => Map::new(),
+        };
+        let template = Template {
+            reaction_smarts_one: format!("({})", reaction_smarts.replace(">>", ")>>(")),
+            reaction_smarts,
+            id: record.get("_id").cloned().unwrap_or(Value::Null),
+            count: record.get("count").cloned().unwrap_or(Value::Null),
+            intra_only: flag("intra_only"),
+            dimer_only: flag("dimer_only"),
+            public: record,
+        };
+        Ok((template, attributes))
+    }
 
+    /// Row `index`, read. Every row was read once in `from_jsonl`, so it reads.
+    fn template(&self, index: usize) -> Template {
+        Self::read(&self.rows[index]).expect("a row that was read when the set was made").0
+    }
+
+    pub fn from_jsonl(jsonl: &str) -> Result<Self, Error> {
+        let mut rows: Vec<Box<str>> = Vec::new();
         let mut attributes: HashMap<String, Vec<f64>> = HashMap::new();
-        for (i, row) in rows.iter().enumerate() {
-            for (name, value) in row {
-                attributes.entry(name.clone()).or_insert_with(|| vec![f64::NAN; rows.len()])[i] =
+        let lines: Vec<(usize, &str)> = jsonl
+            .lines()
+            .enumerate()
+            .map(|(line_no, line)| (line_no, line.trim()))
+            .filter(|(_, line)| !line.is_empty())
+            .collect();
+        for (i, (line_no, line)) in lines.iter().enumerate() {
+            // Read now to refuse a bad file at the door and to take the
+            // attributes, which a filter asks of every row; then let go.
+            let (_, row) = Self::read(line)
+                .map_err(|m| Error::BadTemplates(format!("line {}: {m}", line_no + 1)))?;
+            for (name, value) in &row {
+                attributes.entry(name.clone()).or_insert_with(|| vec![f64::NAN; lines.len()])[i] =
                     value.as_f64().unwrap_or(f64::NAN);
             }
+            rows.push((*line).into());
         }
-        Ok(TemplateSet { templates, attributes })
+        Ok(TemplateSet { rows, attributes })
     }
 
     pub fn len(&self) -> usize {
-        self.templates.len()
+        self.rows.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.templates.is_empty()
+        self.rows.is_empty()
     }
 
-    pub fn reaction_smarts(&self, index: usize) -> Option<&str> {
-        self.templates.get(index).map(|t| t.reaction_smarts.as_str())
+    pub fn reaction_smarts(&self, index: usize) -> Option<String> {
+        (index < self.rows.len()).then(|| self.template(index).reaction_smarts)
     }
 
     /// Which templates pass the filter, or None when no clause applies.
@@ -151,7 +166,7 @@ impl TemplateSet {
         if known.is_empty() {
             return Ok(None);
         }
-        let mut mask = vec![true; self.templates.len()];
+        let mut mask = vec![true; self.rows.len()];
         for filter in known {
             let compare: fn(f64, f64) -> bool = match filter.logic.as_str() {
                 ">" => |a, b| a > b,
@@ -174,8 +189,8 @@ impl TemplateSet {
     /// Softmax, sort, attribute filter, then truncation by count and by
     /// cumulative probability, all in f32 as upstream's NumPy does.
     pub fn rank(&self, logits: &[f32], options: &Options) -> Result<Vec<(usize, f32)>, Error> {
-        if logits.len() != self.templates.len() {
-            return Err(Error::LogitCount { got: logits.len(), want: self.templates.len() });
+        if logits.len() != self.rows.len() {
+            return Err(Error::LogitCount { got: logits.len(), want: self.rows.len() });
         }
         let scores = softmax(logits);
         let mut order: Vec<usize> = (0..scores.len()).collect();
@@ -235,7 +250,7 @@ impl TemplateSet {
         let mut row_of: HashMap<String, usize> = HashMap::new();
 
         for (rank, (index, score)) in ranked.into_iter().enumerate() {
-            let template = &self.templates[index];
+            let template = self.template(index);
             let outcomes = match run(&template.reaction_smarts_one, smiles) {
                 Ok(outcomes) if !outcomes.is_empty() => outcomes,
                 _ => continue,
