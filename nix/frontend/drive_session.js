@@ -63,6 +63,9 @@
   window.__error = null;
   window.__shellReady = false;
   (async () => {
+    // Injected scripts run before the page's own module, which is what sets
+    // `amnesicShell`, and `ready` is added to it once the shell is laid out.
+    await until("the shell", () => window.amnesicShell?.ready);
     window.__tab = await window.amnesicShell.ready;
     await until("the frontend in the askcos view", () => frame().document.querySelector("#app")?.__vue_app__);
     console.log(`booted: ${JSON.stringify(window.__tab.info.timings)}`);
