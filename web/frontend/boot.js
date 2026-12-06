@@ -43,7 +43,7 @@
   }
   const booted = shell
     ? Promise.resolve(shell.booted)
-    : import(new URL("web/runtime/tab.mjs", base).href).then(({ bootTab }) => bootTab({ base, model: MODEL }));
+    : import(new URL("web/runtime/tab.mjs", base).href).then(({ bootTab }) => bootTab({ base }));
   booted.catch((error) => console.error("amnesic: the runtime did not start", error));
 
   const answer = async ({ method, url, body }) => {

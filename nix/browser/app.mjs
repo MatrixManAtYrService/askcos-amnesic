@@ -51,12 +51,12 @@ async function boot() {
   await timed("template relevance module", () => templRel.default());
 
   meta = (
-    await timed("model metadata", async () => (await fetch("./model/meta.json")).json())
+    await timed("model metadata", async () => (await fetch("./model/bkms_metabolic/meta.json")).json())
   ).value;
 
   session = (
     await timed("ONNX session (157 MB graph)", () =>
-      ort.InferenceSession.create("./model/model.onnx", {
+      ort.InferenceSession.create("./model/bkms_metabolic/model.onnx", {
         executionProviders: ["wasm"],
         graphOptimizationLevel: "all",
       })
@@ -64,7 +64,7 @@ async function boot() {
   ).value;
 
   const templatesText = (
-    await timed("templates.jsonl", async () => (await fetch("./model/templates.jsonl")).text())
+    await timed("templates.jsonl", async () => (await fetch("./model/bkms_metabolic/templates.jsonl")).text())
   ).value;
 
   candidate = (

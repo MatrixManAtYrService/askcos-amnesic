@@ -49,7 +49,8 @@ const now = () =>
 // `deps`:
 //   chem              the Emscripten chemistry module
 //   plannerChem       the same module built on the planners' RDKit; `chem` if absent
-//   templateSets      { [model name]: { set, meta, logitsFor(bits) -> Float32Array } }
+//   templateSets      { [model name]: () => a promise for { set, meta, logitsFor(bits) -> Float32Array } }
+//                     A set is loaded when a question first names it.
 //   filter, filterMeta   modules/fast_filter's Filter and its meta.json
 //   scorer, scorerMeta   modules/scscore's Scorer and its meta.json
 //   prices(smiles[])  -> Promise<[{ ppg }]>, one per molecule, in order
@@ -116,13 +117,12 @@ export function makeServices(deps) {
       if (backend !== "template_relevance") {
         throw new Unavailable(`the retro backend ${backend} is not in this build`);
       }
-      const loaded = templateSets[model];
-      if (!loaded) {
+      if (!templateSets[model]) {
         throw new Unavailable(
-          `the template set ${model} is not loaded; this build has ${Object.keys(templateSets).join(", ") || "none"}`
+          `the template set ${model} is not in this build; it has ${Object.keys(templateSets).join(", ") || "none"}`
         );
       }
-      const { set, meta, logitsFor } = loaded;
+      const { set, meta, logitsFor } = await templateSets[model]();
       // As `nix/browser/pipeline.mjs`: canonicalise, fingerprint, rank, apply.
       const canonical = chem.canonSmiles(smiles, true);
       if (!canonical) {

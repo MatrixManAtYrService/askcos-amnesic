@@ -1,7 +1,7 @@
 // The page's half of the runtime: the dispatcher, the queue and the state,
 // with the worker behind them.
 //
-// `bootTab({ base, model })` starts the worker, waits for it to load
+// `bootTab({ base, models })` starts the worker, waits for it to load
 // everything, and returns the one object a page needs:
 //
 //   dispatch({ method, url, body }) -> { status, body }    every `/api/` call
@@ -24,13 +24,16 @@ import { makeGateway } from "./gateway.mjs";
 // `eager` loads everything before returning, model included. Without it the
 // page is ready as soon as it can replay, and the rest loads when a search,
 // an expansion or a price is first asked for.
-export async function bootTab({ base, model = "bkms_metabolic", build = {}, eager = false }) {
+//
+// `models` names the template sets the host holds; left out, the host says
+// (`model/sets.json`). Each is fetched when a question first names it.
+export async function bootTab({ base, models = null, build = {}, eager = false }) {
   const worker = new Worker(new URL("web/runtime/worker.mjs", base), { type: "module" });
   const failed = new Promise((_, reject) => {
     worker.addEventListener("error", (event) => reject(new Error(`the runtime worker failed: ${event.message}`)));
   });
   const remote = client(worker);
-  const info = await Promise.race([remote.call("boot", { base, model }), failed]);
+  const info = await Promise.race([remote.call("boot", { base, models }), failed]);
   Object.assign(info, { versions: null, datasets: null });
 
   // What a session records itself as made against is known once the live
@@ -44,9 +47,17 @@ export async function bootTab({ base, model = "bkms_metabolic", build = {}, eage
       store.build.versions = told.versions;
       return info;
     }));
+  // A template set loads inside the call that first names it, so the call
+  // says what it was answered from, and the store knows before the answer
+  // is written to it.
   const afterLive = (name) => async (...args) => {
     await live();
-    return remote.call(name, ...args);
+    const answer = await remote.call(name, ...args);
+    if (answer?.datasets) {
+      info.datasets = { ...info.datasets, ...answer.datasets };
+      Object.assign(store.datasets, answer.datasets);
+    }
+    return answer;
   };
   const refresh = async () => Object.assign(info, await remote.call("state"));
 
@@ -63,7 +74,7 @@ export async function bootTab({ base, model = "bkms_metabolic", build = {}, eage
   };
   if (eager) await live();
   const jobs = makeJobs();
-  const gateway = makeGateway({ runtime, store, jobs, model });
+  const gateway = makeGateway({ runtime, store, jobs, models: info.models });
 
   // -- the session file ---------------------------------------------------------
   // Saving is the store as it stands. Loading reads a file's operations into

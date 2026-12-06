@@ -40,9 +40,9 @@ const BACKENDS = { mcts: "mcts", retro_star: "retro_star" };
 
 // The modules this build answers for, as `get-backend-status` lists them. The
 // frontend reads `retro_*` entries to decide which strategies to offer.
-const modulesOf = (model) => [
+const modulesOf = (models) => [
   // The descriptions are upstream's own, as its status route gives them.
-  { name: "retro_template_relevance", description: "One-step retrosynthesis model with an FFN-based template classifier", models: [model] },
+  { name: "retro_template_relevance", description: "One-step retrosynthesis model with an FFN-based template classifier", models },
   { name: "fast_filter", description: "Fast binary classification model for filtering out unlikely reaction", models: [] },
   { name: "scscore", description: "SCScorer for calculating synthetic complexity", models: [] },
   { name: "tree_search_expand_one", description: "The controller for one-step expansion in IPP and tree builder", models: [] },
@@ -153,7 +153,7 @@ async function draw(runtime, query) {
 }
 
 export function frontendRoutes({
-  runtime, store, jobs, model, search, translate, expansionOptions, only, answerHash,
+  runtime, store, jobs, models, search, translate, expansionOptions, only, answerHash,
   now = () => new Date(), newId = () => crypto.randomUUID(),
 }) {
   const molwts = async (result) => {
@@ -464,7 +464,7 @@ export function frontendRoutes({
 
     // `utils/template.py` `sets`. Upstream lists each set's attribute names;
     // attribute filters are not in this build, so none are offered.
-    { method: "GET", path: "/api/template/sets", handle: () => ({ template_sets: [model], attributes: { [model]: [] } }) },
+    { method: "GET", path: "/api/template/sets", handle: () => ({ template_sets: models, attributes: Object.fromEntries(models.map((name) => [name, []])) }) },
 
     // `utils/buyables.py` `sources`.
     { method: "GET", path: "/api/buyables/sources", handle: async () => ({ sources: await runtime.sources() }) },
@@ -474,7 +474,7 @@ export function frontendRoutes({
       method: "GET",
       path: "/api/admin/get-backend-status",
       handle: () => ({
-        modules: modulesOf(model).map(({ name, description, models }) => ({
+        modules: modulesOf(models).map(({ name, description, models }) => ({
           name,
           description,
           available_model_names: models,

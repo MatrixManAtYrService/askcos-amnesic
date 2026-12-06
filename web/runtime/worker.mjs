@@ -13,8 +13,11 @@
 // The worker says nothing until it is told to boot, because where the files
 // are is the page's to say:
 //
-//     call("boot", { base, model })  ->  { timings, loaded }
-//     call("live")                   ->  the same, with versions and datasets
+//     call("boot", { base, models })  ->  { timings, loaded, models }
+//     call("live")                    ->  the same, with versions and datasets
+//
+// `models` are the template sets the host holds, one directory each under
+// `model/`; left out, they are read from `model/sets.json`.
 import { serve } from "../../amnesic/rpc.mjs";
 import { assembleLazily } from "./assemble.mjs";
 
@@ -92,26 +95,31 @@ const need = () => {
   if (!lazy) throw new Error("the runtime has not been booted");
   return lazy;
 };
-const state = () => ({ timings: { ...need().timings }, loaded: need().loaded() });
+let sets = [];
+const state = () => ({ timings: { ...need().timings }, loaded: need().loaded(), models: sets });
+// The datasets as they stand: a template set is among them once it has loaded.
+const datasets = async () => ({ ...(await need().live()).datasets });
 
 serve(self, {
-  async boot({ base, model }) {
-    lazy = assembleLazily(browserIo(base), { model });
+  async boot({ base, models = null }) {
+    const io = browserIo(base);
+    sets = models ?? JSON.parse(await io.text("model", "sets.json"));
+    lazy = assembleLazily(io, { models: sets });
     await lazy.replay();
     return state();
   },
   // Load everything, and say what was loaded: the versions, and the hashes a
   // saved session records itself as made against.
   async live() {
-    const { versions, datasets } = await need().live();
-    return { ...state(), versions, datasets };
+    const { versions } = await need().live();
+    return { ...state(), versions, datasets: await datasets() };
   },
   state,
   async search(planner, target, options, expandOptions) {
     const { text, request, expansions, expansionTexts, rounds, replayMs } = await (await need().live()).search(
       planner, target, options, expandOptions
     );
-    return { text, request, expansions, expansionTexts, rounds, replayMs };
+    return { text, request, expansions, expansionTexts, rounds, replayMs, datasets: await datasets() };
   },
   async replay(planner, requestText) {
     const found = (await need().replay()).planners[planner];
@@ -121,7 +129,7 @@ serve(self, {
   spent: async () => (await need().live()).services.spent,
   async expand(smiles, options) {
     const { answer, text, request, rounds } = await (await need().live()).expand(smiles, options);
-    return { answer, text, request, rounds };
+    return { answer, text, request, rounds, datasets: await datasets() };
   },
   replayExpansion: async (requestText) => (await need().replay()).modules.expand_one.expandRecorded(requestText),
   scscores: async (list) => (await need().scoring()).scscores(list),

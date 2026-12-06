@@ -58,12 +58,16 @@ export const plannersOf = (modules) => ({
 //   replay()      the crates and the gateway's chemistry
 //   catalogue()   DuckDB over the buyables, for prices and source names
 //   scoring()     the scorer and the chemistry it fingerprints with
-//   live()        everything: the planners' chemistry, the template model
-//                 and the filter, on top of the other three
+//   live()        everything else: the planners' chemistry, the filter and
+//                 ONNX Runtime, on top of the other three
+//
+// A template set is not a tier. A build may hold several (`models`), the
+// largest of them near a gigabyte, and each is fetched when a question first
+// names it: `(await live()).templateSet(name)`.
 //
 // Each returns a promise for its part and loads it once. `loaded()` says
 // which have been asked for, and `timings` what each step took.
-export function assembleLazily(io, { model = "bkms_metabolic" } = {}) {
+export function assembleLazily(io, { models = ["bkms_metabolic"] } = {}) {
   const timings = {};
   const asked = new Set();
   const timed = async (name, body) => {
@@ -147,39 +151,62 @@ export function assembleLazily(io, { model = "bkms_metabolic" } = {}) {
       (await io.module("plannerChem", "chem.mjs")).default());
     const { modules, planners, gatewayChem } = await replay();
 
-    // -- the template model ---------------------------------------------------
+    const held = await catalogue();
+    // What a saved session says it was made against. A hash of the bytes
+    // this runtime actually holds, so it is about what answered and not
+    // about what a build meant to ship. A template set is added when it
+    // loads, which is before it answers anything.
+    const datasets = { buyables: { sha256: await sha256(held.bytes), schema: 1 } };
+
+    // -- the template models --------------------------------------------------
     const ort = await io.module("ort", "ort.wasm.min.mjs");
     ort.env.wasm.numThreads = 1; // no SharedArrayBuffer, so no isolation headers needed
     ort.env.wasm.wasmPaths = io.ortWasmPaths;
     ort.env.logLevel = "warning";
-    const metaText = await io.text("model", "meta.json");
-    const meta = JSON.parse(metaText);
-    const graph = await timed("model bytes", () => io.bytes("model", "model.onnx"));
-    const modelSha = await sha256(graph);
-    // Every execution provider is named: ONNX Runtime Web falls back silently
-    // when the list is left to chance.
-    const session = await timed("onnx session", () =>
-      ort.InferenceSession.create(graph, { executionProviders: ["wasm"], graphOptimizationLevel: "all" }));
-    const templatesText = await io.text("model", "templates.jsonl");
-    const set = await timed("template set", async () => new modules.template_relevance.TemplateSet(templatesText));
-    const logitsFor = async (bits) => {
-      const input = new Float32Array(meta.fp_size);
-      for (const bit of bits) input[bit] = 1;
-      const { logits } = await session.run({
-        fingerprint: new ort.Tensor("float32", input, [1, meta.fp_size]),
-      });
-      return logits.data;
+    const loadSet = async (name) => {
+      const metaText = await io.text("model", `${name}/meta.json`);
+      const meta = JSON.parse(metaText);
+      const graph = await timed(`${name}: model bytes`, () => io.bytes("model", `${name}/model.onnx`));
+      const modelSha = await sha256(graph);
+      // Every execution provider is named: ONNX Runtime Web falls back silently
+      // when the list is left to chance.
+      const session = await timed(`${name}: onnx session`, () =>
+        ort.InferenceSession.create(graph, { executionProviders: ["wasm"], graphOptimizationLevel: "all" }));
+      const templatesText = await io.text("model", `${name}/templates.jsonl`);
+      const set = await timed(`${name}: template set`, async () => new modules.template_relevance.TemplateSet(templatesText));
+      const logitsFor = async (bits) => {
+        const input = new Float32Array(meta.fp_size);
+        for (const bit of bits) input[bit] = 1;
+        const { logits } = await session.run({
+          fingerprint: new ort.Tensor("float32", input, [1, meta.fp_size]),
+        });
+        return logits.data;
+      };
+      datasets[name] = {
+        sha256: await sha256(`${modelSha}\n${await sha256(templatesText)}\n${await sha256(metaText)}`),
+        schema: 1,
+      };
+      return { set, meta, logitsFor };
     };
+    // Loaded once each; a load that failed is tried again when next asked.
+    const templateSets = {};
+    for (const name of models) {
+      let made;
+      templateSets[name] = () =>
+        (made ??= loadSet(name).catch((error) => {
+          made = undefined;
+          throw error;
+        }));
+    }
 
     // -- the filter and the scorer --------------------------------------------
     const filterMetaText = await io.text("filter", "meta.json");
     const filter = new modules.fast_filter.Filter(filterMetaText, await io.bytes("filter", "weights.bin"));
 
-    const held = await catalogue();
     const services = makeServices({
       chem,
       plannerChem,
-      templateSets: { [model]: { set, meta, logitsFor } },
+      templateSets,
       filter,
       filterMeta: JSON.parse(filterMetaText),
       scorer,
@@ -218,12 +245,12 @@ export function assembleLazily(io, { model = "bkms_metabolic" } = {}) {
         gateway_rdkit: gatewayChem.rdkitVersion(),
         ort: ort.env.versions.common,
       },
-      // What a saved session says it was made against. A hash of the bytes
-      // this runtime actually holds, so it is about what answered and not
-      // about what a build meant to ship.
-      datasets: {
-        buyables: { sha256: await sha256(held.bytes), schema: 1 },
-        [model]: { sha256: await sha256(`${modelSha}\n${await sha256(templatesText)}\n${await sha256(metaText)}`), schema: 1 },
+      datasets,
+      models,
+      // Load a template set ahead of the first question that names it.
+      async templateSet(name) {
+        if (!templateSets[name]) throw new Error(`no template set ${name}; this build has ${models.join(", ")}`);
+        await templateSets[name]();
       },
       close() {
         held.close();
@@ -248,6 +275,8 @@ export function assembleLazily(io, { model = "bkms_metabolic" } = {}) {
 
 // Everything at once: what a runner under node wants, and what the lazy
 // form gives when its last tier is asked for.
-export async function assemble(io, options = {}) {
-  return assembleLazily(io, options).live();
+export async function assemble(io, { model = "bkms_metabolic", models = [model] } = {}) {
+  const live = await assembleLazily(io, { models }).live();
+  await live.templateSet(model);
+  return live;
 }

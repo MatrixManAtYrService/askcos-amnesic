@@ -233,10 +233,10 @@ export function taskView(id, job) {
 
 export const answerHash = (text) => contentHash(JSON.parse(text));
 
-export function makeGateway({ runtime, store, jobs, model = "bkms_metabolic" }) {
+export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"] }) {
   // One search: from the store if it is there, live if it is not.
   async function search(planner, body) {
-    const { target, options, expandOptions } = translate(planner, body, [model]);
+    const { target, options, expandOptions } = translate(planner, body, models);
     const key = await contentHash({ planner, target, options, expandOptions });
     const held = store.get("searches", key);
     if (held) {
@@ -279,7 +279,7 @@ export function makeGateway({ runtime, store, jobs, model = "bkms_metabolic" }) 
       handle: ({ body }) => {
         // Translated here as well as in the job, so that a request this build
         // cannot run is refused at the door and not from inside a task.
-        translate(planner, body, [model]);
+        translate(planner, body, models);
         return jobs.submit(`tree-search/${segment}`, () => search(planner, body));
       },
     });
@@ -297,15 +297,15 @@ export function makeGateway({ runtime, store, jobs, model = "bkms_metabolic" }) 
 
   if (runtime.chemistry) {
     routes.push(...frontendRoutes({
-      runtime, store, jobs, model, search, translate: (planner, body) => translate(planner, body, [model]),
-      expansionOptions: (expand, group, threshold) => expansionOptions(expand, [model], group, threshold),
+      runtime, store, jobs, models, search, translate: (planner, body) => translate(planner, body, models),
+      expansionOptions: (expand, group, threshold) => expansionOptions(expand, models, group, threshold),
       only, answerHash,
     }));
   }
 
   const missing = [];
   const dispatcher = makeDispatcher(routes, { missing: (call) => missing.push(call) });
-  return { ...dispatcher, missing, search, model };
+  return { ...dispatcher, missing, search, models };
 }
 
 // One line a row, in order, and the hash of the lot: what a state file's

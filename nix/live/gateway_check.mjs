@@ -156,7 +156,7 @@ const gateway = makeGateway({
   },
   store,
   jobs,
-  model,
+  models: [model],
 });
 
 // Upstream's `MCTSInput` as `verify/askcos_verify/endtoend.py` sends it.

@@ -6,7 +6,12 @@
 # download sizes and a memory ceiling.
 { pkgs, lib, chem, modulesWasm, weights, duckdb, ort, pricerFiles, pricerFixture }:
 let
+  # The set the first page (`app.mjs`) and the digest are about.
   model = weights.templateRelevance.bkms_metabolic;
+  # Every set the host holds, a directory each under `model/`. The runtime
+  # fetches one when a question first names it, so a visitor who never asks
+  # for the larger pays nothing for it.
+  models = { inherit (weights.templateRelevance) bkms_metabolic pistachio; };
 
   # Pinned in `nix/ort`, which the live node runner shares.
 
@@ -44,8 +49,12 @@ let
     cp ${chem}/chem.mjs ${chem}/chem.wasm $out/chem/
     cp -r ${modulesWasm}/template_relevance $out/module/
     cp -r ${modulesWasm}/pricer $out/module/
-    cp ${model.onnx}/model.onnx ${model.onnx}/meta.json \
-       ${model.onnx}/templates.jsonl $out/model/
+    ${lib.concatStrings (lib.mapAttrsToList (name: set: ''
+      mkdir $out/model/${name}
+      ln -s ${set.onnx}/model.onnx ${set.onnx}/meta.json \
+            ${set.onnx}/templates.jsonl $out/model/${name}/
+    '') models)}
+    echo '${builtins.toJSON (lib.attrNames models)}' > $out/model/sets.json
 
     # Only the backend the page asks for: the asyncify, jsep and jspi builds
     # are 16 to 26 MB each and nothing here uses them.
@@ -74,18 +83,18 @@ let
     cp ${pricerFiles}/catalogue.mjs $out/pricer/catalogue.mjs
 
     chmod -R u+w $out
-    du -shc $out/chem $out/planner-chem $out/gateway-chem $out/module $out/model $out/filter $out/scorer \
+    du -Lshc $out/chem $out/planner-chem $out/gateway-chem $out/module $out/model $out/filter $out/scorer \
             $out/ort $out/duckdb $out/duckdb-extensions $out/catalogue.parquet \
             $out/web $out/amnesic | tail -1 | cut -f1 > $out/.runtime-size
     for part in chem planner-chem gateway-chem module model filter scorer ort duckdb duckdb-extensions; do
-      echo "$part $(du -sk $out/$part | cut -f1)"
+      echo "$part $(du -Lsk $out/$part | cut -f1)"
     done > $out/.runtime-parts
     # Everything the host serves, before compression. Not what one visitor
     # downloads: the two pages share no assets, so the retro page costs the
     # model and ORT and the pricer page costs the engine, the extension and the
     # catalogue. Both are written down, because "does this fit in a tab" is a
     # question each page answers for itself.
-    du -sh $out | cut -f1 > $out/.total-size
+    du -Lsh $out | cut -f1 > $out/.total-size
     du -shc $out/duckdb $out/duckdb-extensions $out/catalogue.parquet \
             $out/module/pricer | tail -1 | cut -f1 > $out/.pricer-size
     echo "page: $(cat $out/.total-size) in all, pricer $(cat $out/.pricer-size)"

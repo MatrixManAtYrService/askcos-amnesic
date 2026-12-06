@@ -9,11 +9,10 @@ import { startShell } from "../../amnesic/shell.mjs";
 import { bootTab } from "../runtime/tab.mjs";
 
 const base = new URL("/amnesic-runtime/", location.href).href;
-const MODEL = "bkms_metabolic";
-
 // Upstream's 35 modules are not listed here yet; this is what the build has.
+let sets = [];
 const capabilities = () => [
-  { name: "one-step retrosynthesis", state: "here", why: `template relevance, ${MODEL} only` },
+  { name: "one-step retrosynthesis", state: "here", why: `template relevance: ${sets.join(", ") || "not yet known"}` },
   { name: "tree search (MCTS, Retro*)", state: "here", why: "bounded by iterations; Retro* without its value network" },
   { name: "plausibility filter, SCScore, prices", state: "here", why: "" },
   { name: "structure drawings", state: "partly", why: "RDKit's drawer; no abbreviations, highlighting or PNG" },
@@ -22,7 +21,10 @@ const capabilities = () => [
   { name: "forward prediction, conditions, solubility, selectivity", state: "not here", why: "not ported" },
 ];
 
-const booted = bootTab({ base, model: MODEL });
+const booted = bootTab({ base });
+booted.then((tab) => {
+  sets = tab.info.models;
+}, () => {});
 // Set before the iframe is made, since the frontend's boot script looks for
 // it as its page starts.
 window.amnesicShell = { booted, base };

@@ -48,7 +48,7 @@ const gateway = makeGateway({
   },
   store: makeStore({ build: { versions: runtime.versions }, datasets: runtime.datasets }),
   jobs,
-  model,
+  models: [model],
 });
 
 const steps = readFileSync(resolve(stepsPath), "utf8")
