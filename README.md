@@ -216,6 +216,20 @@ and the model is not fetched for that. To hand work to someone else, send
 them the file. To share something small, start from a blank page, build it,
 and save that. [How it was checked](docs/equivalence/session.md).
 
+### On a network, with no internet
+
+```
+nix run .#lan-cert -- certs <address>       # an authority and a certificate, in ./certs
+nix run .#lan-serve -- certs 8443 [catalogue.parquet]
+nix run .#bundle -- site [catalogue.parquet]   # or: plain files, for another host
+```
+
+Another machine opens `https://<address>:8443/amnesic/`. It has to trust
+`certs/ca.pem` first: without HTTPS a browser gives a page from another
+machine no service worker, and no structure is drawn. Nothing is fetched
+from anywhere but that address.
+[What a host has to do, and how it was checked](docs/equivalence/lan.md).
+
 ### A search in the tab
 
 ```

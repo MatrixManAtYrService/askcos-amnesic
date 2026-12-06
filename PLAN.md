@@ -1431,6 +1431,15 @@ learned on the way, in the order it was learned, for the write-up.)
   is written by hand and not from upstream's 35 modules, the file is not
   compressed (7.1 MB a search), and a merge into a page with work of its
   own ran only by hand.
+- **Stage 6: done by a driven browser; a person with a second laptop has
+  not done it** (`docs/equivalence/lan.md`, commit `a06c2cd`). The site
+  served over HTTPS with the isolation headers from the fermenter, opened
+  from a laptop on the same network with no name resolving: secure,
+  isolated, nothing asked of another host, a cold search in 59 s and a
+  saved one shown in 4 s in a fresh browser, same digest. It found two
+  things: the frontend fetched Roboto from Google (now in the bundle), and
+  a first visit drew no structure until the service worker was in control
+  (the shell now waits for it).
 - **The loop is not free.** "Expected negligible" above was wrong. Rerunning
   the search from the start after every expansion is about a third of the
   time at 100 iterations and grows with the square of the budget. It also

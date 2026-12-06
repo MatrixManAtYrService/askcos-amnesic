@@ -688,6 +688,16 @@ Run 77 confirmed both. Run 75 did not get as far as a page: the injected
 script runs before the page's own, and asked for the shell before it
 existed. `docs/equivalence/session.md` has the figures.
 
+## The site from another machine
+
+Not an experiment: the browser is on a laptop and the harness runs on the
+VM. `nix run .#lan-serve` on the VM serves the site over HTTPS with the
+isolation headers, a forward on the VM's host gives it an address on the
+network, and `nix run .#lan-drive` on the laptop runs the session driver
+against it with every hostname unresolvable, listing each request the page
+makes. `nix/browser/headless.mjs --origin` is what makes the driver usable
+against a page it does not serve. `docs/equivalence/lan.md` has the result.
+
 ## Iterating without paying for everything again
 
 A stage is named by the commit it ran at, so a commit that only changes how

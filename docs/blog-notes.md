@@ -441,6 +441,34 @@ Candidates for upstream, not filed:
   its baseline compiler. Not shown. The fermenter's 432 s against 416 s
   rules out the build.
 
+## 5d. Another machine (stage 6)
+
+- **"Works on localhost" hides two rules.** A browser waives HTTPS for
+  `localhost`. From any other machine, plain HTTP means no service worker
+  and no isolation. Every earlier stage ran at `localhost` and none could
+  have seen this.
+- **Listing requests beat unplugging.** The driver blocks every hostname
+  and records every address asked for. The first run named
+  `fonts.googleapis.com`: upstream's frontend loads Roboto from Google at
+  start. Unplugged, that fails silently into a fallback font and nobody
+  notices.
+- **A race that only a network shows.** Structures come through the
+  frontend's service worker, registered after the page loads. On one
+  machine the worker always won. Over a network, a fresh browser loading a
+  saved session lost every time: right text, right digest, no pictures.
+  The digest could not catch it; only the count of drawings did. Fix: the
+  shell registers the worker and makes the frame afterwards.
+- **Isolation cost nothing.** All three headers, `require-corp`, and the
+  frame, the workers and DuckDB's worker carried on. Nothing uses threads
+  yet, by choice: one thread keeps floats identical to node's.
+- **Figures.** Laptop, files from the VM over the network: cold search
+  59 s (10.5 s of it the model arriving), saved result 4.4 s, 14.1 MB
+  session for ethyl acetate over the real catalogue (4,300 chemicals).
+- **The 93 s mystery closed.** Same laptop, headless, no extension: 15 s.
+- **Upstream candidate, minor:** the frontend depends on a third-party
+  font host at runtime; a deployment on a closed network gets a fallback
+  font.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for
