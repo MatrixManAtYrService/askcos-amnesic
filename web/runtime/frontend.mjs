@@ -253,6 +253,32 @@ export function frontendRoutes({
     return { smiles: body.smiles, options: expansionOptions(asked, "the request", body.fast_filter_threshold) };
   }
 
+  // What the route's answer has that a search's recording of the same
+  // expansion does not carry: each contributor's backend options said back
+  // as its `attributes`, and five keys upstream writes as null when nothing
+  // filled them. Added here and not in `upstreamResults`, whose shape is
+  // what every saved recording holds.
+  const asTheRouteGivesIt = (results, backends) =>
+    results?.map((one) => ({
+      ...one,
+      model_metadata: one.model_metadata.map((made) => {
+        const asked = backends.find(
+          (backend) => (backend.retro_backend ?? "template_relevance") === made.backend && backend.retro_model_name === made.model_name
+        ) ?? {};
+        return {
+          ...made,
+          attributes: {
+            max_num_templates: asked.max_num_templates ?? 1000,
+            max_cum_prob: asked.max_cum_prob ?? 0.999,
+            attribute_filter: asked.attribute_filter ?? [],
+          },
+          reaction_id: null,
+          reaction_set: null,
+        };
+      }),
+      reaction_properties: { ...one.reaction_properties, selec_error: null, cluster_id: null, cluster_name: null },
+    })) ?? null;
+
   async function expandOne(body) {
     const { smiles, options } = expansionOf(body);
     const key = await contentHash({ smiles, options });
@@ -267,7 +293,7 @@ export function frontendRoutes({
         store.upsert("expansions", key, { request: expanded.request, answer_sha256: await answerHash(expanded.text) });
       }
     }
-    const result = upstreamResults(expanded);
+    const result = asTheRouteGivesIt(upstreamResults(expanded), body.retro_backend_options ?? []);
     const response = result
       ? { status_code: 200, message: "expand_one.call_raw() successfully executed.", result }
       : { status_code: 500, message: `${expanded.answer.outcome}: ${expanded.answer.why ?? ""}`.trim(), result: null };

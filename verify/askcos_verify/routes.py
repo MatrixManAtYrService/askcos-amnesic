@@ -112,10 +112,8 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
                              "token": True},
                 "port": {"method": "POST", "url": "/api/tree-search/expand-one/call-sync", "body": one_step},
                 "tolerance": 1e-4,
-                "known": {"result.*.template": "no template beside a precursor",
-                            "result.*.source.template": "no template beside a precursor",
-                            "result.*.attributes": "empty", "result.*.mapped_smiles": "no atom mapper",
-                            "result.*.reacting_atoms": "no atom mapper"}})
+                "known": {"result.*.model_metadata.*.source.template":
+                          "the template's own record is not beside a precursor"}})
 
     planner = crossed.default_options(fuzz.PLANNERS["mcts"])
     search = {
