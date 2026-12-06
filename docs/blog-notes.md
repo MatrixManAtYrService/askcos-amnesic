@@ -507,6 +507,27 @@ Candidates for upstream, not filed:
   reactant, 3 as product), so precedent counts can be compared when they
   ship.
 
+## 5f. A second template set (pistachio), first measurements
+
+Measured 2026-12-06, before any comparison with upstream:
+
+- **It is six times the size.** `pistachio.mar` is 801 MB; the converted
+  graph is 908 MB against `bkms_metabolic`'s 164 MB, and it has 219,536
+  templates against 7,984 (94 MB of template text against 3 MB). The
+  earlier estimate of "about the same again" was a guess and was wrong.
+  Nearly all of it is the last layer: one row of weights a template.
+- **It ran with no change to the port.** Under node, ibuprofen expands to
+  215 precursor sets in 7 s all told; node's peak memory was 4.4 GB.
+- **It runs in a tab.** Chromium 155 on an arm64 laptop, files from the
+  same machine: model bytes 1.0 s, ONNX session 1.5 s, template set 1.2 s,
+  and a 30-iteration search of ethyl acetate in 12 s. Not measured: the
+  tab's memory, a slower machine, a network.
+- The conversion's own check, ONNX against PyTorch, is 9e-4 on a logit
+  where `bkms_metabolic`'s was 6e-5.
+- Open: whether 0.9 GB is something a visitor should be sent, or whether
+  it is halved (float16, with an error to measure) or kept behind the
+  dataset switch and fetched only when chosen.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for
