@@ -11,7 +11,7 @@
          globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
          cleanupOutdatedCaches: true,
 -        navigateFallbackDenylist: [/^\/sso-callback/, /^\/auth/]
-+        navigateFallbackDenylist: [/^\/sso-callback/, /^\/auth/, /^\/api\//, /^\/amnesic-runtime\//]
++        navigateFallbackDenylist: [/^\/sso-callback/, /^\/auth/, /^\/api\//, /^\/amnesic-runtime\//, /^\/amnesic\//]
        },
        devOptions: {
          enabled: true,

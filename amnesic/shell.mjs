@@ -1,0 +1,229 @@
+// The shell: a thin bar over an application, and a second view beside it.
+//
+// The application is somebody else's page, shown whole in an iframe so that
+// nothing here can change how it looks. The second view is this project's:
+// what the page remembers, and the choice of what to keep. Both are one
+// document's, because what they share (loaded modules, a queue, a store)
+// belongs to a document and a second browser tab would have its own cold
+// copy of all of it.
+//
+//   startShell({ root, app, tab, capabilities })
+//
+//   root          an element to build in
+//   app           { name, src }: the application's name on the bar and where
+//                 its page is
+//   tab           a promise for the runtime: `{ session, info, refresh, jobs,
+//                 routes, missing, calls }`
+//   capabilities  optional, `() => [{ name, state, why }]`
+//
+// This file imports nothing and knows nothing about what the application is.
+
+const el = (tag, attributes = {}, ...children) => {
+  const made = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name === "class") made.className = value;
+    else if (name.startsWith("on")) made.addEventListener(name.slice(2), value);
+    else made.setAttribute(name, value);
+  }
+  for (const child of children) made.append(child);
+  return made;
+};
+
+const megabytes = (bytes) => `${(bytes / 1e6).toFixed(bytes < 1e5 ? 3 : 1)} MB`;
+
+export const STYLE = `
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; font: 14px/1.4 system-ui, sans-serif; color: #1c1c1c; }
+  .amnesic-bar { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px;
+    background: #20242c; color: #d8dce4; flex: none; }
+  .amnesic-bar button { all: unset; cursor: pointer; padding: 3px 12px; border-radius: 4px; }
+  .amnesic-bar button[aria-pressed=true] { background: #3b4352; color: #fff; }
+  .amnesic-bar button:focus-visible { outline: 2px solid #8ab4ff; }
+  .amnesic-bar .amnesic-status { margin-left: auto; font-size: 12px; opacity: 0.8; }
+  .amnesic-view { flex: 1; min-height: 0; border: 0; width: 100%; }
+  .amnesic-panel { overflow: auto; padding: 16px 24px; background: #f6f7f9; }
+  .amnesic-panel section { background: #fff; border: 1px solid #dde1e7; border-radius: 6px;
+    padding: 12px 16px; margin-bottom: 14px; max-width: 980px; }
+  .amnesic-panel h2 { font-size: 15px; margin: 0 0 8px; }
+  .amnesic-panel p { margin: 6px 0; }
+  .amnesic-panel button { font: inherit; padding: 4px 12px; margin-right: 8px; cursor: pointer; }
+  .amnesic-panel table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .amnesic-panel td, .amnesic-panel th { text-align: left; padding: 3px 10px 3px 0; border-bottom: 1px solid #eef0f3;
+    vertical-align: top; }
+  .amnesic-panel code { font: 12px ui-monospace, monospace; }
+  .amnesic-note { color: #5a6270; font-size: 13px; }
+  .amnesic-warn { color: #9a3b00; }
+  [hidden] { display: none !important; }
+`;
+
+export function startShell({ root, app, tab, capabilities = null }) {
+  const frame = el("iframe", { class: "amnesic-view", title: app.name, src: app.src });
+  const panel = el("div", { class: "amnesic-view amnesic-panel", hidden: "" });
+  const status = el("span", { class: "amnesic-status" }, "starting");
+  const views = { [app.name]: frame, amnesic: panel };
+  const buttons = {};
+  const show = (name) => {
+    for (const [one, view] of Object.entries(views)) {
+      view.hidden = one !== name;
+      buttons[one].setAttribute("aria-pressed", String(one === name));
+    }
+    if (name === "amnesic") render();
+  };
+  const bar = el("div", { class: "amnesic-bar", role: "toolbar", "aria-label": "views" });
+  for (const name of Object.keys(views)) {
+    buttons[name] = el("button", { type: "button", "aria-pressed": "false", onclick: () => show(name) }, name);
+    bar.append(buttons[name]);
+  }
+  bar.append(status);
+  root.append(el("style", {}, STYLE), bar, frame, panel);
+
+  // -- the application's place, kept in this page's address ------------------------
+  // The application moves between its pages inside the iframe, and a reload
+  // of this page would otherwise start it from its front page.
+  const place = () => {
+    try {
+      const at = frame.contentWindow.location;
+      return at.pathname + at.search + at.hash;
+    } catch {
+      return null;
+    }
+  };
+  setInterval(() => {
+    const at = place();
+    if (at && at !== "about:blank" && `#${at}` !== location.hash) history.replaceState(null, "", `#${at}`);
+  }, 500);
+
+  // -- the amnesic view -------------------------------------------------------------
+  let runtime = null;
+  let said = "";
+  const say = (text, warn = false) => {
+    said = { text, warn };
+    render();
+  };
+
+  async function save() {
+    const text = runtime.session.save();
+    const link = el("a", {
+      href: URL.createObjectURL(new Blob([text], { type: "application/json" })),
+      download: `session-${new Date().toISOString().replace(/[:.]/g, "-")}.amnesic.json`,
+    });
+    link.click();
+    URL.revokeObjectURL(link.href);
+    say(`saved ${megabytes(text.length)}`);
+  }
+
+  function load(text) {
+    try {
+      const { operations, applied, stale } = runtime.session.load(text);
+      const about = stale === null
+        ? "whether it was made against this page's datasets is not known until they load"
+        : stale.length
+          ? `made against other content of: ${stale.join(", ")}`
+          : "made against this page's datasets";
+      say(`loaded ${operations} operation(s), ${applied} new here; ${about}`, Boolean(stale?.length));
+      // The application read its lists before the file arrived.
+      frame.contentWindow.location.reload();
+      return { operations, applied, stale };
+    } catch (error) {
+      say(`not loaded: ${error.message}`, true);
+      throw error;
+    }
+  }
+
+  const picker = el("input", {
+    type: "file",
+    accept: ".json,application/json",
+    hidden: "",
+    onchange: async () => {
+      const [file] = picker.files;
+      if (file) load(await file.text());
+      picker.value = "";
+    },
+  });
+
+  const row = (...cells) => el("tr", {}, ...cells.map((cell) => el("td", {}, cell)));
+  const code = (text) => el("code", {}, text);
+
+  async function render() {
+    if (panel.hidden) return;
+    if (!runtime) {
+      panel.replaceChildren(el("section", {}, el("p", {}, "The runtime is starting.")));
+      return;
+    }
+    const info = await runtime.refresh();
+    const rows = runtime.session.rows();
+    const stale = runtime.session.stale();
+
+    const session = el("section", {},
+      el("h2", {}, "Session"),
+      el("p", { class: "amnesic-note" },
+        "Everything this page has been asked and what it answered, as one file. " +
+        "Closing or reloading the page forgets all of it unless it is saved here."),
+      el("p", {},
+        el("button", { type: "button", onclick: save }, "Save session"),
+        el("button", { type: "button", onclick: () => picker.click() }, "Load session"),
+        picker),
+      said ? el("p", { class: said.warn ? "amnesic-warn" : "amnesic-note", role: "status" }, said.text) : "",
+      el("table", {}, ...Object.entries(rows).map(([table, count]) => row(table, String(count)))),
+      Object.keys(rows).length ? "" : el("p", { class: "amnesic-note" }, "Nothing yet."),
+      stale?.length ? el("p", { class: "amnesic-warn" }, `A loaded file was made against other content of: ${stale.join(", ")}.`) : "");
+
+    const loaded = el("section", {},
+      el("h2", {}, "Loaded"),
+      el("p", { class: "amnesic-note" },
+        "What this page has fetched and started. A saved session is shown with the first of these alone; " +
+        "the rest load when something new is asked."),
+      el("table", {},
+        row("parts", info.loaded.join(", ") || "none"),
+        ...Object.entries(info.timings).map(([name, ms]) => row(name, `${ms} ms`)),
+        ...Object.entries(info.versions ?? {}).map(([name, version]) => row(name, String(version))),
+        ...Object.entries(info.datasets ?? {}).map(([name, one]) => row(`dataset ${name}`, code(one.sha256.slice(0, 16))))));
+
+    const recorded = el("section", {},
+      el("h2", {}, "Recording"),
+      el("p", { class: "amnesic-note" },
+        "Each row is a question and the recording of everything that was said in answering it. " +
+        "A row replays to its answer with no model loaded."),
+      el("table", {},
+        el("tr", {}, el("th", {}, "table"), el("th", {}, "key"), el("th", {}, "about"), el("th", {}, "answer")),
+        ...runtime.store.tables().flatMap((table) =>
+          runtime.store.keys(table).slice(0, 200).map((key) => {
+            const held = runtime.store.get(table, key);
+            const about = held.request?.target ?? held.request?.smiles ?? held.target_smiles ?? "";
+            return row(table, code(key.slice(0, 12)), about, held.answer_sha256 ? code(held.answer_sha256.slice(0, 12)) : (held.result_state ?? ""));
+          }))));
+
+    const jobs = runtime.jobs.list();
+    const queue = el("section", {},
+      el("h2", {}, "Work"),
+      jobs.length
+        ? el("table", {}, ...jobs.slice(-50).reverse().map((job) =>
+            row(job.kind, job.state, job.finished ? `${job.finished - job.started} ms` : "")))
+        : el("p", { class: "amnesic-note" }, "Nothing has been asked for yet."));
+
+    const able = el("section", {},
+      el("h2", {}, "What this build answers"),
+      el("p", { class: "amnesic-note" },
+        `${runtime.routes.length} paths are answered. A path that is not is refused by name, and listed here once it has been asked for.`),
+      capabilities ? el("table", {}, ...capabilities().map((one) => row(one.name, one.state, one.why ?? ""))) : "",
+      runtime.missing.length
+        ? el("table", {}, el("tr", {}, el("th", {}, "asked for and not in this build")),
+            ...[...new Set(runtime.missing.map((call) => `${call.method} ${call.path}`))].map((line) => row(code(line))))
+        : el("p", { class: "amnesic-note" }, "Nothing has been asked for that is not here."));
+
+    panel.replaceChildren(session, loaded, recorded, queue, able);
+  }
+
+  const ready = Promise.resolve(tab).then((made) => {
+    runtime = made;
+    status.textContent = "ready";
+    render();
+    return made;
+  });
+  ready.catch((error) => {
+    status.textContent = `the runtime did not start: ${error.message}`;
+  });
+  show(app.name);
+
+  return { ready, show, save, load, place };
+}

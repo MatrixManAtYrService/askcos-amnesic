@@ -22,7 +22,7 @@ let tab;
 
 async function boot() {
   const started = performance.now();
-  tab = await bootTab({ base: new URL("./", location.href).href });
+  tab = await bootTab({ base: new URL("./", location.href).href, eager: true });
   say(`booted in ${Math.round(performance.now() - started)} ms: ${JSON.stringify(tab.info.timings)}`);
   say(`versions ${JSON.stringify(tab.info.versions)}`);
   for (const id of ["run", "save"]) document.getElementById(id).disabled = false;

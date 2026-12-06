@@ -13,9 +13,10 @@
 // The worker says nothing until it is told to boot, because where the files
 // are is the page's to say:
 //
-//     call("boot", { base, model })  ->  { timings, versions, datasets }
+//     call("boot", { base, model })  ->  { timings, loaded }
+//     call("live")                   ->  the same, with versions and datasets
 import { serve } from "../../amnesic/rpc.mjs";
-import { assemble } from "./assemble.mjs";
+import { assembleLazily } from "./assemble.mjs";
 
 function browserIo(base) {
   const where = {
@@ -83,37 +84,48 @@ function browserIo(base) {
   };
 }
 
-let runtime = null;
+// The parts load as they are first needed (`assembleLazily`): booting brings
+// the planners and the gateway's chemistry, which is enough to show a saved
+// session; the catalogue and the model wait for something that asks them.
+let lazy = null;
 const need = () => {
-  if (!runtime) throw new Error("the runtime has not been booted");
-  return runtime;
+  if (!lazy) throw new Error("the runtime has not been booted");
+  return lazy;
 };
+const state = () => ({ timings: { ...need().timings }, loaded: need().loaded() });
 
 serve(self, {
   async boot({ base, model }) {
-    runtime = await assemble(browserIo(base), { model });
-    const { timings, versions, datasets } = runtime;
-    return { timings, versions, datasets };
+    lazy = assembleLazily(browserIo(base), { model });
+    await lazy.replay();
+    return state();
   },
+  // Load everything, and say what was loaded: the versions, and the hashes a
+  // saved session records itself as made against.
+  async live() {
+    const { versions, datasets } = await need().live();
+    return { ...state(), versions, datasets };
+  },
+  state,
   async search(planner, target, options, expandOptions) {
-    const { text, request, expansions, expansionTexts, rounds, replayMs } = await need().search(
+    const { text, request, expansions, expansionTexts, rounds, replayMs } = await (await need().live()).search(
       planner, target, options, expandOptions
     );
     return { text, request, expansions, expansionTexts, rounds, replayMs };
   },
-  replay(planner, requestText) {
-    const found = need().planners[planner];
+  async replay(planner, requestText) {
+    const found = (await need().replay()).planners[planner];
     if (!found) throw new Error(`no planner called ${planner}`);
     return found.replay(requestText);
   },
-  spent: () => need().services.spent,
+  spent: async () => (await need().live()).services.spent,
   async expand(smiles, options) {
-    const { answer, text, request, rounds } = await need().expand(smiles, options);
+    const { answer, text, request, rounds } = await (await need().live()).expand(smiles, options);
     return { answer, text, request, rounds };
   },
-  replayExpansion: (requestText) => need().modules.expand_one.expandRecorded(requestText),
-  scscores: (list) => need().gateway.scscores(list),
-  priced: (list) => need().gateway.priced(list),
-  chemistry: (op, ...args) => need().gateway.chemistry(op, ...args),
-  sources: () => need().gateway.sources(),
+  replayExpansion: async (requestText) => (await need().replay()).modules.expand_one.expandRecorded(requestText),
+  scscores: async (list) => (await need().scoring()).scscores(list),
+  priced: async (list) => (await need().catalogue()).priced(list),
+  chemistry: (op, ...args) => need().chemistry(op, ...args),
+  sources: async () => (await need().catalogue()).sources(),
 });

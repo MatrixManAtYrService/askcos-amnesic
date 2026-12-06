@@ -114,8 +114,10 @@ createServer((request, response) => {
   let size;
   const sized = (one) => {
     const stat = statSync(one);
-    if (stat.isDirectory()) throw new Error("directory");
-    return stat.size;
+    if (!stat.isDirectory()) return stat.size;
+    // A directory is its index, as on any static host.
+    file = join(one, "index.html");
+    return statSync(file).size;
   };
   try {
     try {

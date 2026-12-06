@@ -8,36 +8,99 @@
 //   store                                                   amnesic/state.mjs
 //   jobs                                                    amnesic/jobs.mjs
 //   runtime                                                 calls into the worker
-//   info                                                    timings, versions, datasets
+//   info                                                    timings and what is loaded; versions and
+//                                                           datasets once the live tier is
+//   live()                                                  load everything now
+//   refresh()                                               bring `info` up to date
+//   session                                                 save(), load(text), stale(), rows()
 //
 // `base` is the URL of the directory the build was laid out in, with a
 // trailing slash.
 import { client } from "../../amnesic/rpc.mjs";
 import { makeJobs } from "../../amnesic/jobs.mjs";
-import { makeStore } from "../../amnesic/state.mjs";
+import { loadStore, makeStore } from "../../amnesic/state.mjs";
 import { makeGateway } from "./gateway.mjs";
 
-export async function bootTab({ base, model = "bkms_metabolic", build = {} }) {
+// `eager` loads everything before returning, model included. Without it the
+// page is ready as soon as it can replay, and the rest loads when a search,
+// an expansion or a price is first asked for.
+export async function bootTab({ base, model = "bkms_metabolic", build = {}, eager = false }) {
   const worker = new Worker(new URL("web/runtime/worker.mjs", base), { type: "module" });
   const failed = new Promise((_, reject) => {
     worker.addEventListener("error", (event) => reject(new Error(`the runtime worker failed: ${event.message}`)));
   });
   const remote = client(worker);
   const info = await Promise.race([remote.call("boot", { base, model }), failed]);
+  Object.assign(info, { versions: null, datasets: null });
+
+  // What a session records itself as made against is known once the live
+  // tier is: the store is told then, before anything live is written to it.
+  const store = makeStore({ build: { ...build }, datasets: {} });
+  let loading = null;
+  const live = () =>
+    (loading ??= remote.call("live").then((told) => {
+      Object.assign(info, told);
+      Object.assign(store.datasets, told.datasets);
+      store.build.versions = told.versions;
+      return info;
+    }));
+  const afterLive = (name) => async (...args) => {
+    await live();
+    return remote.call(name, ...args);
+  };
+  const refresh = async () => Object.assign(info, await remote.call("state"));
 
   const runtime = {
-    search: (...args) => remote.call("search", ...args),
+    search: afterLive("search"),
+    expand: afterLive("expand"),
+    spent: afterLive("spent"),
     replay: (...args) => remote.call("replay", ...args),
-    spent: () => remote.call("spent"),
-    expand: (...args) => remote.call("expand", ...args),
     replayExpansion: (...args) => remote.call("replayExpansion", ...args),
+    chemistry: (...args) => remote.call("chemistry", ...args),
     scscores: (...args) => remote.call("scscores", ...args),
     priced: (...args) => remote.call("priced", ...args),
-    chemistry: (...args) => remote.call("chemistry", ...args),
     sources: () => remote.call("sources"),
   };
-  const store = makeStore({ build: { ...build, versions: info.versions }, datasets: info.datasets });
+  if (eager) await live();
   const jobs = makeJobs();
   const gateway = makeGateway({ runtime, store, jobs, model });
-  return { ...gateway, store, jobs, runtime, info, worker };
+
+  // -- the session file ---------------------------------------------------------
+  // Saving is the store as it stands. Loading reads a file's operations into
+  // the store that is already here, so a file loaded into a session that has
+  // done some work is merged with it, row by row, last writer winning; into
+  // a fresh page it is simply the file.
+  //
+  // A file says which datasets it was made against. Whether those are the
+  // ones this page holds can only be said once this page has loaded its own,
+  // and loading a file must not be what makes it fetch a model. So the
+  // answer is `null` until the live tier is in, and a list of names after.
+  const madeAgainst = [];
+  const stale = () => {
+    if (!info.datasets) return null;
+    const names = new Set();
+    for (const theirs of madeAgainst) {
+      for (const [name, one] of Object.entries(theirs)) {
+        if (info.datasets[name] && info.datasets[name].sha256 !== one.sha256) names.add(name);
+      }
+    }
+    return [...names].sort();
+  };
+  const session = {
+    save: () => store.save(),
+    // Throws `Unreadable` for a file that is not one, is of another version,
+    // or was made against a dataset schema this build does not read.
+    load(text) {
+      const { store: read } = loadStore(text, info.datasets ? { expect: { datasets: info.datasets } } : {});
+      const { ops } = JSON.parse(read.save());
+      let applied = 0;
+      for (const op of ops) applied += store.apply(op) ? 1 : 0;
+      madeAgainst.push(read.datasets);
+      return { operations: ops.length, applied, stale: stale() };
+    },
+    stale,
+    rows: () => Object.fromEntries(store.tables().map((table) => [table, store.keys(table).length])),
+  };
+
+  return { ...gateway, store, jobs, runtime, info, worker, live, refresh, session };
 }

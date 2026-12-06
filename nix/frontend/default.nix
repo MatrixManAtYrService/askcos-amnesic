@@ -59,6 +59,9 @@ let
     cp -r ${frontend}/. $out/
     chmod u+w $out
     ln -s ${runtimePage} $out/amnesic-runtime
+    # The shell: a bar over the frontend, and the amnesic view beside it.
+    mkdir $out/amnesic
+    cp ${../../web/shell/index.html} $out/amnesic/index.html
   '';
 
   serve = pkgs.writeShellApplication {
@@ -96,10 +99,43 @@ let
         --run-minutes "''${5:-60}" "''${overlay[@]}"
     '';
   };
+
+  # Save a session in one browser and load it in the next: see
+  # `drive_session.js`. Two runs, with the browser's profile thrown away
+  # between them.
+  session = pkgs.writeShellApplication {
+    name = "browser-session";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = ''
+      if [ $# -lt 2 ]; then
+        echo "usage: browser-session save <answers.json> [catalogue.parquet] [target.txt] [port] [minutes]" >&2
+        echo "       browser-session load <answers.json> <session.json> [catalogue.parquet] [port] [minutes]" >&2
+        echo "       save leaves the session beside its answers, as <answers.json>.session.json" >&2
+        exit 2
+      fi
+      overlay=()
+      case "$1" in
+        save)
+          if [ -n "''${3:-}" ]; then overlay+=(--overlay "amnesic-runtime/catalogue.parquet=$3"); fi
+          if [ -n "''${4:-}" ]; then overlay+=(--overlay "drive-target.txt=$4"); fi
+          call=__driveSave ;;
+        load)
+          overlay+=(--overlay "session.json=$3")
+          if [ -n "''${4:-}" ]; then overlay+=(--overlay "amnesic-runtime/catalogue.parquet=$4"); fi
+          call=__driveLoad ;;
+        *) echo "browser-session: save or load, not $1" >&2; exit 2 ;;
+      esac
+      exec node ${driver}/headless.mjs ${lib.getExe pkgs.chromium} ${site} \
+        "$2" "''${5:-8095}" --spa \
+        --path "/amnesic/" --inject ${./drive_session.js} \
+        --ready __shellReady --call "$call" \
+        --run-minutes "''${6:-60}" "''${overlay[@]}"
+    '';
+  };
 in
 {
   inherit frontend site serve;
   packages = { askcos-frontend = frontend; amnesic-site = site; amnesic-site-serve = serve; }
-    // lib.optionalAttrs runsBrowser { browser-site = headless; };
-  apps = { amnesic-site = serve; } // lib.optionalAttrs runsBrowser { browser-site = headless; };
+    // lib.optionalAttrs runsBrowser { browser-site = headless; browser-session = session; };
+  apps = { amnesic-site = serve; } // lib.optionalAttrs runsBrowser { browser-site = headless; browser-session = session; };
 }

@@ -32,10 +32,18 @@
   const MODEL = "bkms_metabolic";
   globalThis.amnesicDefaults.seedSettings(localStorage, MODEL);
 
-  const booted = import(new URL("web/runtime/tab.mjs", base).href).then(async ({ bootTab }) => {
-    const tab = await bootTab({ base, model: MODEL });
-    return tab;
-  });
+  // Inside the shell (`web/shell`), the runtime is the shell's: one set of
+  // modules, one queue and one store for both views, which is the reason
+  // the two views are one page. Opened by itself, this page starts its own.
+  let shell = null;
+  try {
+    if (window.parent !== window && window.parent.amnesicShell) shell = window.parent.amnesicShell;
+  } catch {
+    // A parent of another origin is not a shell of ours.
+  }
+  const booted = shell
+    ? Promise.resolve(shell.booted)
+    : import(new URL("web/runtime/tab.mjs", base).href).then(({ bootTab }) => bootTab({ base, model: MODEL }));
   booted.catch((error) => console.error("amnesic: the runtime did not start", error));
 
   const answer = async ({ method, url, body }) => {
