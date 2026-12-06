@@ -2,19 +2,29 @@
 # page it makes with the runtime behind it.
 #
 # The build is upstream's (`vite build`) with what is in this directory and
-# nothing else: no fork, no copied component. Three changes, each as small as
+# nothing else: no fork, no copied component. Four changes, each as small as
 # it could be made:
 #
 #   one-fetch.patch   the API client's two `fetch` calls go to the page's own
 #                     dispatcher when there is one
 #   worker.patch      the frontend's service worker also loads ours, which
 #                     hands the page what the browser asks `/api/` for by URL
-#   index.html        two scripts ahead of the frontend's own: the settings a
-#                     build with one template set starts from, and the boot
+#   footer.patch      the one component changed, by decision: the footer said
+#                     "Created using FastAPI", linked MIT's privacy statement
+#                     and named the git checkout vite ran in, none of which is
+#                     true of this page. It now names upstream's release and
+#                     pin, this build, the framework, and our own statement
+#   index.html        three scripts ahead of the frontend's own: what this
+#                     build is, the settings a build with one template set
+#                     starts from, and the boot
 #
 # The scripts themselves are `web/frontend/`, copied into the frontend's
 # `public/` so that its build ships and precaches them as its own files.
-{ pkgs, lib, src, runtimePage, serveScript, driver, runsBrowser }:
+{ pkgs, lib, src, runtimePage, serveScript, driver, runsBrowser
+  # What the footer names: upstream's release label and pins, and this
+  # repository's revision. Written into the site, not the frontend build, so
+  # that a new commit here does not rebuild the frontend.
+, buildInfo }:
 let
   frontend = pkgs.buildNpmPackage {
     pname = "askcos-vue";
@@ -22,7 +32,7 @@ let
     src = "${src}/askcos_vue";
     npmDepsHash = "sha256-5wwN7PUCmbOuWTJ2riniyL2uQgQws1sXmKLadBKkqII=";
 
-    patches = [ ./one-fetch.patch ./worker.patch ];
+    patches = [ ./one-fetch.patch ./worker.patch ./footer.patch ];
 
     postPatch = ''
       cp ${../../web/frontend/boot.js} public/amnesic-boot.js
@@ -43,7 +53,8 @@ let
     <link rel="stylesheet" href="/amnesic-fonts.css" />'
       substituteInPlace index.html --replace-fail \
         '<script src="/nprogress.js"></script>' \
-        '<script src="/amnesic-defaults.js"></script>
+        '<script src="/amnesic-build.js"></script>
+    <script src="/amnesic-defaults.js"></script>
     <script src="/amnesic-boot.js"></script>
     <script src="/nprogress.js"></script>'
     '';
@@ -75,6 +86,12 @@ let
     # The shell: a bar over the frontend, and the amnesic view beside it.
     mkdir $out/amnesic
     cp ${../../web/shell/index.html} $out/amnesic/index.html
+    cp ${../../web/shell/privacy.html} $out/amnesic/privacy.html
+    cp ${buildScript} $out/amnesic-build.js
+  '';
+
+  buildScript = pkgs.writeText "amnesic-build.js" ''
+    globalThis.amnesicBuild = ${builtins.toJSON buildInfo};
   '';
 
   serve = pkgs.writeShellApplication {

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy: ASKCOS, amnesic</title>
+    <style>
+      body { font: 16px/1.55 system-ui, sans-serif; max-width: 44rem; margin: 3rem auto; padding: 0 1.25rem; color: #1d2433; }
+      h1 { font-size: 1.6rem; margin-bottom: 0.25rem; }
+      h2 { font-size: 1.15rem; margin-top: 2rem; }
+      .lede { color: #4a5468; margin-top: 0; }
+      code { font-size: 0.92em; }
+      #build { color: #4a5468; font-size: 0.9rem; margin-top: 2.5rem; border-top: 1px solid #d8dce4; padding-top: 1rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Privacy statement</h1>
+    <p class="lede">For ASKCOS, amnesic: upstream ASKCOS running entirely in your browser,
+      on amnesic-app-framework.</p>
+
+    <h2>Nothing you enter is sent to a server</h2>
+    <p>This page is static files. The searches and the models they call, the
+      chemistry and the catalogue lookups all run in this tab. The molecules you
+      type, the routes found and the settings you choose are never sent anywhere.
+      This build makes no request to any ASKCOS service, including MIT's.</p>
+
+    <h2>What whoever hosts this page can still see</h2>
+    <p>A web server sees which files a browser asks for. Whoever runs the
+      server hosting this page can see what any web host can: your IP address,
+      the time, your browser, and which files were fetched. Which model and data
+      files were fetched shows which parts of the app you used and which datasets
+      you enabled, but not what you searched for.</p>
+    <p>In this build the buyables catalogue is downloaded whole, so the host
+      cannot tell which molecules were looked up in it. A later build may read
+      only the parts of a large data file that a search needs. Because those
+      files are sorted, the parts read could show roughly which entries were
+      looked up. If a build does that, this statement will say so, and there will
+      be a setting to download whole files instead.</p>
+    <p>This statement describes the software. How long a host keeps its
+      logs is up to that host.</p>
+
+    <h2>What stays on this device after you close the tab</h2>
+    <p>"Amnesic" means the work in progress is forgotten when the tab closes.
+      Some things are kept on this device:</p>
+    <ul>
+      <li><strong>ASKCOS's own browser storage.</strong> Upstream's frontend
+        saves your settings, its colour theme, your recent search history and the
+        last target you searched for in the browser's local storage. This page
+        adds one entry, a guest label in place of a login.</li>
+      <li><strong>The app's files.</strong> The service worker keeps a copy of
+        the app so that it opens without fetching everything again.</li>
+    </ul>
+    <p>None of this leaves the device. To remove it, clear this site's data in
+      your browser's settings.</p>
+
+    <h2>Keeping your work, on purpose</h2>
+    <p>You can download a session file to keep your work and load it again
+      later. It holds what you entered and what was found. It is a file on your
+      computer, and nobody else has it unless you give it to them.</p>
+
+    <h2>No third parties</h2>
+    <p>The page loads nothing from any other host: no analytics, no
+      advertising, no fonts from a font service. Links in the page, such as
+      to source code, go elsewhere only when you click them.</p>
+
+    <h2>Upstream ASKCOS</h2>
+    <p>The ASKCOS service hosted by MIT has
+      <a href="https://askcos-docs.mit.edu/guide/Privacy-&-Terms-of-Service/ASKCOS-Privacy-Statement.html">its
+      own privacy statement</a>, which applies there and not here.</p>
+
+    <p id="build">This statement describes the build named in the page's footer.</p>
+    <script src="/amnesic-build.js"></script>
+    <script>
+      const b = globalThis.amnesicBuild;
+      if (b) {
+        document.getElementById("build").textContent =
+          `This statement describes askcos-amnesic ${b.amnesicRev}, built on ASKCOS ${b.askcosVersion} ` +
+          `(askcos2_core ${String(b.upstreamRev).slice(0, 7)}).`;
+      }
+    </script>
+  </body>
+</html>

@@ -128,6 +128,21 @@ x86_64 Linux. The arm64 substitutes (a newer RDKit, `tensorflow-macos`,
 pure-Python rdchiral) were close enough to develop against and wrong enough
 that Retro\* could not run at all.
 
+**One component changed, to stop it saying false things.** The askcos view
+is meant to be upstream's own, but its footer said "Created using FastAPI
+and Vue", linked MIT's privacy statement, and showed whatever commit `vite`
+found in the checkout it built in. That commit matched neither our pin of the
+frontend nor this repository. Since 2026-12-06 the footer instead names
+ASKCOS's release label (read from the pinned gateway), the `askcos2_core` pin,
+this repository's revision (`-dirty` when uncommitted), the framework, and
+our own privacy statement. The rule this breaks is kept for everything else.
+
+**"Amnesic" is not quite true yet.** Writing the privacy statement meant
+listing what survives closing the tab. Upstream's frontend keeps search
+history, the last target and settings in `localStorage`. The page was
+forgetting its own work, but the frontend it hosts was not. The statement
+says so. Clearing or scoping that storage is a later decision.
+
 ## 4. Guesses that were wrong
 
 Worth keeping, because the post is more honest with them.

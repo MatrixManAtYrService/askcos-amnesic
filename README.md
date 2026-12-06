@@ -50,7 +50,7 @@ started · ⏸ deferred, with the reason in PLAN.md
 | MongoDB, seeded with reference data | DuckDB-WASM over static Parquet, pinned in `nix/duckdb` | external | ✅ for the buyables | [a tab reading the buyables as Parquet answers as the running service does, and the file holds what the collection holds row for row, 739,719 rows](docs/equivalence/pricer.md) — the other collections are not converted yet (775,812 documents seeded) |
 | Celery, RabbitMQ, Redis | an in-page job runner speaking the same submit-then-poll protocol | ported | ☐ | — |
 | The FastAPI gateway (`askcos2_core`) | an in-page adapter answering `/api/*` | ported | ☐ | — |
-| The Vue frontend (`askcos-vue-nginx`) | built from source with a one-line API patch | upstream's own | ☐ | — |
+| The Vue frontend (`askcos-vue-nginx`) | built from source with a one-line API patch, and a footer that names this build | upstream's own | ☐ | — |
 
 ### The near-term target: the 15 modules of `retro_minimal`
 

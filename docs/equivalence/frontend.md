@@ -16,7 +16,7 @@ answers, in a shape the frontend can read.
 
 | Upstream | Here |
 |---|---|
-| the frontend, served by nginx | the same source at the flake's pin, built by its own `vite build`, with the three changes below (`nix/frontend`) |
+| the frontend, served by nginx | the same source at the flake's pin, built by its own `vite build`, with the four changes below (`nix/frontend`) |
 | the gateway's routes around a search | `web/runtime/frontend.mjs`, on the dispatcher of [tab_search.md](tab_search.md) |
 | RDKit 2026.3.6 inside the gateway's process | the same release under Emscripten, as a third module (`nix/chem/gateway.cpp`, 2.6 MB) |
 | Keycloak and the user database | one guest; the token is a label |
@@ -24,7 +24,7 @@ answers, in a shape the frontend can read.
 
 ## What was changed in upstream's frontend
 
-Three things, and no component.
+Four things, and one component.
 
 - **`one-fetch.patch`**, five lines of `src/common/api.js`. The client's two
   `fetch` calls become `(globalThis.amnesicFetch || fetch)`. With nothing
@@ -32,8 +32,20 @@ Three things, and no component.
 - **`worker.patch`**, three lines of `vite.config.js`. The frontend already
   registers a service worker; it now also loads `amnesic-sw.js`, and does
   not answer `/api/` or the runtime's files with its offline page.
-- **Two `<script>` tags in `index.html`**, ahead of the frontend's own:
-  `amnesic-defaults.js` and `amnesic-boot.js` (`web/frontend/`).
+- **`footer.patch`**, the one component changed (`Footer.vue`), decided
+  2026-12-06 as the single exception to the askcos view being upstream's
+  own. As shipped, the footer said "Created using FastAPI and Vue", linked
+  MIT's privacy statement and named whatever git checkout `vite` ran in.
+  None of that is true of this page. It now names ASKCOS's release label
+  (`VITE_VERSION` from the pinned `askcos2_core/.env.example`), the
+  `askcos2_core` pin the components are compared against, this repository's
+  revision (`-dirty` when built from uncommitted work), the framework, and
+  this page's own privacy statement (`web/shell/privacy.html`).
+- **Three `<script>` tags in `index.html`**, ahead of the frontend's own:
+  `amnesic-build.js`, `amnesic-defaults.js` and `amnesic-boot.js`. The
+  last two are in `web/frontend/`. The first is written by the site build
+  from the flake's pins, so that a new commit here does not rebuild the
+  frontend.
 
 Why a service worker: the frontend shows every structure as an `<img>` whose
 address is `/api/draw/?smiles=...`. The browser loads those itself and no

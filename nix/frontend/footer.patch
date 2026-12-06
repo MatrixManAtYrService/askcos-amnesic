@@ -1,0 +1,50 @@
+--- a/src/layouts/default/Footer.vue	2026-12-06 10:13:24
++++ b/src/layouts/default/Footer.vue	2026-12-06 10:13:41
+@@ -6,20 +6,25 @@
+           <v-img src="@/assets/MIT.png" :width="40" inline class="rounded-pill"></v-img>
+           <v-icon icon="mdi-circle-small"></v-icon>
+           <v-btn variant="text" class="pa-0 text-body-1" prepend-icon="mdi-tag"
+-            :href="'https://gitlab.com/mlpds_mit/askcosv2/askcos-vue-nginx/-/tags/' + version" target="_blank">{{
++            :href="'https://gitlab.com/mlpds_mit/askcosv2/askcos-vue-nginx/-/tags/' + version" target="_blank">ASKCOS {{
+     version }}</v-btn>
+           <v-icon icon="mdi-circle-small"></v-icon>
+           <v-btn variant="text" class="pa-0 text-body-1" prepend-icon="mdi-source-commit"
+-            :href="'https://gitlab.com/mlpds_mit/askcosv2/askcos-vue-nginx/-/commit/' + lastCommitHash"
+-            target="_blank">{{ lastCommitHash }}</v-btn>
++            :href="'https://gitlab.com/mlpds_mit/askcosv2/askcos2_core/-/commit/' + build.upstreamRev"
++            :title="'compared against askcos2_core at ' + build.upstreamRev + ', component by component; the frontend is askcos-vue-nginx at ' + build.frontendRev"
++            target="_blank">upstream {{ short(build.upstreamRev) }}</v-btn>
+           <v-icon icon="mdi-circle-small"></v-icon>
++          <v-btn variant="text" class="pa-0 text-body-1" prepend-icon="mdi-source-commit"
++            :href="build.amnesicUrl || undefined" target="_blank">askcos-amnesic {{ build.amnesicRev }}</v-btn>
++          <v-icon icon="mdi-circle-small"></v-icon>
+           <h6 class="text-body-1">Copyright <span class="mdi mdi-copyright"></span> {{ new
+     Date().getFullYear() }}</h6>
+           <v-icon icon="mdi-circle-small"></v-icon>
+-          <h6 class="text-body-1">Created using FastAPI and Vue</h6>
++          <a class="text-decoration-none text-body-1" href="https://github.com/amnesic-app/framework"
++            target="_blank" style="color: white;">Runs in your browser on amnesic-app-framework</a>
+           <v-icon icon="mdi-circle-small"></v-icon>
+           <a class="text-decoration-none font-weight-medium d-inline-flex align-center text-body-1"
+-            href="https://askcos-docs.mit.edu/guide/Privacy-&-Terms-of-Service/ASKCOS-Privacy-Statement.html"
++            href="/amnesic/privacy.html"
+             target="_blank" style="text-decoration: underline; color: white;">Privacy Statement
+             <v-icon size="x-small">mdi mdi-open-in-new</v-icon>
+           </a>
+\ No newline at end of file
+@@ -36,8 +41,12 @@
+ 
+ const configStore = useConfigStore();
+ 
+-const lastCommitHash = import.meta.env.VITE_APP_VERSION;
+-const version = computed(() => configStore.envs.VITE_VERSION);
++// askcos_amnesic: what is running is named by the page's build, not by a
++// deployment's settings or the git checkout vite ran in. See
++// nix/frontend/default.nix, which writes /amnesic-build.js.
++const build = globalThis.amnesicBuild || {};
++const short = (rev) => (rev || "").slice(0, 7);
++const version = computed(() => configStore.envs.VITE_VERSION || build.askcosVersion);
+ const { isDark } = useTheme()
+ 
+ const footerClass = computed(() => {
+\ No newline at end of file

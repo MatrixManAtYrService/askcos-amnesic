@@ -90,7 +90,13 @@ Decisions:
 The page shows one of two views at a time, switched by a thin bar at the top.
 
 - **The askcos view** is upstream's own frontend, as close to an exact clone
-  as the one-line API patch allows. Nothing this project adds appears in it.
+  as the one-line API patch allows. Nothing this project adds appears in it,
+  with one exception, decided 2026-12-06: the footer. As shipped it claimed
+  FastAPI, MIT's privacy statement and an unrelated commit, so it now names
+  what is actually running instead (see
+  [docs/equivalence/frontend.md](docs/equivalence/frontend.md)). The
+  exception is for correcting false statements, and is not a precedent for
+  adding features to this view.
 - **The amnesic view** is this project's control surface: session files, the
   cache, debug recording, and which datasets are enabled.
 
@@ -1450,6 +1456,22 @@ learned on the way, in the order it was learned, for the write-up.)
   scores by 1e-4 changed MCTS's routes at 2 of 120 budgets and its order at
   13, against none on the tables. The ports' measured error is 2.4e-5 on a
   model score.
+
+**After the six stages** (ordered 2026-12-06). What the stages left open is
+folded into the step it belongs with, so nothing is carried as a loose end.
+
+| | Step | Carries with it |
+|---|---|---|
+| A | **The frontend's routes against upstream's gateway.** Stage 4's routes were written from upstream's code; ask upstream's gateway and the port the same things and compare, route by route | whether the fermenter's upstream has the historian seeded, and what upstream answers for precedents there |
+| B | **A second template set, `pistachio`**, by the pipeline `bkms_metabolic` went through | Retro\* in a tab on the fermenter (it has only run in a laptop's browser); the Retro\* raises upstream gave on 55 crossing searches |
+| C | **The rest of the amnesic view (6b)**: clear by part, the debug recording, the dataset switch, the planner's starting settings as a control | the session file's size (14 MB for one search over the real catalogue: compress it or slim the row); a merge into a page with work of its own, and a stale file, each run in a browser on the fermenter; the capabilities list made from upstream's modules and not by hand |
+| D | **Fidelity of what is shown**: the historian's counts as Parquet, drawing ported properly | the frontend opened without the shell, at `/`, drawing nothing on a first visit: fix it there or send `/` to the shell |
+| E | **Conference packaging (phase 7)** | a person, a second laptop and the cable out (the user's check); compression and a real web server; pages of the frontend beyond the planner asking another host for something; a returning visitor after a new build |
+| F | **The rest of parity (phase 8)**, then **the split (phase 9)** | |
+
+Belonging to the harness and not to a step: the signs `run_fetching` takes
+for a failed fetch are a guess and get corrected as they are met; stage 1's
+page still reports run 61 and wants one re-run.
 
 Not in the first build: the dataset terms switch, the OPFS cache, Retro\*'s
 value network, the pathway ranker, clustering, hosting the model anywhere but

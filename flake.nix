@@ -31,6 +31,22 @@
             config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [ "mongodb-ce" ];
           };
 
+          # Named in the frontend's footer. The release label is upstream's own,
+          # read from the pinned gateway rather than written here twice.
+          buildInfo = {
+            askcosVersion =
+              let line = lib.findFirst (lib.hasPrefix "VITE_VERSION=") null
+                (lib.splitString "\n" (builtins.readFile "${inputs.askcos2-core}/.env.example"));
+              in if line == null then "unknown"
+                 else lib.removeSuffix "\"" (lib.removePrefix "VITE_VERSION=\"" line);
+            upstreamRev = inputs.askcos2-core.rev;
+            frontendRev = inputs.askcos-vue-nginx.rev;
+            # A build from uncommitted work says so, rather than passing for
+            # the commit beneath it.
+            amnesicRev = inputs.self.shortRev or inputs.self.dirtyShortRev or "unknown";
+            amnesicUrl = null;
+          };
+
           upstream = import ./nix/upstream { inherit pkgs lib inputs; };
           weights = import ./nix/weights { inherit pkgs inputs; };
           chem = import ./nix/chem { inherit pkgs lib; rdchiralSrc = inputs.rdchiral-cpp; };
@@ -86,6 +102,7 @@
           frontend = import ./nix/frontend {
             inherit pkgs lib;
             src = inputs.askcos-vue-nginx;
+            inherit buildInfo;
             runtimePage = browser.page;
             serveScript = ./nix/browser/serve.mjs;
             inherit (browser) driver runsBrowser;
