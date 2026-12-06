@@ -27,9 +27,24 @@ const booted = bootTab({ base, model: MODEL });
 // it as its page starts.
 window.amnesicShell = { booted, base };
 const start = location.hash.length > 1 ? location.hash.slice(1) : "/";
+
+// The frontend draws every structure through its service worker
+// (`web/frontend/sw.js`), and registers that worker only once its own page
+// has loaded: on a first visit the first structures are asked for with
+// nobody to answer. A frame made after the worker is active is controlled
+// from its first request, so the worker is registered here, as the frontend
+// would, and the frame waits for it. Not for ever: a browser that refuses
+// the worker still gets the frontend, without drawings.
+const worker =
+  "serviceWorker" in navigator
+    ? Promise.race([
+        navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(() => navigator.serviceWorker.ready),
+        new Promise((resolve) => setTimeout(resolve, 60_000)),
+      ])
+    : null;
 const shell = startShell({
   root: document.body,
-  app: { name: "askcos", src: start.startsWith("/") ? start : "/" },
+  app: { name: "askcos", src: start.startsWith("/") ? start : "/", before: worker },
   tab: booted,
   capabilities,
 });

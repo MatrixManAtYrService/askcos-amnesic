@@ -10,8 +10,9 @@
 //   startShell({ root, app, tab, capabilities })
 //
 //   root          an element to build in
-//   app           { name, src }: the application's name on the bar and where
-//                 its page is
+//   app           { name, src, before }: the application's name on the bar,
+//                 where its page is, and optionally a promise its page must
+//                 not be loaded ahead of. Settled either way, the page loads.
 //   tab           a promise for the runtime: `{ session, info, refresh, jobs,
 //                 routes, missing, calls }`
 //   capabilities  optional, `() => [{ name, state, why }]`
@@ -57,7 +58,12 @@ export const STYLE = `
 `;
 
 export function startShell({ root, app, tab, capabilities = null }) {
-  const frame = el("iframe", { class: "amnesic-view", title: app.name, src: app.src });
+  const frame = el("iframe", { class: "amnesic-view", title: app.name });
+  Promise.resolve(app.before)
+    .catch(() => {})
+    .then(() => {
+      frame.src = app.src;
+    });
   const panel = el("div", { class: "amnesic-view amnesic-panel", hidden: "" });
   const status = el("span", { class: "amnesic-status" }, "starting");
   const views = { [app.name]: frame, amnesic: panel };
@@ -90,7 +96,7 @@ export function startShell({ root, app, tab, capabilities = null }) {
   };
   setInterval(() => {
     const at = place();
-    if (at && at !== "about:blank" && `#${at}` !== location.hash) history.replaceState(null, "", `#${at}`);
+    if (at?.startsWith("/") && `#${at}` !== location.hash) history.replaceState(null, "", `#${at}`);
   }, 500);
 
   // -- the amnesic view -------------------------------------------------------------
