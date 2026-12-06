@@ -154,6 +154,7 @@
           live-expand-run = liveRun.expand;
           live-search-run = liveRun.search;
           live-world-run = liveRun.world;
+          live-gateway-ask = liveRun.ask;
           live-expand-smoke = liveRun.check;
           live-gateway-check = liveRun.gatewayCheck;
           state-replay = liveRun.replay;

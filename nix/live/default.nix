@@ -20,6 +20,7 @@ let
     cp ${./load.mjs} $out/nix/live/load.mjs
     cp ${./expand.mjs} $out/nix/live/expand.mjs
     cp ${./search.mjs} $out/nix/live/search.mjs
+    cp ${./ask.mjs} $out/nix/live/ask.mjs
     cp ${./world.mjs} $out/nix/live/world.mjs
     cp ${./check.mjs} $out/nix/live/check.mjs
     cp ${./gateway_check.mjs} $out/nix/live/gateway_check.mjs
@@ -60,6 +61,16 @@ let
     fi
     export HOME=${duckdb.home}
     exec ${lib.getExe pkgs.nodejs} ${runner}/nix/live/search.mjs ${dirs} "$@"
+  '';
+
+  ask = pkgs.writeShellScriptBin "live-gateway-ask" ''
+    if [ $# -lt 3 ]; then
+      echo "usage: live-gateway-ask <catalogue.parquet> <steps.jsonl> <out.jsonl> [model]" >&2
+      echo "       a step is {name, method, url, body} or {name, standardize: file}" >&2
+      exit 2
+    fi
+    export HOME=${duckdb.home}
+    exec ${lib.getExe pkgs.nodejs} ${runner}/nix/live/ask.mjs ${dirs} "$@"
   '';
 
   world = pkgs.writeShellScriptBin "live-world-run" ''
@@ -104,5 +115,5 @@ let
   '';
 in
 {
-  inherit expand search world check runner replay gatewayCheck dirs;
+  inherit expand search world ask check runner replay gatewayCheck dirs;
 }
