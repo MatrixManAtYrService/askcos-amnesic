@@ -1,0 +1,109 @@
+// The runtime, in a worker.
+//
+// Everything that computes lives here: both chemistry modules, the template
+// model under ONNX Runtime Web, the filter, the scorer, the planners and
+// DuckDB (which starts a worker of its own). The page keeps the dispatcher,
+// the job queue and the state, and reaches this through `amnesic/rpc.mjs`, so
+// a search that takes minutes never blocks a frame.
+//
+// It is `web/runtime/assemble.mjs` with a browser's `io`: every byte is
+// fetched from the host that served the page, under the layout `nix/browser`
+// writes.
+//
+// The worker says nothing until it is told to boot, because where the files
+// are is the page's to say:
+//
+//     call("boot", { base, model })  ->  { timings, versions, datasets }
+import { serve } from "../../amnesic/rpc.mjs";
+import { assemble } from "./assemble.mjs";
+
+function browserIo(base) {
+  const where = {
+    chem: "chem/",
+    plannerChem: "planner-chem/",
+    module: "module/",
+    model: "model/",
+    filter: "filter/",
+    scorer: "scorer/",
+    ort: "ort/",
+    pricer: "pricer/",
+  };
+  const url = (kind, rel) => {
+    if (!where[kind]) throw new Error(`no directory for ${kind}`);
+    return new URL(where[kind] + rel, base).href;
+  };
+  const fetched = async (kind, rel) => {
+    const response = await fetch(url(kind, rel));
+    if (!response.ok) throw new Error(`${url(kind, rel)}: ${response.status}`);
+    return response;
+  };
+  return {
+    module: (kind, rel) => import(url(kind, rel)),
+    bytes: async (kind, rel) => new Uint8Array(await (await fetched(kind, rel)).arrayBuffer()),
+    text: async (kind, rel) => (await fetched(kind, rel)).text(),
+    ortWasmPaths: new URL("ort/", base).href,
+    async openCatalogue({ CATALOGUE, openParquet }) {
+      const duckdb = await import(new URL("duckdb/duckdb.mjs", base).href);
+      // The engine's URL is absolute because its worker fetches it, and a
+      // relative one would be resolved against the worker's own script.
+      const engine = new Worker(new URL("duckdb/duckdb-worker.js", base));
+      const db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), engine);
+      await db.instantiate(new URL("duckdb/duckdb.wasm", base).href);
+      const conn = await db.connect();
+      const query = async (sql) => {
+        const rows = [];
+        for (const row of await conn.query(sql)) {
+          rows.push({
+            smiles: String(row.smiles),
+            ppg: Number(row.ppg),
+            source: row.source === null || row.source === undefined ? null : String(row.source),
+          });
+        }
+        return rows;
+      };
+      // The extension comes from this host, pinned as it is under node.
+      await openParquet(query, new URL("duckdb-extensions", base).href);
+      const response = await fetch(new URL("catalogue.parquet", base));
+      if (!response.ok) throw new Error(`catalogue.parquet: ${response.status}`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      // `registerFileBuffer` hands the buffer to the engine's worker, so the
+      // hash is taken from a copy that stays here.
+      const kept = bytes.slice();
+      await db.registerFileBuffer(CATALOGUE, bytes);
+      return {
+        query,
+        bytes: kept,
+        close() {
+          conn.close();
+          engine.terminate();
+        },
+      };
+    },
+  };
+}
+
+let runtime = null;
+const need = () => {
+  if (!runtime) throw new Error("the runtime has not been booted");
+  return runtime;
+};
+
+serve(self, {
+  async boot({ base, model }) {
+    runtime = await assemble(browserIo(base), { model });
+    const { timings, versions, datasets } = runtime;
+    return { timings, versions, datasets };
+  },
+  async search(planner, target, options, expandOptions) {
+    const { text, request, expansions, expansionTexts, rounds, replayMs } = await need().search(
+      planner, target, options, expandOptions
+    );
+    return { text, request, expansions, expansionTexts, rounds, replayMs };
+  },
+  replay(planner, requestText) {
+    const found = need().planners[planner];
+    if (!found) throw new Error(`no planner called ${planner}`);
+    return found.replay(requestText);
+  },
+  spent: () => need().services.spent,
+});

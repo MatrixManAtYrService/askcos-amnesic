@@ -53,7 +53,31 @@ let
     cp ${ort}/dist/ort-wasm-simd-threaded.mjs \
        ${ort}/dist/ort-wasm-simd-threaded.wasm $out/ort/
 
+    # The runtime page: every ported piece, the page's half of the runtime and
+    # the worker's, laid out as `web/runtime/worker.mjs` fetches them. The
+    # sources keep their place in the repository, as they do under node,
+    # because they import each other by relative path.
+    cp ${./runtime.html} $out/runtime.html
+    cp ${./runtime.mjs} $out/runtime.mjs
+    cp ${./runtime-cases.jsonl} $out/runtime-cases.jsonl
+    cp -r ${../../web} $out/web
+    cp -r ${../../amnesic} $out/amnesic
+    mkdir -p $out/planner-chem $out/filter $out/scorer $out/pricer
+    cp ${chem.planner}/chem.mjs ${chem.planner}/chem.wasm $out/planner-chem/
+    for module in expand_one fast_filter scscore mcts retro_star; do
+      cp -r ${modulesWasm}/$module $out/module/
+    done
+    cp ${weights.fastFilter.weights}/meta.json ${weights.fastFilter.weights}/weights.bin $out/filter/
+    cp ${weights.scscore.weights}/meta.json ${weights.scscore.weights}/weights.bin $out/scorer/
+    cp ${pricerFiles}/catalogue.mjs $out/pricer/catalogue.mjs
+
     chmod -R u+w $out
+    du -shc $out/chem $out/planner-chem $out/module $out/model $out/filter $out/scorer \
+            $out/ort $out/duckdb $out/duckdb-extensions $out/catalogue.parquet \
+            $out/web $out/amnesic | tail -1 | cut -f1 > $out/.runtime-size
+    for part in chem planner-chem module model filter scorer ort duckdb duckdb-extensions; do
+      echo "$part $(du -sk $out/$part | cut -f1)"
+    done > $out/.runtime-parts
     # Everything the host serves, before compression. Not what one visitor
     # downloads: the two pages share no assets, so the retro page costs the
     # model and ORT and the pricer page costs the engine, the extension and the
@@ -124,6 +148,29 @@ let
     '';
   };
 
+  # A search in a tab, through the dispatcher and the queue, and the state
+  # file it leaves. `<answers.json>.state.json` is written beside the answers,
+  # for `state-replay` to hold to the same digest.
+  headlessRuntime = pkgs.writeShellApplication {
+    name = "browser-runtime";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = ''
+      if [ $# -lt 1 ]; then
+        echo "usage: browser-runtime <answers.json> [catalogue.parquet] [cases.jsonl] [port] [minutes]" >&2
+        echo "       with no catalogue or cases, the page's own fixtures answer" >&2
+        exit 2
+      fi
+      overlay=()
+      if [ -n "''${2:-}" ]; then overlay+=(--overlay "catalogue.parquet=$2"); fi
+      if [ -n "''${3:-}" ]; then overlay+=(--overlay "runtime-cases.jsonl=$3"); fi
+      echo "runtime page: $(cat ${page}/.runtime-size)" >&2
+      exec node ${driver}/headless.mjs ${lib.getExe pkgs.chromium} ${page} \
+        "$1" "''${4:-8097}" \
+        --path /runtime.html --ready __runtimeReady --call __runSearches \
+        --run-minutes "''${5:-600}" "''${overlay[@]}"
+    '';
+  };
+
   # Deliberately not a `nix` check. A build sandbox would have to run chromium
   # with its own sandbox disabled and a writable HOME, and a check that needs
   # those is a worse witness to "a browser and a static host are enough" than
@@ -170,6 +217,7 @@ in
   } // lib.optionalAttrs runsBrowser {
     browser-headless = headless;
     browser-pricer = headlessPricer;
+    browser-runtime = headlessRuntime;
   };
   apps = {
     browser-page = serve;
@@ -178,5 +226,6 @@ in
   } // lib.optionalAttrs runsBrowser {
     browser-headless = headless;
     browser-pricer = headlessPricer;
+    browser-runtime = headlessRuntime;
   };
 }

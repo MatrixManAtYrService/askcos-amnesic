@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>askcos in a tab: the runtime</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+  pre { background: #f4f4f4; padding: 1rem; overflow: auto; max-height: 24rem; }
+  button { font: inherit; margin-right: .5rem; }
+</style>
+</head>
+<body>
+<h1>The runtime, in a tab</h1>
+<p>Every <code>/api/</code> call below is answered in this page: the request goes to a dispatcher,
+a search becomes a job, and the job runs in a worker. Nothing is asked of the host but static files.</p>
+<p><button id="run" disabled>search the cases</button><button id="save" disabled>save the state file</button></p>
+<pre id="log"></pre>
+<pre id="results"></pre>
+<script type="module" src="./runtime.mjs"></script>
+</body>
+</html>

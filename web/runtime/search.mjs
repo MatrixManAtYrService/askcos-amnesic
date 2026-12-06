@@ -44,6 +44,9 @@ export async function searchLive({ planner, expandOne, services }, target, optio
   }
 
   const expansions = {};
+  // The crate's own text for each, which is what a replay of that expansion's
+  // recording has to give back.
+  const expansionTexts = {};
   let replayMs = 0;
 
   async function fill(recording, missing) {
@@ -92,6 +95,7 @@ export async function searchLive({ planner, expandOne, services }, target, optio
       } else if (what === "expand_one") {
         const expanded = await expandLive(expandOne, services, key, expandOptions);
         expansions[key] = expanded.request;
+        expansionTexts[key] = expanded.text;
         // A refusal is upstream's `status: FAIL`, which `ExpandOneAPI` turns
         // into `None` and the planner into a chemical with no precursors.
         recording.expansions[key] = upstreamResults(expanded) ?? [];
@@ -116,5 +120,5 @@ export async function searchLive({ planner, expandOne, services }, target, optio
     fill,
     limit: 100000,
   });
-  return { ...value, request: { target, options, recording }, expansions, rounds, replayMs };
+  return { ...value, request: { target, options, recording }, expansions, expansionTexts, rounds, replayMs };
 }

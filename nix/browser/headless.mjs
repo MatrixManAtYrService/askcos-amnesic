@@ -2,6 +2,7 @@
 //
 // usage: node headless.mjs <chromium> <page dir> [out.json] [port] \
 //          [--path /index.html] [--ready __ready] [--call __runCorpus] \
+//          [--run-minutes 30] \
 //          [--overlay served/name=file ...]
 //
 // The four options exist because the page is not one page: the retro step and
@@ -28,7 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const argv = process.argv.slice(2);
-const options = { path: "/", ready: "__ready", call: "__runCorpus", overlay: [] };
+const options = { path: "/", ready: "__ready", call: "__runCorpus", "run-minutes": "30", overlay: [] };
 const positional = [];
 for (let at = 0; at < argv.length; at += 1) {
   const name = argv[at].startsWith("--") ? argv[at].slice(2) : null;
@@ -57,7 +58,8 @@ const port = Number(portArg ?? 8099);
 // is ready, so booting is tens of seconds even locally; the corpus is 76
 // molecules at roughly 120 ms each. These are ceilings, not expectations.
 const BOOT_TIMEOUT_MS = 10 * 60 * 1000;
-const RUN_TIMEOUT_MS = 30 * 60 * 1000;
+// The retro corpus is a minute; a dozen searches in a tab are an hour or two.
+const RUN_TIMEOUT_MS = Number(options["run-minutes"]) * 60 * 1000;
 
 const log = (message) => console.error(`headless: ${message}`);
 

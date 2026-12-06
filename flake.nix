@@ -130,6 +130,8 @@
           live-search-run = liveRun.search;
           live-world-run = liveRun.world;
           live-expand-smoke = liveRun.check;
+          live-gateway-check = liveRun.gatewayCheck;
+          state-replay = liveRun.replay;
         } // browser.packages);
 
       apps = forAllSystems ({ system, harness, browser, ... }:
@@ -159,6 +161,10 @@
           # The expansion with nothing recorded: the port's own chemistry,
           # models and catalogue, and its recording replayed back.
           live-expand-smoke = liveRun.check;
+          # The page's half of the runtime: the queue, the dispatcher, the
+          # state file and the gateway, and a saved file replayed with the
+          # crates alone.
+          live-gateway-check = liveRun.gatewayCheck;
           # And for the tree search's, over the same table the comparison runs
           # on: the first case's expected answer is the tree upstream itself
           # produced from it in run 36.

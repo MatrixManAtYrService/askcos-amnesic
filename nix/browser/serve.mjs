@@ -72,6 +72,21 @@ createServer((request, response) => {
     return;
   }
 
+  // A second door, for something too large to hand back through the driver:
+  // `/keep/<name>` is written beside the digest, as `<digest path>.<name>`.
+  const kept = /^\/keep\/([A-Za-z0-9._-]+)$/.exec(url.pathname);
+  if (request.method === "POST" && kept) {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      const where = `${digestPath}.${kept[1]}`;
+      writeFileSync(where, Buffer.concat(chunks));
+      console.log(`wrote ${where}`);
+      response.writeHead(200, { "content-type": "text/plain" }).end(where);
+    });
+    return;
+  }
+
   const path = url.pathname === "/" ? "/index.html" : url.pathname;
   const laid = overlay.get(normalize(decodeURIComponent(path)));
   // Keep the request inside the served directory.

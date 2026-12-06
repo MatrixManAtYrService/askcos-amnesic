@@ -14,15 +14,16 @@ let
   # `web/runtime/expand.mjs` imports `amnesic/replay.mjs` by relative path and
   # will do the same when a bundler reads it.
   runner = pkgs.runCommand "live-runner" { } ''
-    mkdir -p $out/web/runtime $out/amnesic $out/nix/live
-    cp ${../../web/runtime/expand.mjs} $out/web/runtime/expand.mjs
-    cp ${../../web/runtime/search.mjs} $out/web/runtime/search.mjs
-    cp ${../../amnesic/replay.mjs} $out/amnesic/replay.mjs
+    mkdir -p $out/nix/live
+    cp -r ${../../web} $out/web
+    cp -r ${../../amnesic} $out/amnesic
     cp ${./load.mjs} $out/nix/live/load.mjs
     cp ${./expand.mjs} $out/nix/live/expand.mjs
     cp ${./search.mjs} $out/nix/live/search.mjs
     cp ${./world.mjs} $out/nix/live/world.mjs
     cp ${./check.mjs} $out/nix/live/check.mjs
+    cp ${./gateway_check.mjs} $out/nix/live/gateway_check.mjs
+    cp ${./replay.mjs} $out/nix/live/replay.mjs
   '';
 
   dirs = pkgs.writeText "live-dirs.json" (builtins.toJSON {
@@ -80,7 +81,26 @@ let
     export HOME=${duckdb.home}
     node ${runner}/nix/live/check.mjs ${dirs} ${pricerFixture}/catalogue.parquet | tee $out
   '';
+
+  # A saved session, replayed with the ported crates and nothing else.
+  replay = pkgs.writeShellScriptBin "state-replay" ''
+    if [ $# -lt 1 ]; then
+      echo "usage: state-replay <state.json> [out.json] [answers.jsonl]" >&2
+      exit 2
+    fi
+    exec ${lib.getExe pkgs.nodejs} ${runner}/nix/live/replay.mjs ${dirs} "$@"
+  '';
+
+  # The page's half under node: the queue, the dispatcher, the state file and
+  # the gateway, with the runtime behind a message port as it is in a tab.
+  gatewayCheck = pkgs.runCommand "live-gateway-check"
+    {
+      nativeBuildInputs = [ pkgs.nodejs ];
+    } ''
+    export HOME=${duckdb.home}
+    node ${runner}/nix/live/gateway_check.mjs ${dirs} ${pricerFixture}/catalogue.parquet | tee $out
+  '';
 in
 {
-  inherit expand search world check runner;
+  inherit expand search world check runner replay gatewayCheck dirs;
 }
