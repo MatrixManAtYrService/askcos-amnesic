@@ -574,6 +574,39 @@ decides who can use it: a laptop with 16 GB can, a phone cannot. Where the
 5 GB goes (the fetched bytes, ORT's copy, the parsed graph, 219,536
 compiled templates) is not measured.
 
+### Where pistachio's memory goes (measured 2026-12-06, a laptop)
+
+Under node, resident memory after each loading step, garbage collected
+before each reading:
+
+| step | `bkms_metabolic` | `pistachio` |
+|---|---|---|
+| the ONNX file read | +165 MB | +909 MB |
+| session created, file dropped | about 420 MB kept | 1.3 to 1.9 GB kept (three runs; 2.2 to 2.9 GB resident with everything before it) |
+| template set built | +29 MB (27 MB of WASM memory, 3 MB of text) | +734 MB (735 MB of WASM memory, 94 MB of text) |
+
+- **The model is one layer.** `Gemm, Relu, Gemm`; the output layer is
+  219,536 by 1,024 floats, 899 MB of the 908 MB file.
+- **ONNX Runtime Web keeps about twice the weights or more.** The same with
+  graph optimisation off (2.06 GB resident against 2.25 GB), and with the
+  weights in a separate file passed as `externalData` (1.94 GB). So it is
+  not the optimiser and not the protobuf copy alone.
+- **The compiled templates are ours**: 3.3 KB a template, eight times
+  their text, all 219,536 compiled up front though a question applies at
+  most 1,000.
+- **The tab is larger than node by about 1.8 GB**: pistachio alone, no
+  other set loaded, 4.87 GB in the runtime worker and unchanged after 30 s,
+  against about 3.1 GB resident under node. Not explained. A browser counts
+  a WASM memory at the size it has grown to, and node's resident figure
+  counts only pages touched, which is the first thing to check.
+
+What each lever would buy, none tried: compiling a template when it is
+first applied, about 0.6 GB, no answer changed; 16-bit weights, half the
+download and an unknown share of the memory, every score moved; 8-bit
+weights for the output layer, a quarter of both, scores moved by more. The
+user's view (2026-12-06): pistachio's cost "may be a necessary evil", and
+the page needs a guard so that a phone does not load it by accident.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for
