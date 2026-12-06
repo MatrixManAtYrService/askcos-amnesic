@@ -660,6 +660,20 @@ The stage names carry the commit and the seed and not the budget. Run 71
 again, because none of this experiment's stages is declared
 `checkpoint=True`. If one ever is, the budget has to go into its name first.
 
+## Upstream's frontend in a tab
+
+`experiments/tree_builder_in_tab.py` drives the site (`nix run .#browser-site`:
+upstream's frontend with the runtime behind it) in headless chromium as a
+person would: a target typed in, One Step, Build Tree, the result opened in
+the Tree Explorer. `nix/frontend/drive.js` is injected by the driver and is
+not part of what is served. Four claims: One Step draws precursors; the Tree
+Explorer shows the trees the saved result holds; an unported path is a 501
+that names itself; the page's state file replays to its digest. `--param
+target=<smiles>` picks the molecule.
+
+Run 74 confirmed all four. `docs/equivalence/frontend.md` has what each
+route answers and where that is less than upstream's.
+
 ## Iterating without paying for everything again
 
 A stage is named by the commit it ran at, so a commit that only changes how

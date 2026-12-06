@@ -192,6 +192,20 @@ computes its logits with ONNX Runtime Web, node takes them from the file
 onnxruntime-python wrote. So the comparison is of the two inference backends
 over the same graph, and nothing else. All 76 molecules give the same answer.
 
+### Upstream's frontend, with no server
+
+```
+nix run .#amnesic-site              # http://127.0.0.1:8096/, over the fixture catalogue
+nix run .#amnesic-site -- 8096 buyables-slim.parquet
+```
+
+Upstream's own frontend, built from its source at the flake's pin with its
+API client's `fetch` pointed at the page. The planner's One Step and Build
+Tree work, results are listed and open in the Tree Explorer, and anything
+this build does not answer says "not in this build". A reload forgets
+everything: saving and loading come next.
+[What each route answers](docs/equivalence/frontend.md).
+
 ### A search in the tab
 
 ```

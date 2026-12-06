@@ -2,7 +2,7 @@
 
 **Headline: upstream's own frontend, built from its source with its API
 client's `fetch` pointed at the page, ran a one-step expansion and a tree
-search in headless Chromium with no server behind it: @@HEADLINE@@. Nothing
+search in headless Chromium with no server behind it: 58 precursor sets drawn from One Step, and a 30-iteration search whose 200 trees the Tree Explorer showed, replaying from the saved state file to the same digest. Nothing
 here was compared with upstream's gateway answer for answer, and the page
 says where a route answers less than upstream's does.**
 
@@ -96,7 +96,28 @@ Three things about upstream were found while writing these, and are kept:
 
 ## The claims
 
-@@CLAIMS@@
+Run 74, x86_64, headless Chromium 158, the real buyables catalogue,
+`bkms_metabolic`, target `CCOC(=O)CC(C)=O`, the seeded settings (1,000
+templates, 30 iterations), commit `d540d14` and the driver of the commit
+after it. The driver (`nix/frontend/drive.js`) reaches the frontend through
+what is on the screen: upstream's own `data-cy` handles and its router.
+
+| | What it says | Result |
+|---|---|---|
+| One Step expands the target | the planner's button gets a list of precursors and draws them | ✅ 58 precursor sets, 7 structures drawn |
+| the Tree Builder gets its search | the job finishes, the saved result is complete, and the Tree Explorer shows the trees the result holds, with structures | ✅ "Discovered 200 trees after exploring 2915 total chemicals and 3210 total reactions"; 4 structures drawn |
+| what is not here says so | a path this build does not answer reaches the frontend's client as a 501 naming it | ✅ `not in this build: POST /api/forward/controller/call-async` |
+| what was shown is what was saved | the page's state file replays, crates only, to the page's digest | ✅ 1 search and 30 expansions, digest `8dcac01e7bde` |
+
+Run 73, the same at the commit before, refuted the second claim: the driver
+looked for the Tree Explorer's structures for three seconds after its text
+appeared, and on the VM they had not been asked for yet. The driver now
+waits for the first. Everything else in run 73 was as in run 74, the digest
+included.
+
+On a laptop in Chrome itself, over the six-row fixture catalogue and ethyl
+acetate: 32 precursor sets from One Step, 32 trees from the Tree Builder,
+the same 501, and a state file that replays to the page's digest.
 
 ## The bound
 
@@ -107,7 +128,22 @@ frontend show its page or does not.
 
 ## What it cost
 
-@@COST@@
+On the fermenter's VM (run 74), which is about 14 times slower per expansion
+than an arm64 laptop:
+
+- **One Step:** 7.1 s from the button to a finished expansion, at 1,000
+  templates.
+- **Build Tree:** 416 s from the button to a finished job, 30 iterations at
+  1,000 templates. The frontend polled the task 413 times meanwhile.
+- **Boot:** 15.4 s: DuckDB 7.0 s, the ONNX session 4.2 s, fetching the model
+  2.8 s, the three chemistry modules 0.9 s between them.
+- **The state file:** 7.1 MB for the one search. Replayed with the crates
+  alone in 6.9 s.
+
+On the laptop, over the fixture: One Step 0.4 s, Build Tree 14 s, a 3.5 MB
+state file replayed in 0.26 s.
+
+The site is upstream's frontend, 38 MB, beside the runtime's files.
 
 ## Why the check can fail
 

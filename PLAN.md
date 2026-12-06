@@ -1405,6 +1405,20 @@ learned on the way, in the order it was learned, for the write-up.)
   or a slimmer row; and the second RDKit is 2.0 MB beside the first's
   1.4 MB, of a 273 MB page that is 160 MB model. Retro\* ran in the tab on a
   laptop and was not in the fermenter run.
+- **Stage 4: done; the fit is checked and agreement with upstream's gateway
+  is not** (`docs/equivalence/frontend.md`, run 74). Upstream's frontend,
+  built from source with five lines of its API client and three of its
+  build config changed, ran One Step and a Tree Builder search in headless
+  Chromium on the fermenter with nothing behind it: 58 precursor sets drawn,
+  200 trees shown, an unported path answered 501 by name, and the saved
+  state replaying to the page's digest. It needed more than the plan listed:
+  the Tree Builder goes through a controller and a saved result and never
+  calls the route stages 2 and 3 measured, and One Step looks up history,
+  price and SCScore first. The routes written for it are compared with
+  upstream's code and not with upstream's answers. Two things differ from
+  the plan as written: the runtime boots inside the frontend's document, not
+  in a shell around an iframe (stage 5 moves it), and a page reload forgets
+  every result until stage 5's save and load.
 - **The loop is not free.** "Expected negligible" above was wrong. Rerunning
   the search from the start after every expansion is about a third of the
   time at 100 iterations and grows with the square of the budget. It also

@@ -379,6 +379,17 @@ number. `docs/equivalence/frontend.md` is the page.
   frontend's own document. The plan has it in a shell with the frontend in
   an iframe; that is stage 5.
 
+On the fermenter (run 74, headless Chromium, real catalogue,
+`CCOC(=O)CC(C)=O`): One Step 7.1 s and 58 precursor sets; Build Tree 416 s
+and 200 trees shown; the state file 7.1 MB, replayed in 6.9 s to the page's
+digest. The same digest came out of run 73, so two runs of the UI gave the
+same answer.
+
+- **The first fermenter run refuted a claim, and the claim was wrong, not
+  the page.** The driver gave the Tree Explorer three seconds to ask for
+  its structures. On the laptop that was plenty; on a VM 14 times slower
+  with 200 trees it was not. A check tuned on a fast machine.
+
 Candidates for upstream, not filed:
 
 - `result_id: str = str(uuid.uuid4())` as a field default in four input
