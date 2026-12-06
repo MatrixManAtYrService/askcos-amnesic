@@ -96,8 +96,18 @@ export async function bootTab({ base, models = null, build = {}, eager = false }
         allowed: !heavy(one) || allowed.has(one.name),
         loaded: Boolean(info.datasets?.[one.name]),
       })),
-    allow(name) {
-      if (!info.models.includes(name)) throw new Error(`no template set ${name}`);
+    // Allowing a heavy set first asks the browser for blocks of the size it
+    // will need (the worker's `probe`), so that a browser which cannot hold
+    // it says so before a gigabyte is fetched. The model file arrives as one
+    // buffer, and ONNX Runtime was measured to keep about twice the file in
+    // its one WASM memory; its peak was not measured.
+    async allow(name) {
+      const one = info.sets.find((set) => set.name === name);
+      if (!one) throw new Error(`no template set ${name}`);
+      if (heavy(one) && one.download) {
+        const refused = await remote.call("probe", { wasm: 2 * one.download, buffer: one.download });
+        if (refused) throw new Error(`this browser cannot hold the template set ${name}: it refused ${refused}`);
+      }
       allowed.add(name);
     },
   };

@@ -16,7 +16,8 @@
 //   tab           a promise for the runtime: `{ session, info, refresh, jobs,
 //                 routes, missing, calls }`, and optionally `sets`:
 //                 `{ list() -> [{ name, download, memory, heavy, allowed,
-//                 loaded }], allow(name) }`, the datasets a user chooses among
+//                 loaded }], allow(name) -> promise }`, the datasets a user
+//                 chooses among; `allow` rejects with why it cannot be
 //   capabilities  optional, `() => [{ name, state, why }]`
 //
 // This file imports nothing and knows nothing about what the application is.
@@ -204,9 +205,13 @@ export function startShell({ root, app, tab, capabilities = null }) {
               row(one.name, cost(one.download), cost(one.memory),
                 one.loaded ? "loaded" : one.allowed ? (one.heavy ? "allowed" : "") : el("button", {
                   type: "button",
-                  onclick: () => {
-                    runtime.sets.allow(one.name);
-                    render();
+                  onclick: async () => {
+                    try {
+                      await runtime.sets.allow(one.name);
+                      say(`${one.name} is allowed`);
+                    } catch (error) {
+                      say(`not allowed: ${error.message}`, true);
+                    }
                   },
                 }, small ? `Allow ${one.name} anyway` : `Allow ${one.name}`)))),
           runtime.sets.list().some((one) => one.heavy && !one.allowed) && small

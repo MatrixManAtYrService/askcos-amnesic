@@ -106,7 +106,27 @@ const state = () => ({
 // The datasets as they stand: a template set is among them once it has loaded.
 const datasets = async () => ({ ...(await need().live()).datasets });
 
+// Ask for the largest single pieces a set will need, and let them go: one
+// WASM memory and one buffer. Nothing is written to them, so this says only
+// whether the browser will hand out blocks of that size, which is what a
+// browser that caps either refuses. It is not a promise that the load fits.
+// Returns what was refused, or null.
+function probe({ wasm, buffer }) {
+  try {
+    new WebAssembly.Memory({ initial: Math.ceil(wasm / 65536) });
+  } catch (error) {
+    return `one WASM memory of ${(wasm / 1e9).toFixed(1)} GB (${error.message})`;
+  }
+  try {
+    new ArrayBuffer(buffer);
+  } catch (error) {
+    return `one buffer of ${(buffer / 1e9).toFixed(1)} GB (${error.message})`;
+  }
+  return null;
+}
+
 serve(self, {
+  probe,
   async boot({ base, models = null }) {
     const io = browserIo(base);
     sets = models ? models.map((name) => ({ name })) : JSON.parse(await io.text("model", "sets.json"));
