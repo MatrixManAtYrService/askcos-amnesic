@@ -129,7 +129,9 @@ let
   buildChem = version: rdkit: pkgs.stdenv.mkDerivation {
     pname = "askcos-chem-wasm";
     version = "0.1.0";
-    src = ./.;
+    # Only what this module is made of, so that work on the gateway's module
+    # beside it does not rebuild the one every measurement was made with.
+    src = lib.fileset.toSource { root = ./.; fileset = lib.fileset.unions [ ./chem.cpp ./test.mjs ]; };
 
     nativeBuildInputs = [ emscripten pkgs.nodejs ];
     dontStrip = true;
@@ -179,7 +181,7 @@ let
   buildGateway = rdkit: pkgs.stdenv.mkDerivation {
     pname = "askcos-gateway-chem-wasm";
     version = "0.1.0";
-    src = ./.;
+    src = lib.fileset.toSource { root = ./.; fileset = lib.fileset.unions [ ./gateway.cpp ./gateway_test.mjs ]; };
 
     nativeBuildInputs = [ emscripten pkgs.nodejs ];
     dontStrip = true;
