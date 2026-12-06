@@ -66,32 +66,30 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
     answer is kept between the step that makes it and the steps that use it."""
     out: list[Step] = []
     for index, smiles in enumerate((*MOLECULES, REACTION, *NOT_MOLECULES)):
-        out.append(_same(f"canonicalize {index}", "POST", "/api/rdkit/canonicalize", {"smiles": smiles}))
+        out.append(_same(f"canonicalize {index}", "POST", "/api/rdkit/canonicalize", {"smiles": smiles},
+                         ignore={"error": "upstream's text carries its traceback, with the paths of its files"}))
         out.append(_same(f"validate {index}", "POST", "/api/rdkit/validate", {"smiles": smiles}))
     out.append(
         _same("canonicalize, not isomeric", "POST", "/api/rdkit/canonicalize",
               {"smiles": MOLECULES[3], "isomericSmiles": False})
     )
-    out.append(_same("scscore", "POST", "/api/scscore/batch/call-sync", {"smiles": list(MOLECULES)}))
-    out.append(_same("buyables lookup", "POST", "/api/buyables/lookup", {"smiles": list(MOLECULES)},
-                     known={"result.*.lead_time": "not carried", "result.*.properties": "not carried",
-                            "result.*._id": "Mongo's id", "result.*.tanimoto": "not carried",
-                            "result.*.similarity": "not carried"}))
+    # The scorer's bound is its own page's (`docs/equivalence/scscore.md`).
+    out.append(_same("scscore", "POST", "/api/scscore/batch/call-sync", {"smiles": list(MOLECULES)}, tolerance=1e-6))
+    out.append(_same("buyables lookup", "POST", "/api/buyables/lookup", {"smiles": list(MOLECULES)}))
     out.append(_same("buyables lookup, as written", "POST", "/api/buyables/lookup",
-                     {"smiles": ["OCC", "CCO"], "canonicalize": False},
-                     known={"result.*.lead_time": "not carried", "result.*.properties": "not carried",
-                            "result.*._id": "Mongo's id"}))
+                     {"smiles": ["OCC", "CCO"], "canonicalize": False}))
     out.append(_same("buyables sources", "GET", "/api/buyables/sources"))
     out.append(_same("historian", "POST", "/api/historian/lookup-smiles-list", {"smiles_list": list(MOLECULES)},
                      known={"*.as_reactant": "the counts are not shipped", "*.as_product": "the counts are not shipped"}))
     out.append(_same("template sets", "GET", "/api/template/sets/",
                      known={"attributes.*": "attribute filters are refused, so none is named"}))
-    out.append(_same("backend status", "GET", "/api/admin/get-backend-status", prepare="modules_the_port_lists"))
+    out.append(_same("backend status", "GET", "/api/admin/get-backend-status", prepare="modules_the_port_lists",
+                     ignore={"modules.tree_search_retro_star.ready": "whether this stack was started with Retro*"},
+                     known={"modules.*.backend_url": "there is no backend to name"}))
     out.append(_same("frontend config", "GET", "/api/frontend-config/get-all-config",
                      known={"": "the port answers an empty list, so every optional feature is off"}))
     for index, smiles in enumerate((MOLECULES[2], REACTION, "[C:1][OH:2]>>[C:1][O:2]C", "C((")):
-        out.append(_same(f"draw {index}", "GET", f"/api/draw/?smiles={_quote(smiles)}", lens="answered",
-                         known={"type": "SVG where upstream's default is PNG"}))
+        out.append(_same(f"draw {index}", "GET", f"/api/draw/?smiles={_quote(smiles)}", lens="answered"))
 
     one_step = {
         "smiles": target,
@@ -109,11 +107,15 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
         "return_reacting_atoms": False,
         "selectivity_check": False,
     }
-    out.append(_same("one step", "POST", "/api/tree-search/expand-one/call-sync", one_step, tolerance=1e-4,
-                     known={"result.*.template": "no template beside a precursor",
+    out.append({"name": "one step",
+                "upstream": {"method": "POST", "url": "/api/tree-search/expand-one/call-sync", "body": one_step,
+                             "token": True},
+                "port": {"method": "POST", "url": "/api/tree-search/expand-one/call-sync", "body": one_step},
+                "tolerance": 1e-4,
+                "known": {"result.*.template": "no template beside a precursor",
                             "result.*.source.template": "no template beside a precursor",
                             "result.*.attributes": "empty", "result.*.mapped_smiles": "no atom mapper",
-                            "result.*.reacting_atoms": "no atom mapper"}))
+                            "result.*.reacting_atoms": "no atom mapper"}})
 
     planner = crossed.default_options(fuzz.PLANNERS["mcts"])
     search = {
@@ -136,8 +138,7 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
             "shared_with": [user]}},
         "port": {"method": "POST", "url": "/api/tree-search/controller/call-async", "body": search},
         "lens": "answered",
-        "known": {"status": "upstream's `create` answers 201 and the port's controller 200: two different routes",
-                  "type": "the same"},
+        "known": {"status": "upstream's `create` answers 201 and the port's controller 200: two different routes"},
     })
     listed_ignore = {"*.result_id": "an id", "*.created": "a date", "*.modified": "a date", "*.user": "a user",
                      "*.shared_with.*": "a user", "*.num_trees": "upstream's `create` does not count them",

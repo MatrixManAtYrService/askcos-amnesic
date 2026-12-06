@@ -287,9 +287,9 @@ check("an unported path says so", elsewhere.status === 501 && gateway.missing.le
   check("the controller answers with a task id", task.status === 200 && typeof task.body === "string", JSON.stringify(task.body));
   const filed = (await get("/api/results/list")).body;
   check(
-    "a result is filed before the search runs, without its result or settings",
+    "a result is filed before the search runs, its result and settings null in the list as upstream's are",
     filed.length === 1 && ["pending", "started"].includes(filed[0].result_state) && filed[0].target_smiles === body(3).smiles &&
-      filed[0].description === "aspirin" && !("result" in filed[0]) && !("settings" in filed[0]) && filed[0].user === "guest",
+      filed[0].description === "aspirin" && filed[0].result === null && filed[0].settings === null && filed[0].user === "guest",
     filed[0]?.result_state
   );
   const id = filed[0].result_id;

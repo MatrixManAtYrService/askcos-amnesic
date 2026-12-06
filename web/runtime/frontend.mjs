@@ -41,12 +41,13 @@ const BACKENDS = { mcts: "mcts", retro_star: "retro_star" };
 // The modules this build answers for, as `get-backend-status` lists them. The
 // frontend reads `retro_*` entries to decide which strategies to offer.
 const modulesOf = (model) => [
-  { name: "retro_template_relevance", description: "one-step retrosynthesis by template relevance", models: [model] },
-  { name: "fast_filter", description: "reaction plausibility filter", models: [] },
-  { name: "scscore", description: "synthetic complexity", models: [] },
-  { name: "tree_search_expand_one", description: "one-step expansion", models: [] },
-  { name: "tree_search_mcts", description: "tree search by MCTS", models: [] },
-  { name: "tree_search_retro_star", description: "tree search by Retro*", models: [] },
+  // The descriptions are upstream's own, as its status route gives them.
+  { name: "retro_template_relevance", description: "One-step retrosynthesis model with an FFN-based template classifier", models: [model] },
+  { name: "fast_filter", description: "Fast binary classification model for filtering out unlikely reaction", models: [] },
+  { name: "scscore", description: "SCScorer for calculating synthetic complexity", models: [] },
+  { name: "tree_search_expand_one", description: "The controller for one-step expansion in IPP and tree builder", models: [] },
+  { name: "tree_search_mcts", description: "The controller for Monte Carlo Tree Search (i.e., the Tree Builder)", models: [] },
+  { name: "tree_search_retro_star", description: "The controller for the Retro* planner", models: [] },
 ];
 
 // -- `standardize_result_tb` ---------------------------------------------------------
@@ -163,8 +164,9 @@ export function frontendRoutes({
     return (smiles) => weights[smiles];
   };
 
-  // The saved result without what `list` leaves out.
-  const listed = ({ search: _search, planner: _planner, settings: _settings, ...row }) => row;
+  // The saved result as `list` gives it: upstream unsets the result and the
+  // settings in its query, and its model then writes both as null.
+  const listed = ({ search: _search, planner: _planner, settings: _settings, ...row }) => ({ ...row, result: null, settings: null });
 
   // -- the controller ---------------------------------------------------------------
   // `TreeSearchController.call_async`, then `tree_search_task`, then the
@@ -354,7 +356,14 @@ export function frontendRoutes({
         for (const part of parts) {
           const one = await runtime.chemistry("canonicalize", part, isomeric);
           if (one === null) {
-            return { status: 500, body: { error: "Unable to canonicalize using RDKit, traceback: ValueError: Cannot parse smiles with rdkit." } };
+            // Upstream's text goes on to its whole traceback, file paths and all.
+            return {
+              status: 500,
+              body: {
+                type: smiles.includes(">") ? "rxn" : "mol",
+                error: "Unable to canonicalize using RDKit, traceback: ValueError: Cannot parse smiles with rdkit.",
+              },
+            };
           }
           spelled.push(one);
         }
@@ -371,7 +380,8 @@ export function frontendRoutes({
         const scores = await runtime.scscores(body.smiles);
         return {
           status_code: 200,
-          message: "scscore_batch.call_raw() successfully executed.",
+          // Upstream's batch wrapper says nothing here.
+          message: "",
           result: Object.fromEntries(body.smiles.map((smiles, i) => [smiles, scores[i]])),
         };
       },
@@ -401,7 +411,7 @@ export function frontendRoutes({
         const found = await runtime.priced(names);
         const result = {};
         names.forEach((name, i) => {
-          if (found[i]) result[name] = { smiles: name, ppg: found[i].ppg, source: found[i].source };
+          if (found[i]) result[name] = { ppg: found[i].ppg, source: found[i].source };
         });
         return {
           result,
