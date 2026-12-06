@@ -83,7 +83,7 @@ in
     pistachio = mar {
       name = "pistachio";
       url = "https://www.dropbox.com/s/3ql3vkbn4pohfa2/pistachio.mar?dl=1";
-      hash = null;
+      hash = "sha256-neDmftoYo0oxHR+DEa4tkUUD25KQAjLOwe7ut9KKzps=";
       licence = "free use (reported)";
       bundle = true;
     };

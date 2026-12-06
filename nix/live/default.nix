@@ -8,7 +8,8 @@
 # worker. PLAN.md phase 6, stage 1.
 { pkgs, lib, chem, modulesWasm, weights, duckdb, ort, pricerFiles, pricerFixture }:
 let
-  model = weights.templateRelevance.bkms_metabolic;
+  # The template sets a runner can be asked for.
+  models = { inherit (weights.templateRelevance) bkms_metabolic pistachio; };
 
   # The sources keep the layout they have in the repository, because
   # `web/runtime/expand.mjs` imports `amnesic/replay.mjs` by relative path and
@@ -34,7 +35,8 @@ let
     # The gateway's own RDKit calls: see `nix/chem/gateway.cpp`.
     gatewayChemDir = "${chem.gateway}";
     moduleDir = "${modulesWasm}";
-    modelDir = "${model.onnx}";
+    # One directory a template set; a runner is told which by name.
+    modelDirs = lib.mapAttrs (_: set: "${set.onnx}") models;
     filterDir = "${weights.fastFilter.weights}";
     scorerDir = "${weights.scscore.weights}";
     duckdbDir = "${duckdb.node}";

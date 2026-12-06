@@ -136,6 +136,7 @@
 
           # Weights converted for the browser, by model name.
           template-relevance-bkms = weights.templateRelevance.bkms_metabolic.onnx;
+          template-relevance-pistachio = weights.templateRelevance.pistachio.onnx;
           scscore-weights = weights.scscore.weights;
           fast-filter-weights = weights.fastFilter.weights;
           scscore-run = scscoreRun;

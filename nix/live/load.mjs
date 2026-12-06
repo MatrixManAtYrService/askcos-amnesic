@@ -9,21 +9,26 @@ import { pathToFileURL } from "node:url";
 
 const load = (path) => import(pathToFileURL(resolve(path)).href);
 
-export function nodeIo(dirs) {
-  const { chemDir, plannerChemDir, gatewayChemDir, moduleDir, modelDir, filterDir, scorerDir, duckdbDir, ortDir, pricerDir,
+// `model` is the template set whose files `model` paths name. A caller that
+// loads no model (a replay) need not say.
+export function nodeIo(dirs, model = null) {
+  const { chemDir, plannerChemDir, gatewayChemDir, moduleDir, modelDirs, filterDir, scorerDir, duckdbDir, ortDir, pricerDir,
     cataloguePath } = dirs;
   const where = {
     chem: chemDir,
     plannerChem: plannerChemDir,
     gatewayChem: gatewayChemDir,
     module: moduleDir,
-    model: modelDir,
+    model: model === null ? null : modelDirs[model],
     filter: filterDir,
     scorer: scorerDir,
     ort: resolve(ortDir, "dist"),
     pricer: pricerDir,
   };
   const path = (kind, rel) => {
+    if (kind === "model" && !where.model) {
+      throw new Error(`no template set ${model}; this build has ${Object.keys(modelDirs).join(", ")}`);
+    }
     if (!where[kind]) throw new Error(`no directory for ${kind}`);
     return resolve(where[kind], rel);
   };
@@ -73,5 +78,5 @@ export function nodeIo(dirs) {
 
 export async function loadRuntime(dirs, { model = "bkms_metabolic" } = {}) {
   const { assemble } = await load(`${dirs.runtimeDir}/web/runtime/assemble.mjs`);
-  return assemble(nodeIo(dirs), { model });
+  return assemble(nodeIo(dirs, model), { model });
 }

@@ -234,6 +234,19 @@ PROFILES: dict[str, tuple[str, ...]] = {
         "historian/historian.bkms_metabolic.json.gz",
         "historian/reactions.bkms_metabolic.json.gz",
     ),
+    # `bkms`, and the general-chemistry set beside it. Only its templates:
+    # they are what `expand_one` reads from Mongo for a template's record.
+    # Its historian files are a different question, with terms not stated.
+    "pistachio": (
+        "templates/retro.templates.bkms_metabolic.json.gz",
+        "templates/retro.templates.pistachio.json.gz",
+        "historian/historian.bkms_metabolic.json.gz",
+        "historian/reactions.bkms_metabolic.json.gz",
+        "buyables/mcule_buyables_fd2.json.gz",
+        "buyables/chembridge_buyables.json.gz",
+        "buyables/chemspace_buyables_2026Oct.json.gz",
+        "buyables/buyables.json.gz",
+    ),
     "open": tuple(d.name for d in MANIFEST if d.tier == "open"),
     "all": tuple(d.name for d in MANIFEST if d.url),
 }

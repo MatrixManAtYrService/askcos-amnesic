@@ -16,7 +16,7 @@ let
 
   # Template sets served by template relevance. Only freely usable ones by
   # default; see nix/weights for the rest.
-  templateSets = [ "bkms_metabolic" ];
+  templateSets = [ "bkms_metabolic" "pistachio" ];
   modelStore = pkgs.linkFarm "template-relevance-mars" (map
     (name: { name = "${name}.mar"; path = weights.templateRelevance.${name}.file; })
     templateSets);
