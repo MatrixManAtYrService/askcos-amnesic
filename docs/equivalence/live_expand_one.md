@@ -76,8 +76,10 @@ arms can go on to find different routes while every number agrees.
 This is not rounding and no tolerance covers it. Upstream's order here is
 not chosen by upstream either: a different build of the same service would
 give a third. Matching it would mean reproducing 64-bit libstdc++'s hash
-table inside the WASM module. Not done, and whether it is worth doing waits
-on the end-to-end route comparison measuring what it costs.
+table inside the WASM module. When this page was measured that was not
+done. It is now (`nix/chem/gnu_order.hpp`), because the end-to-end route
+comparison measured the cost: [live_search.md](live_search.md). This page's
+figures are still run 61's, from before.
 
 **Upstream's retro service failed on two molecules.** For
 `CCC(=O)N(c1ccccc1)C1CCN(C(=O)C(Cc2ccccc2)NC(=O)C2Cc3ccccc3CN2C(=O)C(N)Cc2c(C)cc(O)cc2C)CC1`
@@ -137,7 +139,7 @@ of the threshold) is undecided. Run 61 itself refuted two claims.
 - A price's `properties`, which the live runtime reduces to its `source`.
 - A browser. This ran under node, with the same WASM and the same ONNX
   Runtime Web build a tab would load.
-- A search. That is [tree_search.md](tree_search.md) and stage 2.
+- A search. That is [live_search.md](live_search.md).
 
 ## How to re-run it
 

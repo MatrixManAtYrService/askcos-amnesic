@@ -634,6 +634,13 @@ with no score difference; a jitter of 1e-4 changed the order found at 13 of
 2026 cannot read some of the precursors and upstream's Retro\* raises on
 them. Both want the fermenter.
 
+On the fermenter (`experiments/search_live_matches.py`, run 69, nothing read
+from the memo): MCTS agrees on 1,200 of 1,200 searches and Retro\* on 100 of
+100, with no score difference and nothing respelled. End to end against
+upstream's whole stack, 48 of 48 searches explored the same chemicals and
+reactions and 46 listed the same routes. `docs/equivalence/live_search.md`
+has the two that differ and why.
+
 ## Iterating without paying for everything again
 
 A stage is named by the commit it ran at, so a commit that only changes how

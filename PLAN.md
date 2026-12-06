@@ -1368,7 +1368,7 @@ is a resumable search, not a different design.
 | 5 | the shell: top bar, save and load, the debug panel over the recording, the capabilities panel | save, close the tab, load, replay with no model fetched |
 | 6 | one static bundle on a LAN with the isolation headers | a second laptop, internet unplugged |
 
-**Where the stages stand, 2026-12-03.**
+**Where the stages stand, 2026-12-05.**
 
 - **Stage 1: done, with two findings** (`docs/equivalence/live_expand_one.md`,
   run 61). Every leaf inside its own bound; the same precursors for the 73
@@ -1377,14 +1377,23 @@ is a resumable search, not a different design.
   order of precursors that tie exactly differs, on 39 of 75 molecules,
   because `rdchiral_cpp` returns one template's outcomes in hash-set order
   and the WASM build has a different hash. That one reaches a search: the
-  planner expands children in rank order.
-- **Stage 2: begun.** Both planners search live under node
-  (`web/runtime/search.mjs`). Upstream's MCTS over the port's live recording
-  agrees on all 480 searches (laptop). Still owed: the same crossing on x86
-  at upstream's pins, which Retro\* needs because the laptop's RDKit cannot
-  read some `bkms_metabolic` precursors; and routes as a set against
-  upstream end to end, which is also what will say how much the tie order
-  costs.
+  planner expands children in rank order. Stage 2 removed the cause of both
+  (upstream's deadlines, and the hash table); stage 1 has not been re-run
+  since.
+- **Stage 2: done, with one difference left and explained**
+  (`docs/equivalence/live_search.md`, run 69). On x86 at upstream's pins,
+  upstream's planners over the port's live expansions agree with the port's
+  in 1,200 MCTS and 100 Retro\* searches. End to end against upstream's
+  stack, 12 targets at four budgets: the same chemicals and reactions in 48
+  of 48 searches, the same routes in 46. It took two changes to get there,
+  both uniformity over tidiness: a second RDKit (2026.03.6) for the
+  planners' questions, since upstream's planners and models are on different
+  releases, and libstdc++'s hash table inside `rdchiral_cpp`, so one
+  template's outcomes come back in upstream's order. What is left is one
+  target at the 200-route cap, where two routes tie exactly in upstream's
+  filter scores and differ by one float32 step in the port's.
+- **The tab now carries two chemistry modules.** Stage 3 has to load both
+  and is where the second copy of RDKit gets sized.
 - **The loop is not free.** "Expected negligible" above was wrong. Rerunning
   the search from the start after every expansion is about a third of the
   time at 100 iterations and grows with the square of the budget. It also
