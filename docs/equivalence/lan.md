@@ -96,7 +96,7 @@ On the laptop, with the files coming over the network from the VM:
   ONNX session.
 - **The saved one:** 4.4 s from the file to the result on the screen.
 - **The session file:** 14.1 MB for this one search.
-- **The bundle:** 315 MB, uncompressed.
+- **The bundle:** 316 MB, uncompressed.
 
 ## Why the check can fail
 
