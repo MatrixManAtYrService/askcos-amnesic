@@ -203,8 +203,18 @@ Upstream's own frontend, built from its source at the flake's pin with its
 API client's `fetch` pointed at the page. The planner's One Step and Build
 Tree work, results are listed and open in the Tree Explorer, and anything
 this build does not answer says "not in this build". A reload forgets
-everything: saving and loading come next.
+everything unless it was saved, below.
 [What each route answers](docs/equivalence/frontend.md).
+
+### The shell: save a session, load it later
+
+The same site at `http://127.0.0.1:8096/amnesic/` puts the frontend under a
+bar with a second view. **Save session** downloads one file holding every
+search and expansion made; **Load session** adds a file's contents to the
+page. A loaded result opens in the Tree Explorer by replaying its recording,
+and the model is not fetched for that. To hand work to someone else, send
+them the file. To share something small, start from a blank page, build it,
+and save that. [How it was checked](docs/equivalence/session.md).
 
 ### A search in the tab
 

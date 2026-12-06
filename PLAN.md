@@ -1419,6 +1419,18 @@ learned on the way, in the order it was learned, for the write-up.)
   the plan as written: the runtime boots inside the frontend's document, not
   in a shell around an iframe (stage 5 moves it), and a page reload forgets
   every result until stage 5's save and load.
+- **Stage 5: done, nothing differing** (`docs/equivalence/session.md`, run
+  77). The runtime moved into a shell at `/amnesic/` with upstream's
+  frontend in an iframe and a second view holding Save, Load and what is
+  loaded. A search made in one headless Chromium and saved was loaded into
+  a second, started from nothing, which showed the same 200 trees to the
+  same digest and never loaded the model: the runtime now loads in four
+  parts, each when first needed, and the page is ready in 0.5 s where it
+  took 15 s. Showing the saved result took 22 s against 432 s to search it.
+  Not done: the debug panel is four read-only lists, the capabilities list
+  is written by hand and not from upstream's 35 modules, the file is not
+  compressed (7.1 MB a search), and a merge into a page with work of its
+  own ran only by hand.
 - **The loop is not free.** "Expected negligible" above was wrong. Rerunning
   the search from the start after every expansion is about a third of the
   time at 100 iterations and grows with the square of the budget. It also

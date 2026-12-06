@@ -401,6 +401,46 @@ Candidates for upstream, not filed:
 - A route's `precursor_cost` is `None` if any leaf's price is falsy, so a
   leaf priced at zero makes the route unpriced.
 
+## 5c. Save, close the tab, load (stage 5)
+
+- **The claim that carries the name.** A second browser, started from
+  nothing, loaded a 7.1 MB file and showed a 200-tree result in 22 s
+  without the 160 MB model ever being fetched. The search had taken 432 s.
+  Same digest (`8dcac01e7bde`) as the page of runs 73 and 74, which had no
+  shell. Run 77.
+- **A saved result holds no result.** The row names a recording; opening it
+  replays the planner over what the model said. That is why loading needs
+  seven small crates and not a model, and it fell out of stage 0's design
+  without being aimed at.
+- **Loading in parts changed what "boot" means.** 15.4 s became 0.5 s on
+  the VM. DuckDB is now the largest single wait (10 to 12 s there), and it
+  is paid by a page that only wants to show a saved result, because the
+  frontend asks for prices as it opens one.
+- **Load merges.** Rows are added, last writer wins. Decided with the user
+  2026-12-06: fine for now; sharing part of a session would need the data
+  model rethought, and until then the way to share something small is to
+  build it on a blank page.
+- **A file cannot be called stale by a page that has loaded nothing.** The
+  page knows its own datasets' hashes only once the live part is in, and
+  loading a file must not be what fetches a model. So staleness is unknown,
+  then a list.
+- **The frontend in an iframe needed almost nothing**: its boot script
+  looks for the runtime on the parent first. The shell mirrors the frame's
+  address into its own `#` so a reload returns to the same place.
+- **A nine-hour non-run.** Run 75's injected script ran before the shell's
+  module and threw in the first second. The harness, seeing a failed
+  command and no outbound route (the attach had dropped), took it for a
+  failed download and waited for a connection. From outside, a stalled run
+  and a long search look the same. The harness now waits only when the
+  output reads like a failed fetch, and for 30 minutes at most. It did not
+  show by hand because a person's Chrome has the page loaded long before
+  anything is driven.
+- **Unexplained:** one hand test on the laptop searched in 93 s where 14 s
+  was usual, with only the numeric WASM slower (about 6x) and RDKit's calls
+  unchanged. Suspected: the browser extension's debugger holding WASM in
+  its baseline compiler. Not shown. The fermenter's 432 s against 416 s
+  rules out the build.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for
@@ -433,3 +473,6 @@ issues against upstream. Nothing has been filed.
 - Why the tab is 3% faster than node on the same searches.
 - Retro\* in a tab on the fermenter; it has only run in a laptop's Chrome.
 - The state file's size: 3.7 MB a search at 30 iterations.
+- The 93 s laptop search under a debugger-attached tab (5c).
+- A merge of a loaded file into a page with its own work, on the fermenter.
+- The fetch-failure signs in `stages.FETCH_FAILURES` are a guess.

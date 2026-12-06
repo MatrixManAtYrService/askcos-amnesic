@@ -674,6 +674,20 @@ target=<smiles>` picks the molecule.
 Run 74 confirmed all four. `docs/equivalence/frontend.md` has what each
 route answers and where that is less than upstream's.
 
+## A session saved and loaded
+
+`experiments/session_survives.py` runs the driver twice
+(`nix run .#browser-session -- save ...`, then `... load ...`), each with a
+browser of its own. The first searches from the Tree Builder inside the
+shell at `/amnesic/` and saves; the second, started from nothing, loads the
+file and opens the result. Two claims: the second shows what the first
+showed, to the same digest; and the second never loads the runtime's live
+part. `nix/frontend/drive_session.js` is the injected script.
+
+Run 77 confirmed both. Run 75 did not get as far as a page: the injected
+script runs before the page's own, and asked for the shell before it
+existed. `docs/equivalence/session.md` has the figures.
+
 ## Iterating without paying for everything again
 
 A stage is named by the commit it ran at, so a commit that only changes how

@@ -1,6 +1,10 @@
 # A session saved, the tab closed, the session loaded
 
-**Headline: RUN75-HEADLINE**
+**Headline: a search made in one headless Chromium was saved as a file;
+a second Chromium, started from nothing, loaded the file and showed the same
+200 trees with structures drawn, to the same digest, without ever loading
+the template model or the filter. It took 22 s where the search took 432 s.
+Nothing differs.**
 
 [frontend.md](frontend.md) ran upstream's frontend on the page's runtime and
 noted that a reload forgets everything. This page is about what remembers:
@@ -60,7 +64,29 @@ that differ after.
 
 ## The claims
 
-RUN75-CLAIMS
+Run 77, x86_64, headless Chromium 158, the real buyables catalogue,
+`bkms_metabolic`, target `CCOC(=O)CC(C)=O`, the seeded settings (1,000
+templates, 30 iterations), commit `11be735`. Two runs of the driver
+(`nix/frontend/drive_session.js`), each with a browser of its own and the
+first gone before the second starts.
+
+| | What it says | Result |
+|---|---|---|
+| a saved session shows its result again in a fresh browser | the second browser, empty before the load, shows the Tree Explorer text the first showed for the same result id, with structures drawn, and its store has the first's digest | ✅ "Discovered 200 trees after exploring 2915 total chemicals and 3210 total reactions" in both; 3 structures drawn after loading; digest `8dcac01e7bde` in both |
+| showing a saved session takes no model | the second browser never loads the live part | ✅ it loaded `catalogue`, `replay` and `scoring`; the first loaded all four |
+
+The digest is the one runs 73 and 74 reached for this search
+([frontend.md](frontend.md)), from a page without the shell.
+
+Run 75, at the commit before the driver's fix, decided nothing: the driver
+asked the shell for its handle before the shell's script had set it, and
+the page was reported as failed in its first second. Run 76 was stopped
+unread, having been submitted from an uncommitted tree.
+
+On a laptop in Chrome itself, with the buttons and the file picker, over
+the fixture catalogue and ethyl acetate: search, Save, reload, Load, and
+the Tree Explorer showed the same 32 trees with the same three parts
+loaded.
 
 ## The bound
 
@@ -69,7 +95,28 @@ first showed as text, and the two stores by content digest.
 
 ## What it cost
 
-RUN75-COST
+On the fermenter's VM (run 77):
+
+- **The page is ready in 0.5 s**, where the page of
+  [frontend.md](frontend.md) took 15.4 s: 0.35 s for the gateway's
+  chemistry and 0.15 s for the crates. The rest is paid when first used:
+  DuckDB 10 to 12 s, the ONNX session 4.0 s, fetching the model 2.5 s, the
+  template set 0.5 s, the planners' chemistry 0.4 s.
+- **The search: 432 s** from the button to a finished job. Run 74's page,
+  with everything loaded beforehand, took 416 s for the same search; this
+  one's first search also pays for loading the live part.
+- **Showing it again: 22.1 s** from handing the page the file to the result
+  on the screen, of which DuckDB's start is 10.1 s. The frontend asks for
+  prices and scores as it opens a result, which is why the catalogue and
+  scoring parts load.
+- **The session file: 7.1 MB** for the one search.
+
+A search on a laptop took 93 s in one hand test of this build where it had
+taken 14 s. The numeric WASM (filter and model) was about six times slower
+and RDKit's calls were not; node on the same machine was unchanged. The
+test was driven through a browser extension holding a debugger on the tab,
+which is the suspected cause and was not shown to be. Run 77's 432 s
+against 416 s says the build itself did not get slower.
 
 ## Why the check can fail
 
