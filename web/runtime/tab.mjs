@@ -21,6 +21,10 @@ import { makeJobs } from "../../amnesic/jobs.mjs";
 import { loadStore, makeStore } from "../../amnesic/state.mjs";
 import { makeGateway } from "./gateway.mjs";
 
+// The memory of a page with a set loaded, at or above which the set waits
+// to be allowed. Between the two sets there are: 1.2 GB and several.
+const HEAVY = 2e9;
+
 // `eager` loads everything before returning, model included. Without it the
 // page is ready as soon as it can replay, and the rest loads when a search,
 // an expansion or a price is first asked for.
@@ -74,7 +78,38 @@ export async function bootTab({ base, models = null, build = {}, eager = false }
   };
   if (eager) await live();
   const jobs = makeJobs();
-  const gateway = makeGateway({ runtime, store, jobs, models: info.models });
+
+  // -- the template sets, and the heavy ones --------------------------------------
+  // A set whose page was measured at `HEAVY` or more is not loaded because a
+  // question named it: the user allows it first, having been told what it
+  // costs. A phone that followed a link to a search made with such a set
+  // would otherwise fetch a gigabyte and run out of memory. Nothing is
+  // remembered: a reloaded page asks again.
+  const allowed = new Set();
+  const heavy = (one) => (one.memory ?? 0) >= HEAVY;
+  const gigabytes = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
+  const sets = {
+    list: () =>
+      info.sets.map((one) => ({
+        ...one,
+        heavy: heavy(one),
+        allowed: !heavy(one) || allowed.has(one.name),
+        loaded: Boolean(info.datasets?.[one.name]),
+      })),
+    allow(name) {
+      if (!info.models.includes(name)) throw new Error(`no template set ${name}`);
+      allowed.add(name);
+    },
+  };
+  const withheld = (name) => {
+    const one = info.sets.find((set) => set.name === name);
+    if (!one || !heavy(one) || allowed.has(name)) return null;
+    return (
+      `the template set ${name} is a ${gigabytes(one.download)} download and takes about ` +
+      `${gigabytes(one.memory)} of memory; allow it in the amnesic view before asking it anything`
+    );
+  };
+  const gateway = makeGateway({ runtime, store, jobs, models: info.models, withheld });
 
   // -- the session file ---------------------------------------------------------
   // Saving is the store as it stands. Loading reads a file's operations into
@@ -113,5 +148,5 @@ export async function bootTab({ base, models = null, build = {}, eager = false }
     rows: () => Object.fromEntries(store.tables().map((table) => [table, store.keys(table).length])),
   };
 
-  return { ...gateway, store, jobs, runtime, info, worker, live, refresh, session };
+  return { ...gateway, store, jobs, runtime, info, worker, live, refresh, session, sets };
 }

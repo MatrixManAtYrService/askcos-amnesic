@@ -12,6 +12,10 @@ let
   # fetches one when a question first names it, so a visitor who never asks
   # for the larger pays nothing for it.
   models = { inherit (weights.templateRelevance) bkms_metabolic pistachio; };
+  # A page with the set loaded and one step asked of it, by
+  # `performance.measureUserAgentSpecificMemory()` in headless Chromium on a
+  # laptop (docs/equivalence/pistachio.md). The page's guard reads these.
+  measuredMemory = { bkms_metabolic = 1150000000; pistachio = 4410000000; };
 
   # Pinned in `nix/ort`, which the live node runner shares.
 
@@ -54,7 +58,14 @@ let
       ln -s ${set.onnx}/model.onnx ${set.onnx}/meta.json \
             ${set.onnx}/templates.jsonl $out/model/${name}/
     '') models)}
-    echo '${builtins.toJSON (lib.attrNames models)}' > $out/model/sets.json
+    {
+      echo '['
+      ${lib.concatStringsSep "
+      echo ','
+      " (lib.mapAttrsToList (name: set: ''
+        echo "{\"name\": \"${name}\", \"download\": $(du -Lsb $out/model/${name} | cut -f1), \"memory\": ${toString measuredMemory.${name}}}"'') models)}
+      echo ']'
+    } > $out/model/sets.json
 
     # Only the backend the page asks for: the asyncify, jsep and jspi builds
     # are 16 to 26 MB each and nothing here uses them.

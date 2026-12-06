@@ -16,8 +16,9 @@
 //     call("boot", { base, models })  ->  { timings, loaded, models }
 //     call("live")                    ->  the same, with versions and datasets
 //
-// `models` are the template sets the host holds, one directory each under
-// `model/`; left out, they are read from `model/sets.json`.
+// `models` names the template sets the host holds, one directory each under
+// `model/`. Left out, the host says (`model/sets.json`): each set's name,
+// the bytes it downloads and the memory a page with it loaded was measured at.
 import { serve } from "../../amnesic/rpc.mjs";
 import { assembleLazily } from "./assemble.mjs";
 
@@ -96,15 +97,20 @@ const need = () => {
   return lazy;
 };
 let sets = [];
-const state = () => ({ timings: { ...need().timings }, loaded: need().loaded(), models: sets });
+const state = () => ({
+  timings: { ...need().timings },
+  loaded: need().loaded(),
+  models: sets.map((one) => one.name),
+  sets,
+});
 // The datasets as they stand: a template set is among them once it has loaded.
 const datasets = async () => ({ ...(await need().live()).datasets });
 
 serve(self, {
   async boot({ base, models = null }) {
     const io = browserIo(base);
-    sets = models ?? JSON.parse(await io.text("model", "sets.json"));
-    lazy = assembleLazily(io, { models: sets });
+    sets = models ? models.map((name) => ({ name })) : JSON.parse(await io.text("model", "sets.json"));
+    lazy = assembleLazily(io, { models: sets.map((one) => one.name) });
     await lazy.replay();
     return state();
   },

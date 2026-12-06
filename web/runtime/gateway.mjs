@@ -233,12 +233,30 @@ export function taskView(id, job) {
 
 export const answerHash = (text) => contentHash(JSON.parse(text));
 
-export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"] }) {
-  // One search: from the store if it is there, live if it is not.
-  async function search(planner, body) {
+//
+// `withheld(name)` says why a template set this build holds may not be asked
+// yet, or null: a set that costs gigabytes of memory waits for the user to
+// allow it (`web/runtime/tab.mjs`). It guards what would load the set, so a
+// search already in the store still replays.
+export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"], withheld = () => null }) {
+  const gate = (expandOptions) => {
+    for (const backend of expandOptions.backends) {
+      const why = withheld(backend.retro_model_name);
+      if (why) throw new Refused(422, why);
+    }
+    return expandOptions;
+  };
+  const asked = async (planner, body) => {
     const { target, options, expandOptions } = translate(planner, body, models);
     const key = await contentHash({ planner, target, options, expandOptions });
     const held = store.get("searches", key);
+    if (!held) gate(expandOptions);
+    return { target, options, expandOptions, key, held };
+  };
+
+  // One search: from the store if it is there, live if it is not.
+  async function search(planner, body) {
+    const { target, options, expandOptions, key, held } = await asked(planner, body);
     if (held) {
       const text = await runtime.replay(planner, JSON.stringify(held.request));
       return { key, live: false, response: responseOf(JSON.parse(text)) };
@@ -276,10 +294,10 @@ export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"] 
       method: "POST",
       path: `/api/tree-search/${segment}/call-async`,
       // FastAPI answers a `str` as a JSON string.
-      handle: ({ body }) => {
+      handle: async ({ body }) => {
         // Translated here as well as in the job, so that a request this build
         // cannot run is refused at the door and not from inside a task.
-        translate(planner, body, models);
+        await asked(planner, body);
         return jobs.submit(`tree-search/${segment}`, () => search(planner, body));
       },
     });
@@ -297,8 +315,13 @@ export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"] 
 
   if (runtime.chemistry) {
     routes.push(...frontendRoutes({
-      runtime, store, jobs, models, search, translate: (planner, body) => translate(planner, body, models),
-      expansionOptions: (expand, group, threshold) => expansionOptions(expand, models, group, threshold),
+      runtime, store, jobs, models, search,
+      translate: (planner, body) => {
+        const translated = translate(planner, body, models);
+        gate(translated.expandOptions);
+        return translated;
+      },
+      expansionOptions: (expand, group, threshold) => gate(expansionOptions(expand, models, group, threshold)),
       only, answerHash,
     }));
   }

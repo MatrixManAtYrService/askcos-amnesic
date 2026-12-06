@@ -14,7 +14,9 @@
 //                 where its page is, and optionally a promise its page must
 //                 not be loaded ahead of. Settled either way, the page loads.
 //   tab           a promise for the runtime: `{ session, info, refresh, jobs,
-//                 routes, missing, calls }`
+//                 routes, missing, calls }`, and optionally `sets`:
+//                 `{ list() -> [{ name, download, memory, heavy, allowed,
+//                 loaded }], allow(name) }`, the datasets a user chooses among
 //   capabilities  optional, `() => [{ name, state, why }]`
 //
 // This file imports nothing and knows nothing about what the application is.
@@ -185,6 +187,36 @@ export function startShell({ root, app, tab, capabilities = null }) {
         ...Object.entries(info.versions ?? {}).map(([name, version]) => row(name, String(version))),
         ...Object.entries(info.datasets ?? {}).map(([name, one]) => row(`dataset ${name}`, code(one.sha256.slice(0, 16))))));
 
+    // The datasets there are to ask, what each costs, and the heavy ones'
+    // permission. `deviceMemory` is Chromium's, in GB and never above 8.
+    const device = navigator.deviceMemory;
+    const small = device === undefined || device < 8;
+    const cost = (bytes) => (bytes === undefined ? "" : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : megabytes(bytes));
+    const choices = runtime.sets
+      ? el("section", {},
+          el("h2", {}, "Datasets"),
+          el("p", { class: "amnesic-note" },
+            "Each is fetched when something first asks it. One that takes gigabytes of memory is not " +
+            "fetched until it is allowed here, and the page forgets that when it is reloaded."),
+          el("table", {},
+            el("tr", {}, el("th", {}, "template set"), el("th", {}, "download"), el("th", {}, "memory, page and all"), el("th", {}, "")),
+            ...runtime.sets.list().map((one) =>
+              row(one.name, cost(one.download), cost(one.memory),
+                one.loaded ? "loaded" : one.allowed ? (one.heavy ? "allowed" : "") : el("button", {
+                  type: "button",
+                  onclick: () => {
+                    runtime.sets.allow(one.name);
+                    render();
+                  },
+                }, small ? `Allow ${one.name} anyway` : `Allow ${one.name}`)))),
+          runtime.sets.list().some((one) => one.heavy && !one.allowed) && small
+            ? el("p", { class: "amnesic-warn" },
+                device === undefined
+                  ? "This browser does not say how much memory the device has. A phone or a small laptop will run out."
+                  : `This device reports ${device} GB of memory, which is not enough.`)
+            : "")
+      : "";
+
     const recorded = el("section", {},
       el("h2", {}, "Recording"),
       el("p", { class: "amnesic-note" },
@@ -217,7 +249,7 @@ export function startShell({ root, app, tab, capabilities = null }) {
             ...[...new Set(runtime.missing.map((call) => `${call.method} ${call.path}`))].map((line) => row(code(line))))
         : el("p", { class: "amnesic-note" }, "Nothing has been asked for that is not here."));
 
-    panel.replaceChildren(session, loaded, recorded, queue, able);
+    panel.replaceChildren(session, choices, loaded, recorded, queue, able);
   }
 
   const ready = Promise.resolve(tab).then((made) => {
