@@ -641,6 +641,24 @@ upstream's whole stack, 48 of 48 searches explored the same chemicals and
 reactions and 46 listed the same routes. `docs/equivalence/live_search.md`
 has the two that differ and why.
 
+## A search in a tab
+
+`experiments/tab_search_matches.py` does not ask upstream anything. It runs
+the same searches three ways with the port: in headless chromium
+(`nix run .#browser-runtime`, the page asked in upstream's `MCTSInput` and
+polled as upstream's frontend polls), under node (`live-search-run`), and by
+replaying the state file the tab saved with the crates alone
+(`nix run .#state-replay`). Two claims: the state file replays to the tab's
+digest, and each search's answer has the same content in the tab as under
+node. `--param budget=3` is a ten-minute pre-flight.
+
+Run 71, 12 targets at 30 iterations: both confirmed, 12 of 12 and 346
+expansions. `docs/equivalence/tab_search.md` has the times.
+
+The stage names carry the commit and the seed and not the budget, so two
+budgets at one commit run again only because a stage's arguments are part of
+what ferment keys it by.
+
 ## Iterating without paying for everything again
 
 A stage is named by the commit it ran at, so a commit that only changes how

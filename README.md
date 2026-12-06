@@ -192,6 +192,21 @@ computes its logits with ONNX Runtime Web, node takes them from the file
 onnxruntime-python wrote. So the comparison is of the two inference backends
 over the same graph, and nothing else. All 76 molecules give the same answer.
 
+### A search in the tab
+
+```
+nix run .#browser-runtime -- answers.json [catalogue.parquet] [cases.jsonl]
+nix run .#state-replay -- answers.json.state.json report.json
+```
+
+The first serves the runtime page, drives it in headless chromium through
+the searches in `cases.jsonl` (upstream's own request bodies, submitted and
+then polled as upstream's frontend does) and keeps what the page answered
+and the state file it would save. The second replays that file with the
+ported crates alone: no model, no catalogue, no chemistry.
+[On the fermenter](docs/equivalence/tab_search.md) the tab and node gave the
+same answer in 12 of 12 searches, and the file replayed to the tab's digest.
+
 ## Check a module against upstream
 
 `nix flake check` runs everything that can run in a sandbox, which is

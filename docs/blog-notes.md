@@ -147,6 +147,8 @@ Worth keeping, because the post is more honest with them.
   are the covering rounds: the port filling in what upstream's planner asked
   for and the port's search had not.
 - **"Fresh will take about five hours."** 14 h 45 min.
+- **"A second copy of RDKit is the cost of conformity."** Said several times
+  as if it were large. It is 2.0 MB, beside a 160 MB model.
 
 ## 5. Faster and slower
 
@@ -229,7 +231,14 @@ one query, 1.7 s and 1.6 s; the catalogue in 104 ms over HTTP.
 | the engine to query it | Mongo | 34 MB of DuckDB-WASM and a 3.0 MB extension: six or seven times the data |
 | the template model | PyTorch under TorchServe | a 157 MB ONNX graph |
 | the filter | a 56 MB TensorFlow SavedModel and TensorFlow | a Rust crate and the checkpoint's arrays |
-| chemistry | one RDKit per service, three releases | two WASM builds of RDKit; the second is not sized yet |
+| chemistry | one RDKit per service, three releases | two WASM builds of RDKit and rdchiral: 1.4 MB and 2.0 MB |
+
+What the runtime page's host serves, uncompressed (`nix build .#browser-page`,
+2026-12-05): the template model 160 MB, the filter's weights 56 MB,
+DuckDB-WASM 33.8 MB and its Parquet extension 2.9 MB, ONNX Runtime Web
+11.9 MB, the scorer 2.6 MB, the seven ported crates together 2.0 MB, the two
+chemistry modules 1.4 MB and 2.0 MB. The ports are 1% of the download; the
+weights are 80%.
 
 ### What got slower
 
@@ -241,10 +250,66 @@ one query, 1.7 s and 1.6 s; the catalogue in 104 ms over HTTP.
 
 ### Not measured yet
 
-- Anything about a search in a browser tab: time, memory, download.
+- What a tab actually holds in memory, and the download over a real network
+  with compression. (Time in a tab is in 5a.)
 - Upstream's time per expansion, and where upstream's search time goes.
 - The whole bundle's size with both chemistry modules.
 - A second template set. Everything above is `bkms_metabolic`.
+
+## 5a. The first search in a real tab (stage 3)
+
+2026-12-05, Chrome on the arm64 laptop, the page served from localhost, the
+six-row fixture catalogue, three iterations. Not a benchmark: it is the first
+time any search ran in a browser at all.
+
+- It worked the first time it was loaded. Everything that runs in the worker
+  had already run under node through the same file
+  (`web/runtime/assemble.mjs`); the tab differs only in where bytes come from.
+- Boot, warm cache: 5.2 s. DuckDB 2.2 s, the ONNX session 1.4 s, the template
+  set 0.3 s, both chemistry modules and all seven crates under 0.1 s together.
+- MCTS, three iterations, through the dispatcher and the job queue with the
+  page polling every 250 ms: 6.8 s. Retro\*: 7.0 s.
+- The same search asked again: 0.25 s, answered by replaying the stored
+  recording. That is one poll interval; the replay itself is milliseconds.
+- The state file for both searches: 0.2 MB. Replayed under node with the
+  crates alone (no model, no catalogue, no chemistry) in 30 ms, to the same
+  digest the tab reported, which is also the digest the node arm of the same
+  searches gives.
+
+How it was checked: the tab saves a state file holding every recording and
+the content hash of the answer each replays to. `state-replay` runs them
+through the crates and must arrive at the same hashes. A recording edited
+after saving is caught (`nix/live/gateway_check.mjs` plants one).
+
+### The same on the VM, at a real budget (run 71)
+
+Headless Chromium 158 on the fermenter's VM, the real catalogue, 12 targets,
+30 iterations. `docs/equivalence/tab_search.md` has the table.
+
+- 12 of 12 searches have the same answer in the tab as under node, by
+  content hash, no tolerance. The first comparison in this project with
+  nothing to explain.
+- The tab was faster than node: 2,753 s against 2,845 s, every one of the
+  twelve by 2 to 5%. Same WASM, same ONNX Runtime Web build, one thread in
+  both. Not explained; the guess before measuring was that the tab would be
+  slower, since every question crosses a worker boundary and prices cross
+  two.
+- Boot is 17.4 s cold on the VM against 5.2 s on the laptop. DuckDB is the
+  largest part in both (6.7 s, 2.2 s), then creating the ONNX session
+  (4.1 s, 1.4 s). Neither is the 160 MB download.
+- The state file is 44.8 MB for 12 searches, 3.7 MB a search, where at 3
+  iterations it was 3.7 MB for all twelve. It keeps every expansion's
+  recording as text. That is the cost of "the trace, the cache and the
+  saved session are one file", and stage 5 has to deal with it.
+- Replaying that whole file with the crates alone: 29 s on the VM, for
+  searches that took 46 minutes live. A search asked again in the tab comes
+  back in 0.5 s.
+- The page's JS heap reads 149 MB, which excludes the worker and all WASM
+  memory, so it says little.
+- A stage-name worry that came to nothing: the experiment's stage names
+  leave out the budget, and the 30-iteration run followed the 3-iteration
+  pre-flight at the same commit. It ran again and did not reuse (346
+  expansions against 35).
 
 ## 6. Cases for the debug-recording demo, and for upstream
 
@@ -275,3 +340,6 @@ issues against upstream. Nothing has been filed.
   removed and the tie order matched; its page still reports run 61.
 - Retro\* has not been put to upstream's stack end to end.
 - An unexplained "Connection error" on one target in run 64.
+- Why the tab is 3% faster than node on the same searches.
+- Retro\* in a tab on the fermenter; it has only run in a laptop's Chrome.
+- The state file's size: 3.7 MB a search at 30 iterations.

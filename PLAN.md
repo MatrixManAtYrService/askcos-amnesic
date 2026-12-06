@@ -1393,8 +1393,18 @@ learned on the way, in the order it was learned, for the write-up.)
   template's outcomes come back in upstream's order. What is left is one
   target at the 200-route cap, where two routes tie exactly in upstream's
   filter scores and differ by one float32 step in the port's.
-- **The tab now carries two chemistry modules.** Stage 3 has to load both
-  and is where the second copy of RDKit gets sized.
+- **Stage 3: done, nothing differing** (`docs/equivalence/tab_search.md`,
+  run 71). Headless Chromium on the fermenter, the real catalogue, 12 targets
+  at 30 iterations: every search has the same answer in the tab as under
+  node, and the state file the tab saved (12 searches, 346 expansions)
+  replays with the crates alone to the tab's digest. The page is asked in
+  upstream's words, submit then poll. The tab took 97% of node's time; boot
+  is 17 s cold on the VM and 5 s on a laptop. What it turned up for later
+  stages: the state file is 3.7 MB a search at this budget, because it keeps
+  every expansion's recording as text, so stage 5's save wants compression
+  or a slimmer row; and the second RDKit is 2.0 MB beside the first's
+  1.4 MB, of a 273 MB page that is 160 MB model. Retro\* ran in the tab on a
+  laptop and was not in the fermenter run.
 - **The loop is not free.** "Expected negligible" above was wrong. Rerunning
   the search from the start after every expansion is about a third of the
   time at 100 iterations and grows with the square of the budget. It also
