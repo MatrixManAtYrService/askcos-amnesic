@@ -655,9 +655,10 @@ node. `--param budget=3` is a ten-minute pre-flight.
 Run 71, 12 targets at 30 iterations: both confirmed, 12 of 12 and 346
 expansions. `docs/equivalence/tab_search.md` has the times.
 
-The stage names carry the commit and the seed and not the budget, so two
-budgets at one commit run again only because a stage's arguments are part of
-what ferment keys it by.
+The stage names carry the commit and the seed and not the budget. Run 71
+(30 iterations) followed run 70 (3) at one commit and every stage ran
+again, because none of this experiment's stages is declared
+`checkpoint=True`. If one ever is, the budget has to go into its name first.
 
 ## Iterating without paying for everything again
 

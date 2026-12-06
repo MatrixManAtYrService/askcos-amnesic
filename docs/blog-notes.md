@@ -309,7 +309,8 @@ Headless Chromium 158 on the fermenter's VM, the real catalogue, 12 targets,
 - A stage-name worry that came to nothing: the experiment's stage names
   leave out the budget, and the 30-iteration run followed the 3-iteration
   pre-flight at the same commit. It ran again and did not reuse (346
-  expansions against 35).
+  expansions against 35). None of this experiment's stages is a
+  checkpoint, so none is ever reused.
 
 ## 6. Cases for the debug-recording demo, and for upstream
 
