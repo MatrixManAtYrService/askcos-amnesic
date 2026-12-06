@@ -850,6 +850,19 @@ came back from the cache and neither file existed. Outputs that outlive a
 rollback go under `state/`, beside the recordings; the volume is for what a
 checkpoint is a snapshot *of*.
 
+**A failed command waits for an attach only if it failed to fetch.** A stage
+that runs `nix build` or `nix run` goes through `stages.run_fetching`, which
+tries the command, and on failure with nobody attached has to decide whether
+an attach would help. It waits only when the output has a line that reads
+like a host not reached (`stages.FETCH_FAILURES`), says in the log which line
+that was, and gives up after 30 minutes (`ASKCOS_VERIFY_ATTACH_WAIT`, in
+seconds). Any other failure is raised at once, with `failed: ... not for want
+of an attach` in the log. It used to wait on every failure, without limit:
+run 75's page threw in its first second while the attach happened to be
+down, and the run sat for nine hours looking like a long search. The list of
+signs is a guess at what nix and curl print; a fetch failure worded some
+other way now fails the run where it used to wait, and belongs on the list.
+
 **An arm that builds something needs the hosts it fetches from.** The VM has
 no egress of its own, so a stage that runs `nix build` or `nix run` needs an
 attached client *and* every host it fetches from on that client's `outbound`

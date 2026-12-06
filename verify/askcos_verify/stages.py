@@ -127,26 +127,79 @@ def egress() -> bool:
         return probe.connect_ex(("127.0.0.1", outbound.VM_PORT)) == 0
 
 
-def run_fetching(command: str, *, what: str) -> str:
+# What a command prints when the thing it could not do was reach a host. A
+# failure with none of these in it failed for its own reasons, and waiting for
+# an attach would only hide it: run 75 sat for nine hours on a page that had
+# thrown in its first second.
+FETCH_FAILURES = (
+    "could not resolve host",
+    "couldn't resolve host",
+    "unable to download",
+    "cannot download",
+    "failed to connect",
+    "couldn't connect to server",
+    "connection refused",
+    "network is unreachable",
+    "connection timed out",
+    "temporary failure in name resolution",
+    "econnrefused",
+    "enotfound",
+    "eai_again",
+    "fetch failed",
+    "curl: (",
+    "error: unable to fetch",
+    "error: cannot fetch",
+)
+
+#: How long a run waits for an attach before it gives up, in seconds.
+ATTACH_WAIT = float(os.environ.get("ASKCOS_VERIFY_ATTACH_WAIT", 30 * 60))
+
+
+def fetch_failure(output: str) -> str | None:
+    """The last line of `output` that reads like a host not reached, if any."""
+    for line in reversed(output.splitlines()):
+        low = line.lower()
+        if any(sign in low for sign in FETCH_FAILURES):
+            return line.strip()[:300]
+    return None
+
+
+def run_fetching(command: str, *, what: str, wait: float | None = None) -> str:
     """Run something that may need to fetch, and wait for an attach if it does.
 
     The VM has no route of its own, so anything that fetches needs someone
     attached. It is tried first regardless, because a store that already has
     everything needs nobody: waiting up front would hang every detached run
-    for the sake of the first one. If it fails and there is no egress, that is
-    a wait rather than a failure — the run says what it is waiting on and
-    carries on by itself when the attach arrives.
+    for the sake of the first one.
+
+    If it fails, three things decide what happens. With egress there, it
+    failed for its own reasons. With none, and nothing in its output that
+    reads like a host not reached, likewise: the failure is raised at once
+    and the log says that egress was not what it lacked. Only a failure that
+    reads like a fetch is a wait. The wait says which line made it one, and
+    ends: after `wait` seconds with nobody attached the run fails with the
+    original output, so a detached run is never left waiting on nobody.
     """
     try:
         return run(command, what=what)
-    except subprocess.CalledProcessError:
+    except subprocess.CalledProcessError as failed:
         if egress():
             raise  # Egress was there, so it failed for its own reasons.
+        sign = fetch_failure(failed.output or "")
+        if sign is None:
+            note(failed=f"{what}: exit {failed.returncode}, and not for want of an attach")
+            raise
+        limit = ATTACH_WAIT if wait is None else wait
+        note(waiting=f"{what} could not fetch ({sign}); up to {limit / 60:.0f} min for an attach")
+        end = time.monotonic() + limit
         with outcome.waiting(
             f"someone attached to carry this VM's outbound connections ({what} has to fetch): "
             "run `askcos-verify attach`"
         ):
             while not egress():
+                if time.monotonic() > end:
+                    note(failed=f"{what}: nobody attached in {limit / 60:.0f} min")
+                    raise
                 time.sleep(10)
         return run(command, what=f"{what}, with egress this time")
 

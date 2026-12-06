@@ -1457,6 +1457,11 @@ Decided 2026-12-05, for later and not for the first build:
 - **The other datasets ship as Parquet too, eventually**, as the buyables
   do: the historian's reaction counts first among them, which is why the
   page answers zero for a chemical's history today.
+- **Load merges, and a session is shared whole** (decided 2026-12-06). A
+  loaded file is added to what the page holds, row by row. To share
+  something small, start from a blank page, build it, and save that. Later
+  the data model may be rethought so that part of a session can be split
+  off and shared on its own.
 
 Known and unsized: **drawing**. `nix/chem` exposes none, and upstream's
 `/api/draw` is its own Python over RDKit. The plan is RDKit's SVG drawer

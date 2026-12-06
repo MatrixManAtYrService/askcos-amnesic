@@ -129,3 +129,59 @@ def test_the_catalogue_is_not_written_on_the_snapshotted_volume() -> None:
     # And the seed files it is built from stay on the volume, because `data
     # push` puts them there and the seeding is what a checkpoint is of.
     assert stages.ASKCOS_STATE in stages.data_root().parents
+
+
+# -- run_fetching: when a failure is a wait ---------------------------------------
+
+
+class _Never:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _no_attach(monkeypatch, output: str) -> list[str]:
+    """`run` fails with `output`, nobody is attached; returns what was noted."""
+    import subprocess
+
+    said: list[str] = []
+
+    def run(command, *, what):
+        raise subprocess.CalledProcessError(1, command, output=output)
+
+    monkeypatch.setattr(stages, "run", run)
+    monkeypatch.setattr(stages, "egress", lambda: False)
+    monkeypatch.setattr(stages, "note", lambda **kw: said.extend(f"{k}: {v}" for k, v in kw.items()))
+    monkeypatch.setattr(stages.outcome, "waiting", lambda why: _Never())
+    monkeypatch.setattr(stages.time, "sleep", lambda s: None)
+    return said
+
+
+def test_a_failure_that_is_not_a_fetch_is_not_waited_on(monkeypatch) -> None:
+    # Run 75: the page threw, nobody was attached, and the run waited nine
+    # hours for a connection it had no use for.
+    import subprocess
+
+    said = _no_attach(monkeypatch, "Error: the page failed to boot: TypeError: Cannot read\n")
+    with pytest.raises(subprocess.CalledProcessError):
+        stages.run_fetching("true", what="driving the page", wait=3600)
+    assert any("not for want of an attach" in line for line in said)
+
+
+def test_a_failed_fetch_waits_and_the_wait_ends(monkeypatch) -> None:
+    import subprocess
+
+    said = _no_attach(monkeypatch, "building x\ncurl: (7) Failed to connect to 127.0.0.1\nerror: 1\n")
+    with pytest.raises(subprocess.CalledProcessError):
+        stages.run_fetching("true", what="building", wait=0)
+    assert any(line.startswith("waiting: ") and "curl: (7)" in line for line in said)
+    assert any("nobody attached" in line for line in said)
+
+
+def test_which_line_made_it_a_fetch() -> None:
+    assert stages.fetch_failure("ok\nwarning: unable to download 'https://x': 6\nmore") == (
+        "warning: unable to download 'https://x': 6"
+    )
+    assert stages.fetch_failure("waited 120000 ms for the shell\nexit 1") is None
