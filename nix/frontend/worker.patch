@@ -1,0 +1,17 @@
+--- a/vite.config.js	2026-12-05 21:22:27
++++ b/vite.config.js	2026-12-05 21:22:27
+@@ -45,10 +45,13 @@
+       registerType: "autoUpdate",
+       injectRegister: "auto",
+       workbox: {
++        // askcos_amnesic: the worker also hands the page what the browser loads
++        // from /api/ by URL. See web/frontend/sw.js.
++        importScripts: ["amnesic-sw.js"],
+         maximumFileSizeToCacheInBytes: 20 * 1024 ** 2,
+         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+         cleanupOutdatedCaches: true,
+-        navigateFallbackDenylist: [/^\/sso-callback/, /^\/auth/]
++        navigateFallbackDenylist: [/^\/sso-callback/, /^\/auth/, /^\/api\//, /^\/amnesic-runtime\//]
+       },
+       devOptions: {
+         enabled: true,

@@ -2,8 +2,13 @@
 //
 // usage: node headless.mjs <chromium> <page dir> [out.json] [port] \
 //          [--path /index.html] [--ready __ready] [--call __runCorpus] \
-//          [--run-minutes 30] \
+//          [--run-minutes 30] [--inject script.js] [--spa] \
 //          [--overlay served/name=file ...]
+//
+// `--inject` evaluates a script in the page before waiting for the ready
+// flag: for a page that is not ours to put a test hook in (upstream's
+// frontend), the hook arrives this way and the page is served untouched.
+// `--spa` is passed to the server.
 //
 // The four options exist because the page is not one page: the retro step and
 // the pricer boot different things and are asked different questions, and a
@@ -24,16 +29,18 @@
 // What it needs is small — open a tab, wait for the page to say it is ready,
 // call one function, take the result.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const argv = process.argv.slice(2);
-const options = { path: "/", ready: "__ready", call: "__runCorpus", "run-minutes": "30", overlay: [] };
+const options = { path: "/", ready: "__ready", call: "__runCorpus", "run-minutes": "30", inject: "", overlay: [] };
+let spa = false;
 const positional = [];
 for (let at = 0; at < argv.length; at += 1) {
   const name = argv[at].startsWith("--") ? argv[at].slice(2) : null;
   if (name === "overlay") options.overlay.push(argv[++at]);
+  else if (name === "spa") spa = true;
   else if (name !== null && name in options) options[name] = argv[++at];
   else if (name !== null) {
     console.error(`headless: no such option as --${name}`);
@@ -74,7 +81,7 @@ const serverDir = new URL(".", import.meta.url).pathname;
 const digestPath = outPath === "-" ? join(mkdtempSync(join(tmpdir(), "digest-")), "d.json") : outPath;
 const server = spawn(
   process.execPath,
-  [join(serverDir, "serve.mjs"), pageDir, String(port), digestPath, ...options.overlay],
+  [join(serverDir, "serve.mjs"), pageDir, String(port), digestPath, ...(spa ? ["--spa"] : []), ...options.overlay],
   { stdio: ["ignore", "pipe", "inherit"] }
 );
 server.stdout.setEncoding("utf8");
@@ -207,6 +214,28 @@ const transient = (error) =>
   /Execution context was destroyed|Cannot find context|Inspected target navigated/i.test(
     error.message
   );
+
+// A script of the driver's own, for a page with no hook of its own. It is
+// evaluated once the document has loaded; the retry is for the navigation
+// still under way.
+if (options.inject) {
+  const source = readFileSync(options.inject, "utf8");
+  const injectDeadline = Date.now() + 60_000;
+  for (;;) {
+    try {
+      const state = await evaluate("document.readyState", 30_000);
+      if (state === "complete" || state === "interactive") {
+        await evaluate(source, 30_000);
+        break;
+      }
+    } catch (error) {
+      if (!transient(error)) throw error;
+    }
+    if (Date.now() > injectDeadline) throw new Error("the page never loaded far enough to inject into");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  log(`injected ${options.inject}`);
+}
 
 log(`waiting for ${options.path} to set window.${options.ready}...`);
 const bootDeadline = Date.now() + BOOT_TIMEOUT_MS;

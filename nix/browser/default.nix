@@ -64,6 +64,8 @@ let
     cp -r ${../../amnesic} $out/amnesic
     mkdir -p $out/planner-chem $out/filter $out/scorer $out/pricer
     cp ${chem.planner}/chem.mjs ${chem.planner}/chem.wasm $out/planner-chem/
+    mkdir -p $out/gateway-chem
+    cp ${chem.gateway}/chem.mjs ${chem.gateway}/chem.wasm $out/gateway-chem/
     for module in expand_one fast_filter scscore mcts retro_star; do
       cp -r ${modulesWasm}/$module $out/module/
     done
@@ -72,10 +74,10 @@ let
     cp ${pricerFiles}/catalogue.mjs $out/pricer/catalogue.mjs
 
     chmod -R u+w $out
-    du -shc $out/chem $out/planner-chem $out/module $out/model $out/filter $out/scorer \
+    du -shc $out/chem $out/planner-chem $out/gateway-chem $out/module $out/model $out/filter $out/scorer \
             $out/ort $out/duckdb $out/duckdb-extensions $out/catalogue.parquet \
             $out/web $out/amnesic | tail -1 | cut -f1 > $out/.runtime-size
-    for part in chem planner-chem module model filter scorer ort duckdb duckdb-extensions; do
+    for part in chem planner-chem gateway-chem module model filter scorer ort duckdb duckdb-extensions; do
       echo "$part $(du -sk $out/$part | cut -f1)"
     done > $out/.runtime-parts
     # Everything the host serves, before compression. Not what one visitor
@@ -209,6 +211,7 @@ let
   runsBrowser = pkgs.stdenv.hostPlatform.isLinux;
 in
 {
+  inherit page driver runsBrowser;
   packages = {
     browser-page = page;
     browser-serve = serve;

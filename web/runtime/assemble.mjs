@@ -12,8 +12,8 @@
 //                           -> Promise<{ query(sql) -> rows, bytes, close() }>
 //                              with the catalogue registered under CATALOGUE
 //
-// `kind` names a directory: chem, plannerChem, module, model, filter, scorer,
-// ort, pricer. Node reads them off disk; the worker fetches them from the
+// `kind` names a directory: chem, plannerChem, gatewayChem, module, model,
+// filter, scorer, ort, pricer. Node reads them off disk; the worker fetches them from the
 // host that served the page.
 //
 // The inference backend is ONNX Runtime Web's CPU-WASM build in both places,
@@ -24,6 +24,8 @@ import { sha256 } from "../../amnesic/digest.mjs";
 
 export const MODULES = ["expand_one", "template_relevance", "fast_filter", "scscore", "pricer", "mcts", "retro_star"];
 
+
+const GATEWAY_CHEMISTRY = ["canonicalize", "validate", "exactMolWt", "drawMolecule", "drawReaction"];
 
 const now = () => (typeof performance === "object" ? performance.now() : Date.now());
 
@@ -60,6 +62,11 @@ export async function assemble(io, { model = "bkms_metabolic" } = {}) {
   // and spells molecules differently; a search asks this one.
   const plannerChem = await timed("planner chem", async () =>
     (await io.module("plannerChem", "chem.mjs")).default());
+
+  // What upstream's gateway does with RDKit in its own process, between
+  // searches: see `nix/chem/gateway.cpp`. No search asks it anything.
+  const gatewayChem = await timed("gateway chem", async () =>
+    (await io.module("gatewayChem", "chem.mjs")).default());
 
   const modules = await timed("modules", () => assembleModules(io));
   const planners = plannersOf(modules);
@@ -129,7 +136,27 @@ export async function assemble(io, { model = "bkms_metabolic" } = {}) {
     planners,
     modules,
     timings,
-    versions: { rdkit: chem.rdkitVersion(), planner_rdkit: plannerChem.rdkitVersion(), ort: ort.env.versions.common },
+    // The gateway's own answers, for `web/runtime/frontend.mjs`.
+    gateway: {
+      chemistry(op, ...args) {
+        if (!GATEWAY_CHEMISTRY.includes(op)) throw new Error(`the gateway's chemistry has no ${op}`);
+        return gatewayChem[op](...args);
+      },
+      // `Pricer.list_sources`: every source named, and "none" if a row has none.
+      async sources() {
+        const rows = await catalogue.query(
+          `SELECT DISTINCT '' AS smiles, 0 AS ppg, source FROM read_parquet('${CATALOGUE}')`
+        );
+        const named = rows.map((row) => row.source).filter((source) => source).sort();
+        return rows.some((row) => !row.source) ? [...named, "none"] : named;
+      },
+    },
+    versions: {
+      rdkit: chem.rdkitVersion(),
+      planner_rdkit: plannerChem.rdkitVersion(),
+      gateway_rdkit: gatewayChem.rdkitVersion(),
+      ort: ort.env.versions.common,
+    },
     // What a saved session says it was made against. A hash of the bytes this
     // runtime actually holds, so it is about what answered and not about what
     // a build meant to ship.

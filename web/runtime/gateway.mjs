@@ -15,8 +15,9 @@
 //   store     `amnesic/state.mjs`
 //   jobs      `amnesic/jobs.mjs`
 //
-// What is here so far is the tree search. Every other path is the
-// dispatcher's 501, by name.
+// The tree search is here. What a frontend asks around one (the controller,
+// saved results, the lists a settings panel shows, drawings) is in
+// `frontend.mjs`. Every other path is the dispatcher's 501, by name.
 //
 // # What a search leaves behind
 //
@@ -32,6 +33,7 @@ import { Refused, makeDispatcher } from "../../amnesic/dispatch.mjs";
 import { FAILURE, PENDING, STARTED, SUCCESS } from "../../amnesic/jobs.mjs";
 import { canonical, contentHash, sha256 } from "../../amnesic/digest.mjs";
 import { upstreamResults } from "./expand.mjs";
+import { frontendRoutes } from "./frontend.mjs";
 
 export const PLANNERS = { mcts: "mcts", "retro-star": "retro_star" };
 
@@ -53,7 +55,10 @@ const absent = (value) => value === undefined || value === null;
 // The rule is the port's everywhere: an option this build does not implement
 // is refused by name. A default that differs from upstream's would give
 // plausible routes upstream would not, and nothing on the screen would say so.
-export function translate(planner, body) {
+//
+// `models` is the template sets this build holds; with none given, the name
+// is not checked here.
+export function translate(planner, body, models = null) {
   if (!body || typeof body !== "object") refuse("a search needs a JSON body");
   only("the request", body, [
     "smiles", "description", "tags", "expand_one_options", "build_tree_options",
@@ -69,7 +74,11 @@ export function translate(planner, body) {
     "atom_map_backend", "cluster_precursors", "cluster_setting", "extract_template",
     "return_reacting_atoms", "selectivity_check",
   ]);
-  for (const flag of ["cluster_precursors", "extract_template", "return_reacting_atoms", "selectivity_check"]) {
+  // `return_reacting_atoms` is not among them. Upstream's planners send
+  // `false` to `expand_one` whatever a search was asked (`api/expand_one_api.py`:
+  // "Tree search always disables atom mapping"), and its frontend asks for
+  // `true` by default; so it is read and not obeyed here, as it is there.
+  for (const flag of ["cluster_precursors", "extract_template", "selectivity_check"]) {
     if (expand[flag]) refuse(`expand_one_options.${flag}`);
   }
   const backends = expand.retro_backend_options;
@@ -79,9 +88,18 @@ export function translate(planner, body) {
     refuse("a search has to name its retro_backend_options");
   }
   const named = backends.map((backend) => {
-    only("retro_backend_options", backend, ["retro_backend", "retro_model_name", "max_num_templates", "max_cum_prob"]);
+    // `threshold` and `top_k` are read by upstream's `retrosim` backend and by
+    // no other, and every request carries them.
+    only("retro_backend_options", backend, [
+      "retro_backend", "retro_model_name", "max_num_templates", "max_cum_prob", "attribute_filter", "threshold", "top_k",
+    ]);
+    if (backend.attribute_filter?.length) refuse("retro_backend_options.attribute_filter");
     for (const field of ["retro_backend", "retro_model_name", "max_num_templates", "max_cum_prob"]) {
       if (absent(backend[field])) refuse(`a retro backend has to say its ${field}`);
+    }
+    if (backend.retro_backend !== "template_relevance") refuse(`the retro backend ${backend.retro_backend}`);
+    if (models && !models.includes(backend.retro_model_name)) {
+      refuse(`the template set ${backend.retro_model_name}; this build has ${models.join(", ")}`);
     }
     if (!absent(expand.template_max_count) && expand.template_max_count !== backend.max_num_templates) {
       refuse("template_max_count differing from the backend's max_num_templates");
@@ -121,6 +139,11 @@ export function translate(planner, body) {
   }
   if (tree.complexity_distance_guidance) refuse("build_tree_options.complexity_distance_guidance");
   if (tree.use_value_network) refuse("build_tree_options.use_value_network");
+  // The gateway's default for Retro* is the value network on, so a request
+  // that does not say has asked for it.
+  if (planner === "retro_star" && absent(tree.use_value_network)) {
+    refuse("build_tree_options.use_value_network left to upstream's default, which is on; say false");
+  }
   if (!absent(tree.buyables_source) && tree.buyables_source.length > 0) refuse("build_tree_options.buyables_source");
   if (absent(tree.max_iterations)) {
     // Upstream's other bound is `expansion_time`, a wall clock: the same
@@ -203,7 +226,7 @@ export const answerHash = (text) => contentHash(JSON.parse(text));
 export function makeGateway({ runtime, store, jobs, model = "bkms_metabolic" }) {
   // One search: from the store if it is there, live if it is not.
   async function search(planner, body) {
-    const { target, options, expandOptions } = translate(planner, body);
+    const { target, options, expandOptions } = translate(planner, body, [model]);
     const key = await contentHash({ planner, target, options, expandOptions });
     const held = store.get("searches", key);
     if (held) {
@@ -246,7 +269,7 @@ export function makeGateway({ runtime, store, jobs, model = "bkms_metabolic" }) 
       handle: ({ body }) => {
         // Translated here as well as in the job, so that a request this build
         // cannot run is refused at the door and not from inside a task.
-        translate(planner, body);
+        translate(planner, body, [model]);
         return jobs.submit(`tree-search/${segment}`, () => search(planner, body));
       },
     });
@@ -261,6 +284,12 @@ export function makeGateway({ runtime, store, jobs, model = "bkms_metabolic" }) 
     path: "/api/legacy/celery/task/:id",
     handle: ({ params }) => taskView(params.id, jobs.get(params.id)),
   });
+
+  if (runtime.chemistry) {
+    routes.push(...frontendRoutes({
+      runtime, store, jobs, model, search, translate: (planner, body) => translate(planner, body, [model]),
+    }));
+  }
 
   const missing = [];
   const dispatcher = makeDispatcher(routes, { missing: (call) => missing.push(call) });

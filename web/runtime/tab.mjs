@@ -29,6 +29,8 @@ export async function bootTab({ base, model = "bkms_metabolic", build = {} }) {
     search: (...args) => remote.call("search", ...args),
     replay: (...args) => remote.call("replay", ...args),
     spent: () => remote.call("spent"),
+    chemistry: (...args) => remote.call("chemistry", ...args),
+    sources: () => remote.call("sources"),
   };
   const store = makeStore({ build: { ...build, versions: info.versions }, datasets: info.datasets });
   const jobs = makeJobs();

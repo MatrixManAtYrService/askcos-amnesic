@@ -173,6 +173,50 @@ let
 
   variants = lib.mapAttrs buildChem rdkits;
 
+  # What upstream's gateway does with RDKit in its own process: see
+  # `gateway.cpp`. One module more, so that the two a search runs on stay the
+  # bytes that were measured.
+  buildGateway = rdkit: pkgs.stdenv.mkDerivation {
+    pname = "askcos-gateway-chem-wasm";
+    version = "0.1.0";
+    src = ./.;
+
+    nativeBuildInputs = [ emscripten pkgs.nodejs ];
+    dontStrip = true;
+    dontFixup = true;
+
+    buildPhase = ''
+      runHook preBuild
+      ${emSetup}
+      mkdir -p out
+      em++ -std=c++20 ${cxxFlags} \
+        -I${rdkit}/include/rdkit -I${rdkit.boost.dev}/include \
+        -DRDK_BUILD_COORDGEN_SUPPORT=OFF \
+        gateway.cpp \
+        ${rdkit}/lib/*.a \
+        -lembind \
+        -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createGatewayChemModule \
+        -sENVIRONMENT=web,worker,node \
+        -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB -sSTACK_SIZE=4MB \
+        -o out/chem.mjs
+      runHook postBuild
+    '';
+
+    doCheck = true;
+    checkPhase = ''
+      runHook preCheck
+      node gateway_test.mjs out/chem.mjs
+      runHook postCheck
+    '';
+
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out
+      cp out/chem.mjs out/chem.wasm $out/
+      runHook postInstall
+    '';
+  };
+
   # The default tracks the RDKit the committed recording was made with, which
   # is what makes the comparison exact: at the same version a fingerprint
   # difference is a failure rather than an allowance, and the comparator says
@@ -190,4 +234,9 @@ let
   # were ones the old release reads and the planners' release refuses.
   planner = "2026.03.6";
 in
-variants.${default} // { inherit variants orderCheck; planner = variants.${planner}; }
+variants.${default} // {
+  inherit variants orderCheck;
+  planner = variants.${planner};
+  # Upstream's gateway is on the planners' release (`Dockerfile_app`).
+  gateway = buildGateway rdkits.${planner};
+}

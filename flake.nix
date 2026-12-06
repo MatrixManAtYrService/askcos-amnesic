@@ -83,21 +83,29 @@
             inherit pkgs lib duckdb;
             modulesWasm = modules.wasm;
           };
+          frontend = import ./nix/frontend {
+            inherit pkgs lib;
+            src = inputs.askcos-vue-nginx;
+            runtimePage = browser.page;
+            serveScript = ./nix/browser/serve.mjs;
+            inherit (browser) driver runsBrowser;
+          };
         in
         f {
           inherit system pkgs upstream weights chem modules harness browser scscoreRun fastFilterRun
-            expandOneRun mctsRun retroStarRun duckdb pricerRun liveRun;
+            expandOneRun mctsRun retroStarRun duckdb pricerRun liveRun frontend;
         });
     in
     {
       packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun
-        , expandOneRun, mctsRun, retroStarRun, duckdb, pricerRun, liveRun, ... }:
-        upstream.packages // {
+        , expandOneRun, mctsRun, retroStarRun, duckdb, pricerRun, liveRun, frontend, ... }:
+        upstream.packages // frontend.packages // {
           default = upstream.packages.upstream-stack;
 
           # Phase 1: the chemistry module and the first ported module.
           inherit chem;
           rdkit-wasm = chem.rdkit;
+          chem-gateway = chem.gateway;
         } // lib.concatMapAttrs
           (version: drv:
             let tag = lib.replaceStrings [ "." ] [ "_" ] version; in
@@ -134,7 +142,7 @@
           state-replay = liveRun.replay;
         } // browser.packages);
 
-      apps = forAllSystems ({ system, harness, browser, ... }:
+      apps = forAllSystems ({ system, harness, browser, frontend, ... }:
         let
           self = inputs.self.packages.${system};
           named = name: { type = "app"; program = "${self.${name}}/bin/${name}"; };
@@ -145,7 +153,7 @@
           upstream-smoke = named "upstream-smoke";
         } // lib.mapAttrs
           (name: drv: { type = "app"; program = "${drv}/bin/${name}"; })
-          (harness.apps // browser.apps));
+          (harness.apps // browser.apps // frontend.apps));
 
       checks = forAllSystems ({ harness, modules, chem, pricerRun, expandOneRun, mctsRun, retroStarRun, liveRun, ... }:
         harness.checks // {

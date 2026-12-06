@@ -1,0 +1,31 @@
+--- a/src/common/api.js	2026-12-05 21:10:22
++++ b/src/common/api.js	2026-12-05 21:10:22
+@@ -1,5 +1,10 @@
+ import { useFastapiStore } from "@/store/fastapi";
+ 
++// askcos_amnesic: the two `fetch` calls below go to the page's own dispatcher
++// when one is installed, and to the network as upstream wrote them when not.
++// This is the whole of the patch.
++const send = (...args) => (globalThis.amnesicFetch || fetch)(...args);
++
+ const redactForLog = (data) => {
+   if (!data || data instanceof FormData || typeof data !== "object") {
+     return data;
+@@ -67,7 +72,7 @@
+       options.body = data instanceof FormData ? data : JSON.stringify(data);
+     }
+ 
+-    const response = await fetch(url, options);
++    const response = await send(url, options);
+     const json = await this.fetchHandler(response);
+ 
+     fastapiStore.logs.unshift({
+@@ -89,7 +94,7 @@
+ 
+   async jsonRpc(endpoint, method, params = {}, extraHeaders = {}) {
+     const headers = { ...this.getHeaders({}), ...extraHeaders };
+-    const response = await fetch(endpoint, {
++    const response = await send(endpoint, {
+       method: "POST",
+       headers,
+       body: JSON.stringify({

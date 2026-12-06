@@ -10,11 +10,12 @@ import { pathToFileURL } from "node:url";
 const load = (path) => import(pathToFileURL(resolve(path)).href);
 
 export function nodeIo(dirs) {
-  const { chemDir, plannerChemDir, moduleDir, modelDir, filterDir, scorerDir, duckdbDir, ortDir, pricerDir,
+  const { chemDir, plannerChemDir, gatewayChemDir, moduleDir, modelDir, filterDir, scorerDir, duckdbDir, ortDir, pricerDir,
     cataloguePath } = dirs;
   const where = {
     chem: chemDir,
     plannerChem: plannerChemDir,
+    gatewayChem: gatewayChemDir,
     module: moduleDir,
     model: modelDir,
     filter: filterDir,

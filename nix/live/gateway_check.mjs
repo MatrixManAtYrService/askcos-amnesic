@@ -128,12 +128,19 @@ serve(channel.port1, {
     return { text, request, expansions, expansionTexts, rounds, replayMs };
   },
   replay: (planner, requestText) => runtime.planners[planner].replay(requestText),
+  chemistry: (op, ...args) => runtime.gateway.chemistry(op, ...args),
+  sources: () => runtime.gateway.sources(),
 });
 const remote = client(channel.port2);
 const store = makeStore({ build: { versions: runtime.versions }, datasets: runtime.datasets });
 const jobs = makeJobs();
 const gateway = makeGateway({
-  runtime: { search: (...args) => remote.call("search", ...args), replay: (...args) => remote.call("replay", ...args) },
+  runtime: {
+    search: (...args) => remote.call("search", ...args),
+    replay: (...args) => remote.call("replay", ...args),
+    chemistry: (...args) => remote.call("chemistry", ...args),
+    sources: () => remote.call("sources"),
+  },
   store,
   jobs,
   model,
@@ -207,6 +214,13 @@ check(
 const star = { ...body(3) };
 star.build_tree_options = { ...star.build_tree_options };
 delete star.build_tree_options.exploration_weight;
+const unsaid = await gateway.dispatch({ method: "POST", url: "/api/tree-search/retro-star/call-sync", body: star });
+check(
+  "Retro* with the value network left to upstream's default, which is on, is refused",
+  unsaid.status === 422 && unsaid.body.detail.includes("use_value_network"),
+  unsaid.body.detail
+);
+star.build_tree_options.use_value_network = false;
 const starred = await gateway.dispatch({ method: "POST", url: "/api/tree-search/retro-star/call-sync", body: star });
 check(
   "Retro* answers on its own path",
@@ -232,6 +246,149 @@ const unread = await gateway.dispatch({ method: "POST", url: "/api/tree-search/m
 check("an option this build has never heard of is refused by name", unread.status === 422 && unread.body.detail.includes("something_new"));
 const elsewhere = await gateway.dispatch({ url: "/api/buyables/?q=CCO" });
 check("an unported path says so", elsewhere.status === 501 && gateway.missing.length === 1, elsewhere.body.detail);
+
+// -- what the frontend asks around a search ------------------------------------------
+{
+  const get = (url) => gateway.dispatch({ url });
+  const post = (url, sent) => gateway.dispatch({ method: "POST", url, body: sent });
+
+  // The body upstream's Tree Builder posts, with its defaults: reacting atoms
+  // asked for, an empty attribute filter, retrosim's fields on every backend.
+  const asked = () => {
+    const one = { backend: "mcts", description: "aspirin", run_async: false, ...body(3) };
+    one.expand_one_options.return_reacting_atoms = true;
+    Object.assign(one.expand_one_options.retro_backend_options[0], { attribute_filter: [], threshold: 0.3 });
+    return one;
+  };
+  const elsewhereModel = asked();
+  elsewhereModel.expand_one_options.retro_backend_options[0].retro_model_name = "reaxys";
+  const noModel = await post("/api/tree-search/controller/call-async", elsewhereModel);
+  check(
+    "a template set this build does not hold is refused by name, and no result is filed",
+    noModel.status === 422 && noModel.body.detail.includes("reaxys") && (await get("/api/results/list")).body.length === 0,
+    noModel.body.detail
+  );
+
+  const before = searches;
+  const task = await post("/api/tree-search/controller/call-async", asked());
+  check("the controller answers with a task id", task.status === 200 && typeof task.body === "string", JSON.stringify(task.body));
+  const filed = (await get("/api/results/list")).body;
+  check(
+    "a result is filed before the search runs, without its result or settings",
+    filed.length === 1 && ["pending", "started"].includes(filed[0].result_state) && filed[0].target_smiles === body(3).smiles &&
+      filed[0].description === "aspirin" && !("result" in filed[0]) && !("settings" in filed[0]) && filed[0].user === "guest",
+    filed[0]?.result_state
+  );
+  const id = filed[0].result_id;
+  const early = await get(`/api/results/retrieve?result_id=${id}`);
+  check("a result not finished is a 409", early.status === 409, early.body.detail);
+  await jobs.idle();
+  const done = (await get(`/api/legacy/celery/task/${task.body}/`)).body;
+  check(
+    "the finished task names the result, and the search came from the store",
+    done.complete === true && done.output.result.result_id === id && searches === before,
+    done.message
+  );
+  const listed = (await get("/api/results/list")).body[0];
+  check(
+    "the filed result is complete and counts its routes",
+    listed.result_state === "completed" && listed.num_trees === result.uds.pathways.length,
+    `${listed.num_trees} route(s)`
+  );
+
+  const kept = await get(`/api/results/retrieve?result_id=${id}`);
+  const uds = kept.body.result?.uds;
+  check(
+    "the result read back is the search's, replayed, with its settings",
+    kept.status === 200 && kept.body.result.result_id === id && kept.body.settings.build_tree_options.max_iterations === 3 &&
+      canonical(uds.pathways) === canonical(result.uds.pathways) && canonical(uds.graph) === canonical(result.uds.graph),
+    kept.body.detail
+  );
+  const chemicals = Object.values(uds.node_dict).filter((node) => node.type === "chemical");
+  check(
+    "every chemical read back has a molecular weight",
+    chemicals.length > 0 && chemicals.every((node) => typeof node.molwt === "number" && node.molwt > 0),
+    `${chemicals.length} chemical(s)`
+  );
+  // A target the fixture catalogue can make, so that there is a route: ethyl
+  // acetate, from the ethanol and the acetic acid it holds.
+  const ester = asked();
+  ester.smiles = "CCOC(C)=O";
+  ester.backend = "retro_star";
+  ester.build_tree_options.use_value_network = false;
+  delete ester.build_tree_options.exploration_weight;
+  const esterTask = await post("/api/tree-search/controller/call-async", ester);
+  await jobs.idle();
+  const esterId = (await get(`/api/legacy/celery/task/${esterTask.body}/`)).body.output?.result?.result_id;
+  const made = (await get(`/api/results/retrieve?result_id=${esterId}`)).body.result?.uds;
+  check("Retro* through the controller finds ethyl acetate a route", (made?.pathways.length ?? 0) > 0, `${made?.pathways.length} route(s)`);
+
+  // One route's figures, worked out here from the node dictionary alone.
+  const route = made.pathways[0];
+  const told = made.pathways_properties[0];
+  const at = (uuid) => made.node_dict[made.uuid2smiles[uuid]];
+  const ids = [...new Set(route.flatMap((edge) => [edge.source, edge.target]))];
+  const reactions = ids.map(at).filter((node) => node.type === "reaction");
+  const sources = new Set(route.map((edge) => edge.source));
+  const targets = new Set(route.map((edge) => edge.target));
+  const leaves = ids.filter((one) => !sources.has(one)).map(at);
+  const root = at(ids.find((one) => !targets.has(one)));
+  const near = (a, b) => Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(b));
+  check(
+    "a route's figures are its reactions' and its leaves'",
+    told.num_reactions === reactions.length &&
+      near(told.min_plausibility, Math.min(...reactions.map((r) => r.plausibility))) &&
+      near(told.avg_score, reactions.reduce((sum, r) => sum + r.rxn_score_from_model, 0) / reactions.length) &&
+      near(told.atom_economy, root.molwt / leaves.reduce((sum, leaf) => sum + leaf.molwt, 0)) &&
+      told.depth >= 1 && told.depth <= reactions.length && typeof told.first_step_score === "number" &&
+      near(told.precursor_cost, leaves.reduce((sum, leaf) => sum + leaf.purchase_price, 0)),
+    JSON.stringify(told)
+  );
+
+  const valid = await post("/api/rdkit/validate/", { smiles: "CCO" });
+  const invalid = await post("/api/rdkit/validate/", { smiles: "C((" });
+  check(
+    "validate tells a molecule from text",
+    valid.body.correct_syntax === true && valid.body.valid_chem_name === true && invalid.body.correct_syntax === false
+  );
+  const spelled = await post("/api/rdkit/canonicalize/", { smiles: "OCC" });
+  const reaction = await post("/api/rdkit/canonicalize/", { smiles: "OCC.OC(C)=O>>CC(=O)OCC" });
+  const unspelled = await post("/api/rdkit/canonicalize/", { smiles: "C((" });
+  check(
+    "canonicalize spells a molecule and a reaction, and says when it cannot",
+    spelled.body.smiles === "CCO" && spelled.body.type === "mol" && reaction.body.type === "rxn" &&
+      reaction.body.smiles === "CC(=O)O.CCO>>CCOC(C)=O" && unspelled.status === 500,
+    reaction.body.smiles
+  );
+  const drawn = await get(`/api/draw/?smiles=${encodeURIComponent("CC(=O)Oc1ccccc1C(=O)O")}&transparent=true`);
+  const drawnReaction = await get(`/api/draw/?smiles=${encodeURIComponent("CCO.CC(=O)O>>CCOC(C)=O")}`);
+  const undrawn = await get(`/api/draw/?smiles=${encodeURIComponent("C((")}`);
+  check(
+    "a structure and a reaction are drawn as SVG, and text that is neither is a 400",
+    drawn.status === 200 && drawn.type === "image/svg+xml" && drawn.body.includes("<svg") &&
+      drawnReaction.status === 200 && drawnReaction.body.includes("<svg") && undrawn.status === 400,
+    `${drawn.body.length} and ${drawnReaction.body?.length} characters`
+  );
+  const sets = (await get("/api/template/sets/")).body;
+  const from = (await get("/api/buyables/sources")).body;
+  const status = (await get("/api/admin/get-backend-status")).body;
+  check(
+    "the settings panel is told this build's template set, sources and modules",
+    sets.template_sets.join() === model && Array.isArray(from.sources) && from.sources.length > 0 &&
+      status.modules.some((one) => one.name === "retro_template_relevance" && one.ready && one.available_model_names.join() === model),
+    `sources: ${from.sources.join(", ")}`
+  );
+  const me = (await get("/api/user/get-current-user")).body;
+  check("whoever asks is the guest", me.username === "guest" && me.is_superuser === false);
+
+  const gone = await gateway.dispatch({ method: "DELETE", url: `/api/results/destroy?result_id=${id}` });
+  const twice = await gateway.dispatch({ method: "DELETE", url: `/api/results/destroy?result_id=${id}` });
+  check(
+    "a result deleted is gone, and its recording is not",
+    gone.body.success === true && twice.status === 500 && (await get("/api/results/list")).body.length === 1 &&
+      (await get(`/api/results/retrieve?result_id=${id}`)).status === 404 && store.keys("searches").length > 0
+  );
+}
 
 // -- the state file, replayed with no service ---------------------------------------
 const saved = store.save();

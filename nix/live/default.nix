@@ -30,6 +30,8 @@ let
     chemDir = "${chem}";
     # The planners' RDKit, which is not the models': see `nix/chem`.
     plannerChemDir = "${chem.planner}";
+    # The gateway's own RDKit calls: see `nix/chem/gateway.cpp`.
+    gatewayChemDir = "${chem.gateway}";
     moduleDir = "${modulesWasm}";
     modelDir = "${model.onnx}";
     filterDir = "${weights.fastFilter.weights}";

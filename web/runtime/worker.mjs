@@ -21,6 +21,7 @@ function browserIo(base) {
   const where = {
     chem: "chem/",
     plannerChem: "planner-chem/",
+    gatewayChem: "gateway-chem/",
     module: "module/",
     model: "model/",
     filter: "filter/",
@@ -106,4 +107,6 @@ serve(self, {
     return found.replay(requestText);
   },
   spent: () => need().services.spent,
+  chemistry: (op, ...args) => need().gateway.chemistry(op, ...args),
+  sources: () => need().gateway.sources(),
 });

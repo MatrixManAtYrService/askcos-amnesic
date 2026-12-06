@@ -1,6 +1,10 @@
 // A static file server for the page, with the MIME types WASM needs.
 //
-// usage: node serve.mjs <directory> [port] [digest.json] [served/name=file ...]
+// usage: node serve.mjs <directory> [port] [digest.json] [--spa] [served/name=file ...]
+//
+// `--spa` answers a path that names no file and has no extension with
+// `/index.html`: a single-page application that keeps its place in the URL
+// (upstream's frontend does) is reloaded at paths only its router knows.
 //
 // Written out rather than borrowed because the page's whole claim is that a
 // host serving static files is enough, and that claim is only as good as the
@@ -34,8 +38,10 @@ const digestPath = resolve(process.argv[4] ?? "browser-digest.json");
 // is built from Mongo, the corpus is drawn per seed -- so they arrive here
 // instead. The page fetches the same URLs either way, and what it ships is a
 // fixture that answers when nothing is laid over it.
+const rest = process.argv.slice(5);
+const spa = rest.includes("--spa");
 const overlay = new Map(
-  process.argv.slice(5).map((pair) => {
+  rest.filter((one) => one !== "--spa").map((pair) => {
     const at = pair.indexOf("=");
     if (at < 1) {
       console.error(`serve: expected served/name=file, got ${pair}`);
@@ -56,6 +62,15 @@ const types = {
   ".onnx": "application/octet-stream",
   ".parquet": "application/vnd.apache.parquet",
   ".map": "application/json; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".eot": "application/vnd.ms-fontobject",
+  ".webmanifest": "application/manifest+json",
 };
 
 createServer((request, response) => {
@@ -90,17 +105,26 @@ createServer((request, response) => {
   const path = url.pathname === "/" ? "/index.html" : url.pathname;
   const laid = overlay.get(normalize(decodeURIComponent(path)));
   // Keep the request inside the served directory.
-  const file =
+  let file =
     laid ?? join(root, normalize(decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, ""));
   if (!laid && !file.startsWith(root)) {
     response.writeHead(403).end("outside the served directory");
     return;
   }
   let size;
-  try {
-    const stat = statSync(file);
+  const sized = (one) => {
+    const stat = statSync(one);
     if (stat.isDirectory()) throw new Error("directory");
-    size = stat.size;
+    return stat.size;
+  };
+  try {
+    try {
+      size = sized(file);
+    } catch (error) {
+      if (!spa || extname(path) !== "") throw error;
+      file = join(root, "index.html");
+      size = sized(file);
+    }
   } catch {
     response.writeHead(404).end("not found");
     console.log(`404 ${path}`);

@@ -1,0 +1,116 @@
+// The settings upstream's frontend starts from, for a build that holds one
+// template set and bounds a search by iterations.
+//
+// The frontend keeps its settings in `localStorage` and, with none saved,
+// uses defaults compiled into it: the `reaxys` template set, and a search
+// bounded by thirty seconds of wall clock. This build has neither. It would
+// refuse both by name (`web/runtime/gateway.mjs`), which is right and is also
+// a first search that fails for every visitor.
+//
+// So a visitor with no saved settings is given saved settings: upstream's
+// defaults, with the template set this build holds and an iteration bound.
+// Settings a visitor has saved are never touched, and nothing is patched in
+// the frontend; this writes what its own settings panel would write.
+//
+// A classic script and not a module: the frontend reads its settings as it
+// starts, so they have to be there before its module runs.
+//
+// `ITERATIONS` is this project's choice and not upstream's: there is no
+// number of iterations that is thirty seconds.
+(() => {
+  const ITERATIONS = 30;
+
+  // `src/store/init/settings.js`, at the flake's pin.
+  const pathPlanner = (model) => ({
+    retro_backend_options: [
+      {
+        retro_backend: "template_relevance",
+        retro_model_name: model,
+        max_num_templates: 1000,
+        max_cum_prob: 0.999,
+        attribute_filter: [],
+        threshold: 0.3,
+      },
+    ],
+    banned_chemicals: [],
+    banned_reactions: [],
+    use_fast_filter: true,
+    fast_filter_threshold: 0.001,
+    retro_rerank_backend: "relevance_heuristic",
+    atom_map_backend: "rxnmapper",
+    cluster_precursors: false,
+    cluster_setting: {
+      feature: "original",
+      cluster_method: "hdbscan",
+      fp_type: "morgan",
+      fp_length: 512,
+      fp_radius: 1,
+      classification_threshold: 0.2,
+    },
+    extract_template: false,
+    return_reacting_atoms: true,
+    selectivity_check: false,
+  });
+
+  const treeBuilder = (model) => ({
+    backend: "mcts",
+    expand_one_options: { template_max_count: 1000, template_max_cum_prob: 0.999, ...pathPlanner(model) },
+    build_tree_options: {
+      buyable_logic: "and",
+      buyables_source: null,
+      expansion_time: 30,
+      max_branching: 25,
+      max_depth: 5,
+      exploration_weight: 1,
+      return_first: false,
+      max_trees: 500,
+      max_chemicals: null,
+      max_reactions: null,
+      max_templates: null,
+      max_iterations: ITERATIONS,
+      max_ppg_logic: "none",
+      max_ppg: null,
+      max_scscore_logic: "none",
+      max_scscore: null,
+      chemical_property_logic: "none",
+      max_chemprop_c: null,
+      max_chemprop_n: null,
+      max_chemprop_o: null,
+      max_chemprop_h: null,
+      chemical_popularity_logic: "none",
+      min_chempop_reactants: 5,
+      min_chempop_products: 5,
+    },
+    enumerate_paths_options: {
+      path_format: "json",
+      json_format: "nodelink",
+      sorting_metric: "plausibility",
+      validate_paths: true,
+      score_trees: false,
+      cluster_trees: false,
+      cluster_method: "hdbscan",
+      min_samples: 5,
+      min_cluster_size: 5,
+      paths_only: false,
+      max_paths: 200,
+    },
+    run_async: false,
+  });
+
+  // The frontend's own encoding: `encodeURIComponent(JSON.stringify(...))`.
+  function seedSettings(storage, model) {
+    const seeded = [];
+    for (const [key, value] of [
+      ["interactive_path_planner_settings", pathPlanner(model)],
+      ["tree_builder_settings", treeBuilder(model)],
+    ]) {
+      if (storage.getItem(key) === null) {
+        storage.setItem(key, encodeURIComponent(JSON.stringify(value)));
+        seeded.push(key);
+      }
+    }
+    return seeded;
+  }
+
+  globalThis.amnesicDefaults = { ITERATIONS, seedSettings };
+})();
