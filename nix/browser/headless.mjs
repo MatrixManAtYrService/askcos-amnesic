@@ -3,7 +3,19 @@
 // usage: node headless.mjs <chromium> <page dir> [out.json] [port] \
 //          [--path /index.html] [--ready __ready] [--call __runCorpus] \
 //          [--run-minutes 30] [--inject script.js] [--spa] \
-//          [--overlay served/name=file ...]
+//          [--overlay served/name=file ...] \
+//          [--origin https://host:port] [--trust-spki <base64 sha256>]
+//
+// `--origin` drives a page somebody else is serving, and starts no server:
+// the page directory is then not read, and `-` will do for it. The browser
+// is told to resolve no name at all, so anything the page asks of a host
+// other than that one fails, as it would with the network unplugged; and
+// every address any document or worker of the page requested is written to
+// `<out.json>.page.json`, with whether the page was a secure context, was
+// cross-origin isolated, and had its service worker. `--trust-spki` is
+// chromium's `--ignore-certificate-errors-spki-list`: one certificate's key
+// trusted by this throwaway profile, for a host whose authority is not in
+// the machine's store.
 //
 // `--inject` evaluates a script in the page before waiting for the ready
 // flag: for a page that is not ours to put a test hook in (upstream's
@@ -34,7 +46,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const argv = process.argv.slice(2);
-const options = { path: "/", ready: "__ready", call: "__runCorpus", "run-minutes": "30", inject: "", overlay: [] };
+const options = { path: "/", ready: "__ready", call: "__runCorpus", "run-minutes": "30", inject: "", origin: "", "trust-spki": "", overlay: [] };
 let spa = false;
 const positional = [];
 for (let at = 0; at < argv.length; at += 1) {
@@ -77,23 +89,30 @@ const deadline = (ms, what) =>
 
 // ---------------------------------------------------------------- the server
 
-const serverDir = new URL(".", import.meta.url).pathname;
 const digestPath = outPath === "-" ? join(mkdtempSync(join(tmpdir(), "digest-")), "d.json") : outPath;
-const server = spawn(
-  process.execPath,
-  [join(serverDir, "serve.mjs"), pageDir, String(port), digestPath, ...(spa ? ["--spa"] : []), ...options.overlay],
-  { stdio: ["ignore", "pipe", "inherit"] }
-);
-server.stdout.setEncoding("utf8");
-const serving = new Promise((resolve) => {
-  server.stdout.on("data", (chunk) => {
-    if (chunk.includes("serving")) resolve();
-    // One line per request is how a missing asset announces itself.
-    for (const line of chunk.split("\n")) if (line.startsWith("404")) log(`server: ${line}`);
+let server = null;
+let origin = options.origin.replace(/\/+$/, "");
+if (!origin) {
+  const serverDir = new URL(".", import.meta.url).pathname;
+  server = spawn(
+    process.execPath,
+    [join(serverDir, "serve.mjs"), pageDir, String(port), digestPath, ...(spa ? ["--spa"] : []), ...options.overlay],
+    { stdio: ["ignore", "pipe", "inherit"] }
+  );
+  server.stdout.setEncoding("utf8");
+  const serving = new Promise((resolve) => {
+    server.stdout.on("data", (chunk) => {
+      if (chunk.includes("serving")) resolve();
+      // One line per request is how a missing asset announces itself.
+      for (const line of chunk.split("\n")) if (line.startsWith("404")) log(`server: ${line}`);
+    });
   });
-});
-await Promise.race([serving, deadline(30_000, "waiting for the static server")]);
-log(`serving ${pageDir} on 127.0.0.1:${port}`);
+  await Promise.race([serving, deadline(30_000, "waiting for the static server")]);
+  log(`serving ${pageDir} on 127.0.0.1:${port}`);
+  origin = `http://127.0.0.1:${port}`;
+} else {
+  log(`driving ${origin}, served by somebody else`);
+}
 
 // -------------------------------------------------------------- the browser
 
@@ -112,6 +131,10 @@ const browser = spawn(
     "--no-default-browser-check",
     "--disable-extensions",
     "--js-flags=--max-old-space-size=4096",
+    // Somebody else's page: no name resolves, so only an address reaches
+    // anything, and the one certificate named is the one trusted.
+    ...(options.origin ? [`--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE ${new URL(options.origin).hostname}`] : []),
+    ...(options["trust-spki"] ? [`--ignore-certificate-errors-spki-list=${options["trust-spki"]}`] : []),
     "about:blank",
   ],
   { stdio: ["ignore", "ignore", "pipe"] }
@@ -134,6 +157,7 @@ log(`chromium at ${browserWs}`);
 
 let nextId = 0;
 const pending = new Map();
+const requested = [];
 const socket = new WebSocket(browserWs);
 await new Promise((resolve, reject) => {
   socket.addEventListener("open", resolve, { once: true });
@@ -163,6 +187,13 @@ socket.addEventListener("message", (event) => {
   if (message.method === "Runtime.exceptionThrown") {
     log(`page threw: ${message.params.exceptionDetails?.exception?.description ?? "?"}`);
   }
+  // Every address asked for, by the page, its frames and its workers.
+  if (message.method === "Network.requestWillBeSent") requested.push(message.params.request.url);
+  if (message.method === "Target.attachedToTarget") {
+    const child = message.params.sessionId;
+    send("Network.enable", {}, child).catch(() => {});
+    send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, child).catch(() => {});
+  }
   if (message.method === "Inspector.targetCrashed") {
     log("the tab crashed (out of memory, most likely)");
   }
@@ -176,11 +207,15 @@ const send = (method, params = {}, sessionId) => {
   });
 };
 
-const { targetId } = await send("Target.createTarget", {
-  url: `http://127.0.0.1:${port}${options.path}`,
-});
+const { targetId } = await send("Target.createTarget", { url: "about:blank" });
 const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
 await send("Runtime.enable", {}, sessionId);
+if (options.origin) {
+  await send("Network.enable", {}, sessionId);
+  await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId);
+}
+const went = await send("Page.navigate", { url: `${origin}${options.path}` }, sessionId);
+if (went.errorText) throw new Error(`the browser could not open ${origin}${options.path}: ${went.errorText}`);
 await send("Inspector.enable", {}, sessionId);
 
 const evaluate = async (expression, timeoutMs) => {
@@ -280,6 +315,20 @@ log(
     (outPath === "-" ? "" : ` -> ${outPath}`)
 );
 
+if (options.origin) {
+  const facts = await evaluate(
+    `({ secure: isSecureContext, isolated: crossOriginIsolated, ` +
+      `service_worker: Boolean(navigator.serviceWorker && navigator.serviceWorker.controller), ` +
+      `frames_isolated: [...document.querySelectorAll("iframe")].map((f) => f.contentWindow.crossOriginIsolated) })`,
+    30_000
+  );
+  const elsewhere = [...new Set(requested.filter((url) => /^(https?|wss?):/.test(url) && !url.startsWith(origin + "/")))];
+  const page = { origin, ...facts, requests: requested.length, elsewhere };
+  log(`page: ${JSON.stringify({ ...page, elsewhere: elsewhere.length })}`);
+  for (const url of elsewhere.slice(0, 20)) log(`asked elsewhere: ${url.slice(0, 200)}`);
+  if (outPath !== "-") writeFileSync(`${outPath}.page.json`, JSON.stringify(page, null, 1) + "\n");
+}
+
 // ----------------------------------------------------------------- shut down
 
 // The answers are already written, so nothing from here on may fail the run.
@@ -288,7 +337,7 @@ log(
 // to be gone, and treat a leftover temporary directory as untidiness rather
 // than as a failed check.
 socket.close();
-server.kill("SIGTERM");
+server?.kill("SIGTERM");
 
 const exited = new Promise((resolve) => browser.once("exit", resolve));
 browser.kill("SIGTERM");

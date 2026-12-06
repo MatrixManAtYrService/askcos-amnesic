@@ -1,6 +1,13 @@
 // A static file server for the page, with the MIME types WASM needs.
 //
-// usage: node serve.mjs <directory> [port] [digest.json] [--spa] [served/name=file ...]
+// usage: node serve.mjs <directory> [port] [digest.json] [--spa] [--isolate]
+//          [--host 0.0.0.0] [--tls cert.pem key.pem] [served/name=file ...]
+//
+// `--isolate` sends the three headers that make a page cross-origin isolated,
+// on every response. `--host` is the address listened on, 127.0.0.1 unless
+// said. `--tls` serves HTTPS: a page opened from another machine is a secure
+// context only then, and without one there is no service worker and no
+// isolation, whatever the headers say.
 //
 // `--spa` answers a path that names no file and has no extension with
 // `/index.html`: a single-page application that keeps its place in the URL
@@ -14,8 +21,9 @@
 // It also accepts one POST, to /digest, and writes the body to a file. The
 // page has no other way to hand its answers back for comparison with the
 // node-side run, and a headless check will want the same door.
-import { createReadStream, statSync, writeFileSync } from "node:fs";
+import { createReadStream, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 import { extname, join, normalize, resolve } from "node:path";
 
 // A log line must never be fatal. When a driver runs this as a child and then
@@ -38,10 +46,31 @@ const digestPath = resolve(process.argv[4] ?? "browser-digest.json");
 // is built from Mongo, the corpus is drawn per seed -- so they arrive here
 // instead. The page fetches the same URLs either way, and what it ships is a
 // fixture that answers when nothing is laid over it.
-const rest = process.argv.slice(5);
-const spa = rest.includes("--spa");
+const rest = [];
+let spa = false;
+let isolate = false;
+let host = "127.0.0.1";
+let tls = null;
+for (let at = 5; at < process.argv.length; at += 1) {
+  const one = process.argv[at];
+  if (one === "--spa") spa = true;
+  else if (one === "--isolate") isolate = true;
+  else if (one === "--host") host = process.argv[++at];
+  else if (one === "--tls") tls = { cert: readFileSync(process.argv[++at]), key: readFileSync(process.argv[++at]) };
+  else rest.push(one);
+}
+// What a host has to send for `crossOriginIsolated` to be true in the page.
+// The third is for the page's own files as they are loaded into its
+// documents and workers, which the second then requires of every one.
+const isolation = isolate
+  ? {
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-embedder-policy": "require-corp",
+      "cross-origin-resource-policy": "same-origin",
+    }
+  : {};
 const overlay = new Map(
-  rest.filter((one) => one !== "--spa").map((pair) => {
+  rest.map((pair) => {
     const at = pair.indexOf("=");
     if (at < 1) {
       console.error(`serve: expected served/name=file, got ${pair}`);
@@ -73,7 +102,7 @@ const types = {
   ".webmanifest": "application/manifest+json",
 };
 
-createServer((request, response) => {
+const answer = (request, response) => {
   const url = new URL(request.url, "http://localhost");
 
   if (request.method === "POST" && url.pathname === "/digest") {
@@ -137,9 +166,11 @@ createServer((request, response) => {
     "content-length": size,
     // The model is 157 MB and the page is reloaded often while measuring.
     "cache-control": "no-cache",
+    ...isolation,
   });
   createReadStream(file).pipe(response);
   console.log(`200 ${path} (${size} bytes)`);
-}).listen(port, "127.0.0.1", () => {
-  console.log(`serving ${root} at http://127.0.0.1:${port}/`);
+};
+(tls ? createSecureServer(tls, answer) : createServer(answer)).listen(port, host, () => {
+  console.log(`serving ${root} at ${tls ? "https" : "http"}://${host}:${port}/${isolate ? ", isolated" : ""}`);
 });

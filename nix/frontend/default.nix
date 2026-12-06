@@ -28,6 +28,19 @@ let
       cp ${../../web/frontend/boot.js} public/amnesic-boot.js
       cp ${../../web/frontend/defaults.js} public/amnesic-defaults.js
       cp ${../../web/frontend/sw.js} public/amnesic-sw.js
+      # The one thing the frontend asks of another host: Roboto, from Google's
+      # font service. The six weights it names are served from the bundle and
+      # its loader is given nothing to load.
+      mkdir public/fonts
+      for weight in Thin Light Regular Medium Bold Black; do
+        cp ${pkgs.roboto}/share/fonts/truetype/Roboto-$weight.ttf public/fonts/
+      done
+      cp ${../../web/frontend/fonts.css} public/amnesic-fonts.css
+      printf 'export async function loadFonts() {}\n' > src/plugins/webfontloader.js
+      substituteInPlace index.html --replace-fail \
+        '<link rel="stylesheet" href="/nprogress.css" />' \
+        '<link rel="stylesheet" href="/nprogress.css" />
+    <link rel="stylesheet" href="/amnesic-fonts.css" />'
       substituteInPlace index.html --replace-fail \
         '<script src="/nprogress.js"></script>' \
         '<script src="/amnesic-defaults.js"></script>
@@ -132,10 +145,107 @@ let
         --run-minutes "''${6:-60}" "''${overlay[@]}"
     '';
   };
+
+  # -- one bundle, on a network -------------------------------------------------
+  # Stage 6. `bundle` is the site as plain files, for any static host that
+  # can send three headers. `lan-cert`, `lan-serve` and `lan-drive` are one
+  # such host and a browser pointed at it from another machine.
+
+  bundle = pkgs.writeShellApplication {
+    name = "bundle";
+    runtimeInputs = [ pkgs.coreutils ];
+    text = ''
+      if [ $# -lt 1 ]; then
+        echo "usage: bundle <new directory> [catalogue.parquet]" >&2
+        exit 2
+      fi
+      if [ -e "$1" ]; then echo "bundle: $1 exists" >&2; exit 2; fi
+      cp -rL ${site} "$1"
+      chmod -R u+w "$1"
+      if [ -n "''${2:-}" ]; then cp "$2" "$1/amnesic-runtime/catalogue.parquet"; fi
+      du -sh "$1"
+    '';
+  };
+
+  # An authority of this directory's own and one certificate under it, for
+  # the names or addresses the page will be opened at. A browser trusts the
+  # page once `ca.pem` is in its store; a driver's throwaway profile is told
+  # the certificate's key instead (`spki.txt`).
+  cert = pkgs.writeShellApplication {
+    name = "lan-cert";
+    runtimeInputs = [ pkgs.openssl pkgs.coreutils ];
+    text = ''
+      if [ $# -lt 2 ]; then
+        echo "usage: lan-cert <directory> <name or address> [more ...]" >&2
+        exit 2
+      fi
+      dir=$1; shift
+      mkdir -p "$dir"
+      san=""
+      for one in "$@"; do
+        if [[ "$one" =~ ^[0-9.]+$ || "$one" == *:* ]]; then kind=IP; else kind=DNS; fi
+        san="''${san:+$san,}$kind:$one"
+      done
+      if [ ! -e "$dir/ca.pem" ]; then
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+          -subj "/CN=askcos amnesic, this directory only" \
+          -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" \
+          -keyout "$dir/ca-key.pem" -out "$dir/ca.pem" 2>/dev/null
+      fi
+      openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+        -subj "/CN=$1" -keyout "$dir/key.pem" -out "$dir/cert.csr" 2>/dev/null
+      openssl x509 -req -in "$dir/cert.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca-key.pem" \
+        -CAcreateserial -days 30 -out "$dir/cert.pem" \
+        -extfile <(printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' "$san") 2>/dev/null
+      openssl x509 -in "$dir/cert.pem" -pubkey -noout | openssl pkey -pubin -outform der \
+        | openssl dgst -sha256 -binary | base64 > "$dir/spki.txt"
+      chmod 600 "$dir/ca-key.pem" "$dir/key.pem"
+      echo "lan-cert: $dir/cert.pem for $san, valid 30 days; key hash $(cat "$dir/spki.txt")"
+    '';
+  };
+
+  lanServe = pkgs.writeShellApplication {
+    name = "lan-serve";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = ''
+      if [ $# -lt 1 ]; then
+        echo "usage: lan-serve <directory lan-cert wrote> [port] [catalogue.parquet] [site directory]" >&2
+        echo "       HTTPS on every address of this machine, with the isolation headers" >&2
+        exit 2
+      fi
+      overlay=("session.json=$1/kept.json.session.json")
+      if [ -n "''${3:-}" ]; then overlay+=("amnesic-runtime/catalogue.parquet=$3"); fi
+      exec node ${serveScript} "''${4:-${site}}" "''${2:-8443}" "$1/kept.json" --spa --isolate \
+        --host 0.0.0.0 --tls "$1/cert.pem" "$1/key.pem" "''${overlay[@]}"
+    '';
+  };
+
+  # The session driver of stage 5, against a page served from elsewhere and
+  # with whatever chromium this machine has: nixpkgs packages none for darwin.
+  lanDrive = pkgs.writeShellApplication {
+    name = "lan-drive";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = ''
+      if [ $# -lt 5 ]; then
+        echo "usage: lan-drive <chromium binary> <https://address:port> <key hash> save|load <answers.json> [minutes]" >&2
+        exit 2
+      fi
+      case "$4" in
+        save) call=__driveSave ;;
+        load) call=__driveLoad ;;
+        *) echo "lan-drive: save or load, not $4" >&2; exit 2 ;;
+      esac
+      exec node ${driver}/headless.mjs "$1" - "$5" \
+        --origin "$2" --trust-spki "$3" \
+        --path "/amnesic/" --inject ${./drive_session.js} \
+        --ready __shellReady --call "$call" --run-minutes "''${6:-30}"
+    '';
+  };
+  lan = { inherit bundle; lan-cert = cert; lan-serve = lanServe; lan-drive = lanDrive; };
 in
 {
   inherit frontend site serve;
-  packages = { askcos-frontend = frontend; amnesic-site = site; amnesic-site-serve = serve; }
+  packages = { askcos-frontend = frontend; amnesic-site = site; amnesic-site-serve = serve; } // lan
     // lib.optionalAttrs runsBrowser { browser-site = headless; browser-session = session; };
-  apps = { amnesic-site = serve; } // lib.optionalAttrs runsBrowser { browser-site = headless; browser-session = session; };
+  apps = { amnesic-site = serve; } // lan // lib.optionalAttrs runsBrowser { browser-site = headless; browser-session = session; };
 }
