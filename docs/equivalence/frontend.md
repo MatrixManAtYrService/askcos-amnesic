@@ -3,8 +3,8 @@
 **Headline: upstream's own frontend, built from its source with its API
 client's `fetch` pointed at the page, ran a one-step expansion and a tree
 search in headless Chromium with no server behind it: 58 precursor sets drawn from One Step, and a 30-iteration search whose 200 trees the Tree Explorer showed, replaying from the saved state file to the same digest. Nothing
-here was compared with upstream's gateway answer for answer, and the page
-says where a route answers less than upstream's does.**
+here compares the routes with upstream's gateway; [routes.md](routes.md)
+does, and corrected three things this page used to say.**
 
 [tab_search.md](tab_search.md) asked the runtime in upstream's words from a
 test page. Here the page is upstream's frontend and it is used as a person
@@ -70,20 +70,21 @@ nothing.
 ## The routes, and how each stands to upstream's
 
 "As upstream" means written from upstream's code to give the same answer.
-**None of these was put beside upstream's gateway and compared.**
+[routes.md](routes.md) then asked upstream's gateway and these the same
+things; the asynchronous paths are the ones it could not ask.
 
 | Route | Upstream's | Standing |
 |---|---|---|
 | `POST /api/tree-search/controller/call-async` | `TreeSearchController.call_async` and the backend's `call_sync` | as upstream: a result is filed pending, marked started, completed or failed; the answer carries the result's id. Options this build does not implement are refused before a result is filed |
 | `GET /api/legacy/celery/task/<id>/` | `V1CeleryTaskAdapter` | as upstream, field for field ([tab_search.md](tab_search.md)) |
 | `GET /api/results/list`, `retrieve`, `DELETE destroy` | `TreeSearchResultsController` | as upstream for a tree builder result, including `standardize_result_tb`: a molecular weight on every chemical and ten figures on every route. `list` is newest first; upstream sorts by a field nothing sets. `create`, `update`, `share`, `add`, `remove` are not here |
-| `POST /api/tree-search/expand-one/call-async` | `ExpandOneWrapper` | the expansion of [live_expand_one.md](live_expand_one.md) in upstream's response shape. Less than upstream: each precursor's `source.template` is null, `attributes` is empty, `mapped_smiles` is empty and there are no reacting atoms. Asking for reacting atoms, template extraction, clustering or the selectivity check is refused |
+| `POST /api/tree-search/expand-one/call-async` | `ExpandOneWrapper` | the expansion of [live_expand_one.md](live_expand_one.md) in upstream's response shape. Less than upstream: each precursor's `source.template` is null. Asking for reacting atoms, template extraction, clustering or the selectivity check is refused |
 | `POST /api/rdkit/validate`, `canonicalize` | `utils/rdkit.py` | as upstream, on the same RDKit release |
 | `POST /api/scscore/batch/call-sync` | `SCScoreBatchWrapper` | the scorer of [scscore.md](scscore.md), one score a SMILES |
-| `POST /api/buyables/lookup` | `Buyables.lookup` | the lowest price of each molecule, by canonical SMILES. Less than upstream: no `lead_time` or `properties`, and a lookup narrowed to a source is refused |
+| `POST /api/buyables/lookup` | `Buyables.lookup` | as upstream: the lowest price of each molecule and its source, by canonical SMILES. A lookup narrowed to a source is refused |
 | `GET /api/buyables/sources` | `Pricer.list_sources` | as upstream, from the catalogue |
 | `POST /api/historian/lookup-smiles-list` | `Historian.lookup_smiles_list` | **not upstream's answer**: zero for every molecule. The reaction counts are not in this build; a search here is told the same zeroes |
-| `GET /api/draw` | `utils/draw.py` | **not upstream's picture**: RDKit's drawer with upstream's options and canvas size, as SVG. No abbreviations, no splitting into fragments, no alignment to a reference, no highlighting, no annotation, no PNG. Upstream's order of trying a chemical, a reaction and a template is kept |
+| `GET /api/draw` | `utils/draw.py` | **not upstream's picture**: RDKit's drawer with upstream's options and canvas size, as SVG, which is also what upstream sends unless asked. No abbreviations, no splitting into fragments, no alignment to a reference, no highlighting, no annotation, no PNG. Upstream's order of trying a chemical, a reaction and a template is kept |
 | `GET /api/template/sets` | `Template.sets` | this build's one set. Less than upstream: no attribute names, since attribute filters are refused |
 | `GET /api/admin/get-backend-status` | `WrapperRegistry.get_backend_status` | the six modules this build answers for, all ready |
 | `GET /api/frontend-config/get-all-config` | `FrontendConfig.get_all_config` | empty, so every optional feature of the frontend is off |
@@ -177,8 +178,8 @@ different number of trees than the result holds refutes.
 
 ## What is not covered
 
-- **Agreement with upstream's gateway on any route here.** The stack is up
-  on the fermenter and could be asked the same questions; it was not.
+- Agreement with upstream's gateway: see [routes.md](routes.md), which
+  covers every route above but the asynchronous ones.
 - Every page of the frontend but the planner and the results list: forward
   prediction, solubility, the drawing tool's conversions, buyables
   management, banlists, the status page, the admin pages. Their calls

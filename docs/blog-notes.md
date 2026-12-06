@@ -484,6 +484,29 @@ Candidates for upstream, not filed:
   font host at runtime; a deployment on a closed network gets a fallback
   font.
 
+## 5e. Written from the code, then asked (the routes, runs 78 to 80)
+
+- **Reading the code got 42 of 50 right.** The routes were written from
+  upstream's source with no upstream to ask. The first comparison found
+  eight steps off: an extra field, two missing nulls, a message that should
+  have been empty. None would have broken the frontend, which is why
+  driving the frontend never showed them.
+- **The documentation was wrong in the other direction too.** Three things
+  written down as "less than upstream" were not: upstream's lookup has no
+  lead time either, upstream draws SVG by default, upstream's unasked
+  reacting atoms are as empty as the port's. The check that caught these
+  reports a *documented* difference that fails to appear. A list of known
+  gaps rots unless something tests that the gaps are still there.
+- **The figure that mattered held first time**: a saved result's
+  standardised form has no differing path against upstream's.
+- **Do not fix a shape where it is recorded.** The one-step keys were added
+  on the route, not in `upstreamResults`, because every saved recording
+  holds that shape and every digest is over it.
+- **Upstream candidate:** `get-current-user` returns `hashed_password`.
+- **Upstream has the historian seeded on the fermenter** (ethanol: 7 as
+  reactant, 3 as product), so precedent counts can be compared when they
+  ship.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for

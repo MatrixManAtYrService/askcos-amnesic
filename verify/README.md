@@ -698,6 +698,16 @@ against it with every hostname unresolvable, listing each request the page
 makes. `nix/browser/headless.mjs --origin` is what makes the driver usable
 against a page it does not serve. `docs/equivalence/lan.md` has the result.
 
+## The frontend's routes, against upstream's gateway
+
+`experiments/gateway_routes_match.py` asks upstream's gateway and the port
+(`nix run .#live-gateway-ask`) the steps in `askcos_verify/routes.py` and
+lists every path at which two answers differ. A step declares what it
+ignores and what it documents as different; anything else refutes, and so
+does a documented difference that is not found. To add a route: add a step,
+run, and read what differs before declaring anything. Runs 78 and 79
+refuted; run 80 confirmed. `docs/equivalence/routes.md` has the table.
+
 ## Iterating without paying for everything again
 
 A stage is named by the commit it ran at, so a commit that only changes how
