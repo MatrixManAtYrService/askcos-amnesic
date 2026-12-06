@@ -607,6 +607,26 @@ weights for the output layer, a quarter of both, scores moved by more. The
 user's view (2026-12-06): pistachio's cost "may be a necessary evil", and
 the page needs a guard so that a phone does not load it by accident.
 
+### What was done about it (2026-12-06)
+
+- **A template row is kept as text and read when applied.** 735 MB became
+  199 MB and making the set 2.8 s became 0.85 s; the same bytes out for
+  four molecules. The "compiled templates" were not compiled at all: each
+  was a parsed JSON map held in key order, which is what cost 3.3 KB.
+- **The page with pistachio loaded: 4.41 GB**, from 4.94 GB. With
+  `bkms_metabolic`: 1.15 GB.
+- **The guard.** `model/sets.json` carries each set's download and that
+  measured memory. A set at 2 GB or more is refused by name with its cost
+  until allowed in the amnesic view's Datasets panel; allowing is forgotten
+  on reload; a search already in the store replays without asking. Driven
+  in headless Chromium: refused (422, nothing but `replay` loaded), allowed
+  by the panel's button, answered.
+- **`navigator.deviceMemory` is not evidence.** The same laptop reported 4
+  and then 8 on two runs of Brave's Chromium, which randomises it. The
+  panel words its warning from it, and the guard does not depend on it.
+- Not done: a check of the guard under node; what the frontend shows a
+  user for the refusal.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for
