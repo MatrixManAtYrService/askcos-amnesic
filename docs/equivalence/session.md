@@ -30,7 +30,7 @@ The page at `/amnesic/` is a bar and two views.
 - **amnesic**: Save session, Load session, and four read-only panels: which
   parts of the runtime are loaded, what the recording holds, the work done,
   and what this build answers and does not. Since run 77 it also has
-  (driven in headless Chromium on a laptop, not yet on the fermenter):
+  these, which [view.md](view.md) is about:
   - **Forget**, by table, by template set, or everything. A search goes
     with any expansion it was told and a result with its search. The rows
     leave the store without a trace, so a file saved earlier brings them
