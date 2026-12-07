@@ -19,6 +19,9 @@
 //                 loaded }], allow(name) -> promise }`, the datasets a user
 //                 chooses among; `allow` rejects with why it cannot be
 //   capabilities  optional, `() => [{ name, state, why }]`
+//   panels        optional, `({ el, runtime, say, reloadApp }) => [element]`:
+//                 sections of the application's own for the second view,
+//                 made each time it is drawn
 //
 // This file imports nothing and knows nothing about what the application is.
 
@@ -53,6 +56,8 @@ export const STYLE = `
   .amnesic-panel h2 { font-size: 15px; margin: 0 0 8px; }
   .amnesic-panel p { margin: 6px 0; }
   .amnesic-panel button { font: inherit; padding: 4px 12px; margin-right: 8px; cursor: pointer; }
+  .amnesic-panel select, .amnesic-panel input[type=number] { font: inherit; padding: 3px 6px; margin-right: 12px; }
+  .amnesic-panel label { margin-right: 4px; }
   .amnesic-panel table { border-collapse: collapse; width: 100%; font-size: 13px; }
   .amnesic-panel td, .amnesic-panel th { text-align: left; padding: 3px 10px 3px 0; border-bottom: 1px solid #eef0f3;
     vertical-align: top; }
@@ -62,7 +67,7 @@ export const STYLE = `
   [hidden] { display: none !important; }
 `;
 
-export function startShell({ root, app, tab, capabilities = null }) {
+export function startShell({ root, app, tab, capabilities = null, panels = null }) {
   const frame = el("iframe", { class: "amnesic-view", title: app.name });
   Promise.resolve(app.before)
     .catch(() => {})
@@ -299,7 +304,10 @@ export function startShell({ root, app, tab, capabilities = null }) {
               .map((call) => row(code(`${call.method} ${call.path}`), call.detail)))
         : "");
 
-    panel.replaceChildren(session, choices, loaded, recorded, queue, able);
+    const own = panels
+      ? panels({ el, runtime, say, reloadApp: () => frame.contentWindow.location.reload() })
+      : [];
+    panel.replaceChildren(session, choices, ...own, loaded, recorded, queue, able);
   }
 
   const ready = Promise.resolve(tab).then((made) => {

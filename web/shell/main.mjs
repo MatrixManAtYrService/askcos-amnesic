@@ -21,6 +21,46 @@ const capabilities = () => [
   { name: "forward prediction, conditions, solubility, selectivity", state: "not here", why: "not ported" },
 ];
 
+// The planner's starting settings. Upstream keeps them in the browser and
+// does not count them as a session's; here the template set and the
+// iteration bound decide whether a first search runs at all, so they are
+// shown, and can be put back to what this build is known to run with.
+// Applying replaces what the frontend's own settings panel saved.
+const planner = ({ el, runtime, say, reloadApp }) => {
+  const defaults = window.amnesicDefaults;
+  if (!defaults) return [];
+  const now = defaults.starting(localStorage);
+  const set = el("select", { id: "amnesic-start-set" },
+    ...runtime.info.models.map((name) =>
+      el("option", { value: name, ...(name === now.model ? { selected: "" } : {}) }, name)));
+  const iterations = el("input", {
+    id: "amnesic-start-iterations", type: "number", min: "1", max: "10000", value: String(now.iterations ?? defaults.ITERATIONS),
+  });
+  const held = runtime.info.models.includes(now.model);
+  return [
+    el("section", {},
+      el("h2", {}, "Planner settings"),
+      el("p", { class: "amnesic-note" },
+        "What a search starts from. The frontend keeps these in this browser, not in a session file. " +
+        "Applying replaces everything saved by its Strategy Settings panel with this build's defaults for the two chosen here."),
+      held ? "" : el("p", { class: "amnesic-warn" },
+        `The saved settings name ${now.model ?? "no template set"}, which this build does not hold: a search would be refused.`),
+      el("p", {},
+        el("label", { for: "amnesic-start-set" }, "template set"), set,
+        el("label", { for: "amnesic-start-iterations" }, "iterations"), iterations,
+        el("button", {
+          type: "button",
+          onclick: () => {
+            const count = Number(iterations.value);
+            if (!Number.isInteger(count) || count < 1) return say("iterations has to be a whole number, 1 or more", true);
+            defaults.start(localStorage, { model: set.value, iterations: count });
+            reloadApp();
+            say(`searches start from ${set.value} at ${count} iterations`);
+          },
+        }, "Apply"))),
+  ];
+};
+
 const booted = bootTab({ base });
 booted.then((tab) => {
   sets = tab.info.models;
@@ -49,5 +89,6 @@ const shell = startShell({
   app: { name: "askcos", src: start.startsWith("/") ? start : "/", before: worker },
   tab: booted,
   capabilities,
+  panels: planner,
 });
 Object.assign(window.amnesicShell, shell);

@@ -115,5 +115,34 @@
     return seeded;
   }
 
-  globalThis.amnesicDefaults = { ITERATIONS, seedSettings };
+  const decoded = (storage, key) => {
+    try {
+      return JSON.parse(decodeURIComponent(storage.getItem(key)));
+    } catch {
+      return null;
+    }
+  };
+
+  // What a search would start from, as saved: the template set and the
+  // iteration bound, or null for either that the saved settings do not say.
+  function starting(storage) {
+    const tree = decoded(storage, "tree_builder_settings");
+    return {
+      model: tree?.expand_one_options?.retro_backend_options?.[0]?.retro_model_name ?? null,
+      iterations: tree?.build_tree_options?.max_iterations ?? null,
+    };
+  }
+
+  // Replace the saved settings with this build's defaults for a template set
+  // and an iteration bound. Whatever else the visitor had changed in the
+  // frontend's own settings panel goes: this is the way back to settings a
+  // search is known to run with.
+  function start(storage, { model, iterations = ITERATIONS }) {
+    const tree = treeBuilder(model);
+    tree.build_tree_options.max_iterations = iterations;
+    storage.setItem("interactive_path_planner_settings", encodeURIComponent(JSON.stringify(pathPlanner(model))));
+    storage.setItem("tree_builder_settings", encodeURIComponent(JSON.stringify(tree)));
+  }
+
+  globalThis.amnesicDefaults = { ITERATIONS, seedSettings, starting, start };
 })();
