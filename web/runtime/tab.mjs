@@ -155,6 +155,36 @@ export async function bootTab({ base, models = null, build = {}, eager = false }
       return { operations: ops.length, applied, stale: stale() };
     },
     stale,
+    // Forget rows: one table's, a template set's, or all. Each is a delete
+    // in the store, so a file saved afterwards says they were forgotten.
+    // Nothing is left pointing at what is gone: a search goes with any
+    // expansion it was told, and a result with its search. A template set's
+    // rows are the expansions asked of it and what follows from them.
+    clear({ table = null, set = null } = {}) {
+      const names = (row) => (row.request?.options?.backends ?? []).some((backend) => backend.retro_model_name === set);
+      const chosen = (one) =>
+        new Set(
+          store.keys(one).filter((key) =>
+            set !== null ? one === "expansions" && names(store.get(one, key)) : table === null || table === one)
+        );
+      const expansions = chosen("expansions");
+      const searches = chosen("searches");
+      for (const key of store.keys("searches")) {
+        if (Object.values(store.get("searches", key).expansions ?? {}).some((one) => expansions.has(one))) searches.add(key);
+      }
+      const results = chosen("results");
+      for (const key of store.keys("results")) {
+        if (searches.has(store.get("results", key).search)) results.add(key);
+      }
+      const doomed = { expansions, searches, results };
+      for (const one of store.tables()) doomed[one] ??= chosen(one);
+      const cleared = {};
+      for (const [one, keys] of Object.entries(doomed)) {
+        for (const key of keys) store.delete(one, key);
+        if (keys.size) cleared[one] = keys.size;
+      }
+      return cleared;
+    },
     rows: () => Object.fromEntries(store.tables().map((table) => [table, store.keys(table).length])),
   };
 

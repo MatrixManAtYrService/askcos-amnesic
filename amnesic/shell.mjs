@@ -163,6 +163,16 @@ export function startShell({ root, app, tab, capabilities = null }) {
     }
   }
 
+  // Forget a part of what the page holds. The application read its lists
+  // before this, so it is reloaded as after a load.
+  function clear(what, name) {
+    const cleared = runtime.session.clear(what);
+    const count = Object.values(cleared).reduce((sum, n) => sum + n, 0);
+    say(count ? `forgot ${Object.entries(cleared).map(([table, n]) => `${n} of ${table}`).join(", ")} (${name})` : `nothing to forget (${name})`);
+    if (count) frame.contentWindow.location.reload();
+    return cleared;
+  }
+
   const picker = el("input", {
     type: "file",
     accept: ".json,application/json",
@@ -197,8 +207,12 @@ export function startShell({ root, app, tab, capabilities = null }) {
         el("button", { type: "button", onclick: () => picker.click() }, "Load session"),
         picker),
       said ? el("p", { class: said.warn ? "amnesic-warn" : "amnesic-note", role: "status" }, said.text) : "",
-      el("table", {}, ...Object.entries(rows).map(([table, count]) => row(table, String(count)))),
-      Object.keys(rows).length ? "" : el("p", { class: "amnesic-note" }, "Nothing yet."),
+      el("table", {}, ...Object.entries(rows).filter(([, count]) => count).map(([table, count]) =>
+        row(table, String(count),
+          el("button", { type: "button", onclick: () => clear({ table }, table) }, `Forget ${table}`)))),
+      Object.values(rows).some((count) => count)
+        ? el("p", {}, el("button", { type: "button", onclick: () => clear({}, "everything") }, "Forget everything"))
+        : el("p", { class: "amnesic-note" }, "Nothing yet."),
       stale?.length ? el("p", { class: "amnesic-warn" }, `A loaded file was made against other content of: ${stale.join(", ")}.`) : "");
 
     const loaded = el("section", {},
@@ -224,9 +238,10 @@ export function startShell({ root, app, tab, capabilities = null }) {
             "Each is fetched when something first asks it. One that takes gigabytes of memory is not " +
             "fetched until it is allowed here, and the page forgets that when it is reloaded."),
           el("table", {},
-            el("tr", {}, el("th", {}, "template set"), el("th", {}, "download"), el("th", {}, "memory, page and all"), el("th", {}, "")),
+            el("tr", {}, el("th", {}, "template set"), el("th", {}, "download"), el("th", {}, "memory, page and all"), el("th", {}, ""), el("th", {}, "")),
             ...runtime.sets.list().map((one) =>
               row(one.name, cost(one.download), cost(one.memory),
+                el("button", { type: "button", onclick: () => clear({ set: one.name }, one.name) }, "Forget its answers"),
                 one.loaded ? "loaded" : one.allowed ? (one.heavy ? "allowed" : "") : el("button", {
                   type: "button",
                   onclick: async () => {
@@ -298,5 +313,5 @@ export function startShell({ root, app, tab, capabilities = null }) {
   });
   show(app.name);
 
-  return { ready, show, save, load, place };
+  return { ready, show, save, load, clear, place };
 }
