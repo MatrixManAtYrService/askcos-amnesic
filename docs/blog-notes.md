@@ -687,6 +687,19 @@ So "it looked wrong in my tab" can now arrive as a file that goes through
 the same comparison as an upstream bump. Not done: laying a tab's recording
 beside upstream's answers for the same molecules, which is the demo.
 
+### The session file's size, and the list of what is here (2026-12-07)
+
+- One 30-iteration search at 1,000 templates: 33.1 MB of JSON, 1.7 MB
+  gzipped. The retro answers repeat long CoA SMILES thousands of times.
+  Save gzips, Load reads either. Slimming the rows was not needed.
+- "What this build answers" now lists upstream's 35 startable modules by
+  upstream's names: 6 here, 29 not. The names are read from upstream's
+  configuration at the pin and the build fails if `web/shell/modules.json`
+  says nothing of one or names one upstream dropped. It is still a
+  hand-written status per module; what is checked is that none is missing.
+- Run 89: pistachio's one step at the 1e-3 bound, every live claim
+  confirmed, worst 5.63e-4.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for

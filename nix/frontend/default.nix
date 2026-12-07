@@ -24,7 +24,9 @@
   # What the footer names: upstream's release label and pins, and this
   # repository's revision. Written into the site, not the frontend build, so
   # that a new commit here does not rebuild the frontend.
-, buildInfo }:
+, buildInfo
+  # Upstream's gateway, for the list of modules it can start.
+, core }:
 let
   frontend = pkgs.buildNpmPackage {
     pname = "askcos-vue";
@@ -88,6 +90,29 @@ let
     cp ${../../web/shell/index.html} $out/amnesic/index.html
     cp ${../../web/shell/privacy.html} $out/amnesic/privacy.html
     cp ${buildScript} $out/amnesic-build.js
+    cp ${modulesList} $out/amnesic-modules.json
+  '';
+
+  # What this build has of each module upstream can start. The names are
+  # upstream's, read from its configuration at the pin; what is said of each
+  # is `web/shell/modules.json`. The build fails when the two lists differ,
+  # so a module upstream adds cannot go unmentioned and one it drops cannot
+  # stay listed.
+  modulesList = pkgs.runCommand "amnesic-modules.json" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+    python3 - ${core}/configs/module_config_full.py ${../../web/shell/modules.json} > $out <<'PY'
+    import json, re, sys
+    config = open(sys.argv[1]).read()
+    block = re.search(r'"modules_to_start":\s*\{(.*?)\}', config, re.S)
+    if not block:
+        sys.exit("no modules_to_start in upstream's module_config_full.py")
+    names = re.findall(r'"(\w+)":\s*(?:True|False)', block.group(1))
+    said = json.load(open(sys.argv[2]))
+    unsaid = [name for name in names if name not in said]
+    gone = [name for name in said if name not in names]
+    if unsaid or gone:
+        sys.exit(f"web/shell/modules.json: nothing said of {unsaid}; upstream no longer has {gone}")
+    json.dump([{"name": name, **said[name]} for name in names], sys.stdout, indent=1)
+    PY
   '';
 
   buildScript = pkgs.writeText "amnesic-build.js" ''

@@ -9,16 +9,22 @@ import { startShell } from "../../amnesic/shell.mjs";
 import { bootTab } from "../runtime/tab.mjs";
 
 const base = new URL("/amnesic-runtime/", location.href).href;
-// Upstream's 35 modules are not listed here yet; this is what the build has.
-let sets = [];
+// What this build has of upstream: every module upstream can start, by
+// upstream's name, as the site's build wrote it (`/amnesic-modules.json`,
+// checked against upstream's own list), after the parts of the gateway that
+// are not modules.
+let modules = [];
+fetch("/amnesic-modules.json")
+  .then((response) => (response.ok ? response.json() : []))
+  .then((listed) => {
+    modules = listed;
+  }, () => {});
 const capabilities = () => [
-  { name: "one-step retrosynthesis", state: "here", why: `template relevance: ${sets.join(", ") || "not yet known"}` },
-  { name: "tree search (MCTS, Retro*)", state: "here", why: "bounded by iterations; Retro* without its value network" },
-  { name: "plausibility filter, SCScore, prices", state: "here", why: "" },
-  { name: "structure drawings", state: "partly", why: "RDKit's drawer; no abbreviations, highlighting or PNG" },
+  { name: "prices (the buyables catalogue)", state: "here", why: "" },
+  { name: "saved results", state: "here", why: "in the session, not on a server" },
+  { name: "structure drawings", state: "partly", why: "RDKit's drawer; no abbreviations, highlighting, annotations or PNG" },
   { name: "reaction precedents (historian)", state: "not here", why: "answers zero; the counts are not shipped" },
-  { name: "atom mapping, reacting atoms", state: "not here", why: "needs an atom mapper" },
-  { name: "forward prediction, conditions, solubility, selectivity", state: "not here", why: "not ported" },
+  ...[...modules].sort((a, b) => (a.state === b.state ? 0 : a.state === "here" ? -1 : 1)),
 ];
 
 // The planner's starting settings. Upstream keeps them in the browser and
@@ -62,9 +68,6 @@ const planner = ({ el, runtime, say, reloadApp }) => {
 };
 
 const booted = bootTab({ base });
-booted.then((tab) => {
-  sets = tab.info.models;
-}, () => {});
 // Set before the iframe is made, since the frontend's boot script looks for
 // it as its page starts.
 window.amnesicShell = { booted, base };

@@ -102,6 +102,7 @@
           frontend = import ./nix/frontend {
             inherit pkgs lib;
             src = inputs.askcos-vue-nginx;
+            core = inputs.askcos2-core;
             inherit buildInfo;
             runtimePage = browser.page;
             serveScript = ./nix/browser/serve.mjs;
