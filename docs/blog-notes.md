@@ -663,8 +663,13 @@ almost every target.
 
 - `/` now goes to the shell; `#alone` keeps the frontend by itself. The
   user had opened `/` and found no bar.
-- Forgetting is a delete operation, cascaded so nothing points at what is
-  gone; a saved file carries the deletes.
+- Forgetting was first a delete operation, and the driver for the view
+  found what that means: forget everything, load the file saved a minute
+  earlier, and nothing comes back ("5 operations, 0 new here"), because a
+  later delete beats an earlier write. Right for a merge, wrong for a
+  person. Forgetting now drops the row with no trace; deleting a result in
+  the frontend is still a delete. Found by the first automated run of the
+  panel, not by the hand test, which never loaded after forgetting.
 - Planner settings: the user's "No precursor found" came from settings
   saved in the browser, which no session file holds and no view showed.
   They are now shown, with a warning when they name a set the build lacks.

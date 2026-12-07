@@ -163,6 +163,28 @@ let
     '';
   };
 
+  # The amnesic view driven through what it is for: the guard on a heavy
+  # template set, the planner's settings, a debug recording (left beside the
+  # answers as `<answers.json>.recording.json`), a merge, a stale file and
+  # forgetting.
+  view = pkgs.writeShellApplication {
+    name = "browser-view";
+    runtimeInputs = [ pkgs.nodejs ];
+    text = ''
+      if [ $# -lt 1 ]; then
+        echo "usage: browser-view <answers.json> [catalogue.parquet] [port] [minutes]" >&2
+        exit 2
+      fi
+      overlay=()
+      if [ -n "''${2:-}" ]; then overlay+=(--overlay "amnesic-runtime/catalogue.parquet=$2"); fi
+      exec node ${driver}/headless.mjs ${lib.getExe pkgs.chromium} ${site} \
+        "$1" "''${3:-8094}" --spa \
+        --path "/amnesic/" --inject ${./drive_view.js} \
+        --ready __viewReady --call __driveView \
+        --run-minutes "''${4:-60}" "''${overlay[@]}"
+    '';
+  };
+
   # -- one bundle, on a network -------------------------------------------------
   # Stage 6. `bundle` is the site as plain files, for any static host that
   # can send three headers. `lan-cert`, `lan-serve` and `lan-drive` are one
@@ -263,6 +285,6 @@ in
 {
   inherit frontend site serve;
   packages = { askcos-frontend = frontend; amnesic-site = site; amnesic-site-serve = serve; } // lan
-    // lib.optionalAttrs runsBrowser { browser-site = headless; browser-session = session; };
-  apps = { amnesic-site = serve; } // lan // lib.optionalAttrs runsBrowser { browser-site = headless; browser-session = session; };
+    // lib.optionalAttrs runsBrowser { browser-site = headless; browser-session = session; browser-view = view; };
+  apps = { amnesic-site = serve; } // lan // lib.optionalAttrs runsBrowser { browser-site = headless; browser-session = session; browser-view = view; };
 }

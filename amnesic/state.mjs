@@ -55,6 +55,18 @@ export function makeStore({ build = {}, datasets = {}, newId = () => crypto.rand
     upsert: (table, key, value) => apply(stamp({ op: "upsert", table, key, value })),
     delete: (table, key) => apply(stamp({ op: "delete", table, key })),
     apply,
+    // Forgetting is not deleting. A delete is an operation: it is saved, and
+    // it wins over any earlier write of the row, here and in whatever store
+    // the file is loaded into. Forgetting drops the row and every trace of
+    // it from this store, as if it had never been asked, so a file that holds
+    // the row brings it back. Returns whether there was anything to forget.
+    forget(table, key) {
+      const held = rows.get(rowKey(table, key));
+      if (!held) return false;
+      rows.delete(rowKey(table, key));
+      for (const listener of listeners) listener({ op: "forget", table, key });
+      return true;
+    },
     get(table, key) {
       const held = rows.get(rowKey(table, key));
       return held && held.op === "upsert" ? held.value : undefined;

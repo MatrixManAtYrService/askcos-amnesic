@@ -32,8 +32,10 @@ The page at `/amnesic/` is a bar and two views.
   and what this build answers and does not. Since run 77 it also has
   (driven in headless Chromium on a laptop, not yet on the fermenter):
   - **Forget**, by table, by template set, or everything. A search goes
-    with any expansion it was told and a result with its search. Each is a
-    delete in the store, saved as one.
+    with any expansion it was told and a result with its search. The rows
+    leave the store without a trace, so a file saved earlier brings them
+    back; a delete, which is what removing a result in the frontend is,
+    is saved and wins over an earlier file.
   - **Datasets**: each template set's download and measured memory, and
     the permission a heavy one waits for ([pistachio.md](pistachio.md)).
   - **Planner settings**: the template set and iteration bound a search

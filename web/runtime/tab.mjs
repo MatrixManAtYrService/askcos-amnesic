@@ -208,8 +208,9 @@ export async function bootTab({ base, models = null, build = {}, eager = false }
       return { operations: ops.length, applied, stale: stale() };
     },
     stale,
-    // Forget rows: one table's, a template set's, or all. Each is a delete
-    // in the store, so a file saved afterwards says they were forgotten.
+    // Forget rows: one table's, a template set's, or all. The rows leave the
+    // store without a trace (`forget`, not `delete`): a file saved afterwards
+    // does not hold them, and a file saved before brings them back.
     // Nothing is left pointing at what is gone: a search goes with any
     // expansion it was told, and a result with its search. A template set's
     // rows are the expansions asked of it and what follows from them.
@@ -233,7 +234,7 @@ export async function bootTab({ base, models = null, build = {}, eager = false }
       for (const one of store.tables()) doomed[one] ??= chosen(one);
       const cleared = {};
       for (const [one, keys] of Object.entries(doomed)) {
-        for (const key of keys) store.delete(one, key);
+        for (const key of keys) store.forget(one, key);
         if (keys.size) cleared[one] = keys.size;
       }
       return cleared;
