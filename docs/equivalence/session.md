@@ -34,8 +34,9 @@ The page at `/amnesic/` is a bar and two views.
 The runtime belongs to the shell, so a search made in one view is in the
 store the other saves. The frontend's address is mirrored into the shell's
 `#` fragment, so reloading the shell returns to the same page of the
-frontend. The frontend served at `/` without the shell still works as in
-stage 4, with a runtime of its own.
+frontend. A top-level visit to any of the frontend's own addresses goes to
+the shell at that place; `#alone` on the address keeps the frontend by
+itself, as in stage 4, with a runtime of its own.
 
 ## The runtime in parts
 

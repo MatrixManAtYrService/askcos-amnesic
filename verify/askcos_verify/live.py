@@ -58,6 +58,18 @@ from askcos_verify import expansions, plausibility
 #: `retro_template_relevance`'s stated bound against the service
 #: (docs/equivalence/retro_template_relevance.md).
 RETRO_TOLERANCE = 1e-4
+#: The same bound for a set whose conversion was measured wider. The ONNX
+#: graph differs from the TorchScript one by 6.3e-5 on logits for
+#: `bkms_metabolic` and 9.2e-4 for `pistachio`, whose last layer has 27 times
+#: the outputs to sum over; run 81 measured 5.2e-4 on scores
+#: (docs/equivalence/pistachio.md). A set not named here is held to
+#: `RETRO_TOLERANCE`.
+RETRO_TOLERANCES = {"pistachio": 1e-3}
+
+
+def retro_tolerance(model: str) -> float:
+    return RETRO_TOLERANCES.get(model, RETRO_TOLERANCE)
+
 #: `fast_filter`'s measured 3.9e-6, with room (docs/equivalence/fast_filter.md).
 PLAUSIBILITY_TOLERANCE = 1e-4
 #: `scscore`'s measured 5.2e-7, with room (docs/equivalence/scscore.md).

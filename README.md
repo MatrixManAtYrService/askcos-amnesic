@@ -195,7 +195,7 @@ over the same graph, and nothing else. All 76 molecules give the same answer.
 ### Upstream's frontend, with no server
 
 ```
-nix run .#amnesic-site              # http://127.0.0.1:8096/, over the fixture catalogue
+nix run .#amnesic-site              # http://127.0.0.1:8096/ (which goes to /amnesic/), over the fixture catalogue
 nix run .#amnesic-site -- 8096 buyables-slim.parquet
 ```
 

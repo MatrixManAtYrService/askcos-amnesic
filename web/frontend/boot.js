@@ -15,6 +15,23 @@
 //
 // Only `/api/` is answered. Anything else goes to the network as it would.
 (() => {
+  // Opened by itself, this page has no bar, no amnesic view and nothing to
+  // save a session with, and a visitor who typed the site's address did not
+  // ask for that. So a top-level visit goes to the shell, at the same place.
+  // `#alone` keeps the page as it is, for this tab from then on: that is the
+  // frontend with a runtime of its own, which stage 4's driver measures.
+  let framed = false;
+  try {
+    framed = window.parent !== window && Boolean(window.parent.amnesicShell);
+  } catch {
+    // A parent of another origin is not a shell of ours.
+  }
+  if (location.hash === "#alone") sessionStorage.setItem("amnesicAlone", "1");
+  if (!framed && window.parent === window && !sessionStorage.getItem("amnesicAlone")) {
+    location.replace(`/amnesic/#${location.pathname}${location.search}`);
+    return;
+  }
+
   const base = new URL("/amnesic-runtime/", location.href).href;
 
   // -- who is logged in ---------------------------------------------------------

@@ -588,7 +588,9 @@ def expand_one_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     live_recording = expansions.read_port(
         alive.path, arm="live", options=held.options, callees="live"
     )
-    composed = live.judge(held, live_recording, upstream_callees, live_callees)
+    composed = live.judge(
+        held, live_recording, upstream_callees, live_callees, retro=live.retro_tolerance(p.model)
+    )
     for claim in composed.judgements:
         x.note(live_claim=f"{claim.verdict}: {claim.prediction} - {claim.why}")
     x.note(

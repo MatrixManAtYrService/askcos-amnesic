@@ -124,7 +124,7 @@ let
       if [ -n "''${3:-}" ]; then overlay+=(--overlay "drive-target.txt=$3"); fi
       exec node ${driver}/headless.mjs ${lib.getExe pkgs.chromium} ${site} \
         "$1" "''${4:-8096}" --spa \
-        --path "/network?tab=IPP" --inject ${./drive.js} \
+        --path "/network?tab=IPP#alone" --inject ${./drive.js} \
         --ready __siteReady --call __driveTreeBuilder \
         --run-minutes "''${5:-60}" "''${overlay[@]}"
     '';

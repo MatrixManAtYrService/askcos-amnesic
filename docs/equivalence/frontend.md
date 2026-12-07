@@ -201,7 +201,7 @@ different number of trees than the result holds refutes.
 
 ```
 nix run ./verify# -- experiment run askcos verify/experiments/tree_builder_in_tab.py
-nix run .#amnesic-site            # the site at http://127.0.0.1:8096/, fixture catalogue
+nix run .#amnesic-site            # http://127.0.0.1:8096/#alone for the frontend with no shell, fixture catalogue
 nix build .#checks.<system>.live-gateway-check
 ```
 
