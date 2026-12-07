@@ -639,6 +639,26 @@ precursors against 181). Blog case: a bound that is harmless on every
 number it is stated for, and not harmless on a threshold downstream of
 their sum. `bkms_metabolic` showed one template of it; pistachio shows 34.
 
+### "No precursor found" (found by the user, by hand, 2026-12-06)
+
+One Step on paracetamol said "No precursor found". The frontend had
+pistachio in its settings, the guard had refused with a 422 and a full
+sentence of why, and upstream's frontend shows any failed expansion with
+those three words. A refusal by name is worth nothing if the page that
+asked throws the name away. The shell now says the reason on its bar. Blog
+case: the port's rule (refuse by name, never substitute) needs a second
+half, that the name reaches a person, and the application in the frame is
+not ours to change.
+
+Run 85: pistachio, MCTS, in a headless tab on the fermenter, 12 of 12 the
+same as node. Run 84 (Retro\*, `bkms_metabolic`) was reported refuted and
+was not: 11 of 12 searches are refused in both arms with the same words
+(upstream's Retro\* raises on a precursor RDKit cannot read, and
+`bkms_metabolic` makes pentavalent `[PH]` phosphates all the time), and a
+refusal leaves no row to compare by hash. Harness artefact, fixed. The
+finding under it is upstream's: Retro\* with this template set fails for
+almost every target.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for

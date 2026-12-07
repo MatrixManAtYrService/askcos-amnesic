@@ -91,6 +91,21 @@ download, writes nothing, and lets them go; a browser that refuses is
 reported and nothing is fetched. Allowing is forgotten on reload. A search
 already in the session replays without it.
 
+**What the user is told.** Upstream's frontend shows a refused expansion as
+"No precursor found", for paracetamol as for anything. So the shell says a
+refusal's reason on its bar, over either view, until a request of the same
+path is answered, and the amnesic view lists what was refused and why.
+Driven in headless Chromium with pistachio in the frontend's saved
+settings: One Step, the 422, the reason on the bar; allowed; One Step
+again, answered, the bar back to "ready".
+
+## In a tab, held to node (run 85)
+
+x86_64, headless Chromium, 12 targets at 30 iterations, MCTS, commit
+`40488f8`: all 12 searches have the same answer in the tab as under node,
+by content hash, and the tab's state file (12 searches, 111 expansions)
+replays with the crates alone to the tab's digest `751d7657cd6f`.
+
 ## Why the checks can fail
 
 - Run 81's live arm did refute the score bound, above.
@@ -104,10 +119,9 @@ already in the session replays without it.
 - **The probe refusing in a browser.** Chromium on a laptop grants both
   blocks. The buffer half may never refuse: node granted 10 TB. No phone
   and no Safari was tried.
-- **The guard under node**, and what upstream's frontend shows its user
-  for the refusal. Choosing pistachio in the frontend's settings panel.
-- **Pistachio in a tab on the fermenter**, and a search with it in any
-  browser but a laptop's. Retro\* in a tab on the fermenter.
+- **The guard under node.** Choosing pistachio by the frontend's settings
+  panel itself: the drive wrote the frontend's saved settings.
+- A search with pistachio through the frontend; any browser but Chromium.
 - The runtime's peak memory while loading; a machine with 8 GB.
 - The licence, recorded as "free use (reported)" and not confirmed.
 - `pistachio_ringbreaker`, `reaxys`, `reaxys_biocatalysis`.
