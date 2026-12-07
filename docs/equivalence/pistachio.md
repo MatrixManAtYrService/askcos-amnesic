@@ -63,8 +63,11 @@ Category: rounding, amplified by the cut. It is not a tie and not the
 planner. It was one-sided in everything measured (the port stops sooner),
 which is not explained.
 
-The experiment enforces 1e-4 for every set and reports this as refuted; a
-per-set bound is not written into it yet.
+The experiment now holds this set to 1e-3 and every other to 1e-4
+(`live.retro_tolerance`). Run 89, at that bound: every live claim
+confirmed, 2,029 results compared, worst 5.63e-4. Run 81's worst was
+5.2e-4 over the same molecules, so the figure itself moves between runs
+by a few parts in 1e-5.
 
 ## What it costs a tab
 

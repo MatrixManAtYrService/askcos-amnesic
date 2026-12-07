@@ -139,15 +139,36 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
     render();
   };
 
+  // A session is saved gzipped: it is JSON that repeats itself (one search's
+  // was 33 MB and 1.7 MB gzipped), and it is a file people send each other.
+  // A browser without `CompressionStream` saves it plain; loading reads
+  // either, told apart by gzip's first two bytes.
+  const gzipped = async (text) =>
+    new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
+  async function textOf(file) {
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    if (head[0] !== 0x1f || head[1] !== 0x8b) return file.text();
+    try {
+      return await new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    } catch {
+      throw new Error("the file is gzip and does not decompress");
+    }
+  }
+
   async function save() {
     const text = runtime.session.save();
-    const link = el("a", {
-      href: URL.createObjectURL(new Blob([text], { type: "application/json" })),
-      download: `session-${new Date().toISOString().replace(/[:.]/g, "-")}.amnesic.json`,
-    });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    if (typeof CompressionStream === "undefined") {
+      download(text, `session-${stamp}.amnesic.json`);
+      say(`saved ${megabytes(text.length)}`);
+      return { bytes: text.length, gzip: false };
+    }
+    const blob = await gzipped(text);
+    const link = el("a", { href: URL.createObjectURL(blob), download: `session-${stamp}.amnesic.json.gz` });
     link.click();
     URL.revokeObjectURL(link.href);
-    say(`saved ${megabytes(text.length)}`);
+    say(`saved ${megabytes(blob.size)} (${megabytes(text.length)} before gzip)`);
+    return { bytes: blob.size, plain: text.length, gzip: true };
   }
 
   function download(text, name) {
@@ -193,11 +214,17 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
 
   const picker = el("input", {
     type: "file",
-    accept: ".json,application/json",
+    accept: ".json,.gz,application/json,application/gzip",
     hidden: "",
     onchange: async () => {
       const [file] = picker.files;
-      if (file) load(await file.text());
+      if (file) {
+        try {
+          load(await textOf(file));
+        } catch (error) {
+          say(`not loaded: ${error.message}`, true);
+        }
+      }
       picker.value = "";
     },
   });
@@ -353,5 +380,5 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
   });
   show(app.name);
 
-  return { ready, show, save, load, clear, place };
+  return { ready, show, save, load, loadFile: async (file) => load(await textOf(file)), gzipped, clear, place };
 }

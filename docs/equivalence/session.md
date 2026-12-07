@@ -129,7 +129,10 @@ On the fermenter's VM (run 77):
   on the screen, of which DuckDB's start is 10.1 s. The frontend asks for
   prices and scores as it opens a result, which is why the catalogue and
   scoring parts load.
-- **The session file: 7.1 MB** for the one search.
+- **The session file: 7.1 MB** for the one search. Since then the Save
+  button gzips it and Load reads either form: one 30-iteration search at
+  1,000 templates on a laptop was 33.1 MB plain and 1.7 MB gzipped. Not
+  re-measured on the fermenter.
 
 A search on a laptop took 93 s in one hand test of this build where it had
 taken 14 s. The numeric WASM (filter and model) was about six times slower
