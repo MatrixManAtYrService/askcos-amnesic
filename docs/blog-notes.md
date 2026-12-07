@@ -627,6 +627,18 @@ the page needs a guard so that a phone does not load it by accident.
 - Not done: a check of the guard under node; what the frontend shows a
   user for the refusal.
 
+### The search (run 82), and rounding with leverage
+
+Both planner claims confirmed (1,200 and 100 searches). End to end, 42 of
+48 searches explored the same things; in 6, upstream explored a few more,
+and 6 of 927 routes were upstream's alone. Cause, found by asking upstream's
+model directly: the cumulative-probability cut. At 0.999 the tail is worth
+5e-7 a template, so the conversion's 1e-4 on the leading scores moves the
+cut by hundreds of ranks (972 against roughly 700 for one molecule; 215
+precursors against 181). Blog case: a bound that is harmless on every
+number it is stated for, and not harmless on a threshold downstream of
+their sum. `bkms_metabolic` showed one template of it; pistachio shows 34.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for
