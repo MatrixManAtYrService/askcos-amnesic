@@ -23,6 +23,9 @@ let tab;
 async function boot() {
   const started = performance.now();
   tab = await bootTab({ base: new URL("./", location.href).href, eager: true });
+  // A driver's page: every set the host holds may be asked, the heavy ones
+  // too, which a visitor's page keeps back until its user allows them.
+  for (const one of tab.sets.list()) await tab.sets.allow(one.name);
   say(`booted in ${Math.round(performance.now() - started)} ms: ${JSON.stringify(tab.info.timings)}`);
   say(`versions ${JSON.stringify(tab.info.versions)}`);
   for (const id of ["run", "save"]) document.getElementById(id).disabled = false;

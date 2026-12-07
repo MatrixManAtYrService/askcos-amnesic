@@ -67,6 +67,8 @@ class Params:
     modules: str = "mongo,gateway,template_relevance,fast_filter,scscore,expand_one,mcts"
     model: str = "bkms_metabolic"
     profile: str = "bkms"
+    #: `mcts` or `retro_star`.
+    planner: str = "mcts"
     # Stage 2's largest budget, so the two stages' times can be laid side by
     # side.
     budget: int = 30
@@ -79,8 +81,8 @@ def _targets(path: Path) -> tuple[str, ...]:
     return tuple(line for line in lines if line and not line.startswith("#"))
 
 
-def _work(kind: str, commit: str) -> Path:
-    out = STATE / "recordings" / f"tab-search-{arch()}-{kind}-{commit[:12]}"
+def _work(kind: str, commit: str, planner: str, model: str) -> Path:
+    out = STATE / "recordings" / f"tab-search-{arch()}-{kind}-{planner}-{model}-{commit[:12]}"
     out.mkdir(parents=True, exist_ok=True)
     return out
 
@@ -95,11 +97,12 @@ def warmed(commit: str) -> str:
     return commit
 
 
-@stage("tab-search-tab-{commit}-{key}", uses_stack=False, reads=True)
+@stage("tab-search-tab-{commit}-{key}-{planner_name}-{model}", uses_stack=False, reads=True)
 def in_a_tab(
     warm: str,
     commit: str,
     key: str,
+    planner_name: str,
     model: str,
     targets: tuple[str, ...],
     budget: int,
@@ -110,16 +113,17 @@ def in_a_tab(
 
     The state file is written beside it, as `<path>.state.json`.
     """
-    planner = fuzz.PLANNERS["mcts"]
+    planner = fuzz.PLANNERS[planner_name]
     options = crossed.default_options(planner)
-    work = _work("tab", commit)
+    work = _work("tab", commit, planner_name, model)
     cases = work / "cases.jsonl"
     cases.write_text(
         "".join(
             json.dumps(
                 {
                     "id": str(index),
-                    "planner": "mcts",
+                    # The page's route segment: `mcts`, `retro-star`.
+                    "planner": planner_name.replace("_", "-"),
                     "body": endtoend.gateway_request(
                         target, model, options["build_tree"], options["enumerate_paths"], budget
                     ),
@@ -142,19 +146,20 @@ def in_a_tab(
     return str(out)
 
 
-@stage("tab-search-node-{commit}-{key}", uses_stack=False, reads=True)
+@stage("tab-search-node-{commit}-{key}-{planner_name}-{model}", uses_stack=False, reads=True)
 def under_node(
     warm: str,
     commit: str,
     key: str,
+    planner_name: str,
     model: str,
     targets: tuple[str, ...],
     budget: int,
     parquet: str,
 ) -> str:
     """The same searches by `live-search-run`; the directory it wrote."""
-    planner = fuzz.PLANNERS["mcts"]
-    work = _work("node", commit)
+    planner = fuzz.PLANNERS[planner_name]
+    work = _work("node", commit, planner_name, model)
     cases = work / "live.cases.jsonl"
     asked = crossed.live_cases(planner, list(targets), budget)
     cases.write_text("".join(json.dumps(case) + "\n" for case in asked))
@@ -170,14 +175,16 @@ def under_node(
     return str(out)
 
 
-@stage("tab-search-replayed-{commit}-{key}", uses_stack=False, reads=True)
-def replayed(warm: str, commit: str, key: str, tab: str, node: str) -> str:
+@stage("tab-search-replayed-{commit}-{key}-{planner_name}-{model}", uses_stack=False, reads=True)
+def replayed(
+    warm: str, commit: str, key: str, planner_name: str, model: str, tab: str, node: str
+) -> str:
     """The tab's state file through the crates alone; the report's path.
 
     `state-replay` exits 1 when a row does not replay to what was saved. That
     is a finding and not a fault, so its report is read either way.
     """
-    work = _work("replay", commit)
+    work = _work("replay", commit, planner_name, model)
     out = work / "replay.json"
     run_fetching(
         f"nix run .#state-replay -- {tab}.state.json {out} {node}/answers.jsonl || test -s {out}",
@@ -202,7 +209,12 @@ def tab_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     commit = stack.pushed_commit(REPO)
     targets = _targets(REPO / p.targets)
     modules = tuple(m.strip() for m in p.modules.split(",") if m.strip())
-    x.note(commit=commit, targets=len(targets), budget=p.budget, arch=arch())
+    if p.planner not in fuzz.PLANNERS:
+        raise Broken(f"no planner called {p.planner}; there are {', '.join(fuzz.PLANNERS)}")
+    x.note(
+        commit=commit, targets=len(targets), budget=p.budget, planner=p.planner, model=p.model,
+        arch=arch(),
+    )
 
     stack_name = stack.stack_key(REPO, list(modules))
     deployed: Deployed = upstream_up(stack_name, modules)
@@ -212,9 +224,11 @@ def tab_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     parquet = catalogue(ready, key, buyables_files(found))
 
     warm = warmed(commit)
-    tab_path = in_a_tab(warm, commit, key, p.model, targets, p.budget, parquet, p.minutes)
-    node_dir = under_node(warm, commit, key, p.model, targets, p.budget, parquet)
-    replay_path = replayed(warm, commit, key, tab_path, node_dir)
+    tab_path = in_a_tab(
+        warm, commit, key, p.planner, p.model, targets, p.budget, parquet, p.minutes
+    )
+    node_dir = under_node(warm, commit, key, p.planner, p.model, targets, p.budget, parquet)
+    replay_path = replayed(warm, commit, key, p.planner, p.model, tab_path, node_dir)
 
     tab = json.loads(Path(tab_path).read_text())
     replay = json.loads(Path(replay_path).read_text())
