@@ -659,6 +659,18 @@ refusal leaves no row to compare by hash. Harness artefact, fixed. The
 finding under it is upstream's: Retro\* with this template set fails for
 almost every target.
 
+### Step C begun (2026-12-07)
+
+- `/` now goes to the shell; `#alone` keeps the frontend by itself. The
+  user had opened `/` and found no bar.
+- Forgetting is a delete operation, cascaded so nothing points at what is
+  gone; a saved file carries the deletes.
+- Planner settings: the user's "No precursor found" came from settings
+  saved in the browser, which no session file holds and no view showed.
+  They are now shown, with a warning when they name a set the build lacks.
+- The shell stays ignorant of the application: the planner section is
+  handed to it as a panel by `web/shell/main.mjs`.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for
