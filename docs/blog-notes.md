@@ -671,6 +671,17 @@ almost every target.
 - The shell stays ignorant of the application: the planner section is
   handed to it as a panel by `web/shell/main.mjs`.
 
+### The debug recording exists (2026-12-07)
+
+Start, stop, save, in the amnesic view. A recording made in headless
+Chromium of two One Steps (one refused by the pistachio guard), a
+3-iteration search and one path the build lacks: 6 events, 34 KB.
+Converted, its two expansions were read by `live.read_callees`, the reader
+the comparison with upstream uses, with all eight kinds of callee present.
+So "it looked wrong in my tab" can now arrive as a file that goes through
+the same comparison as an upstream bump. Not done: laying a tab's recording
+beside upstream's answers for the same molecules, which is the demo.
+
 ## 6. Cases for the debug-recording demo, and for upstream
 
 Candidates for "start recording, reproduce, save the session", and for

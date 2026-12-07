@@ -150,6 +150,19 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
     say(`saved ${megabytes(text.length)}`);
   }
 
+  function download(text, name) {
+    const link = el("a", { href: URL.createObjectURL(new Blob([text], { type: "application/json" })), download: name });
+    link.click();
+    URL.revokeObjectURL(link.href);
+  }
+
+  function saveRecording() {
+    const text = runtime.debug.save();
+    if (text === null) return say("nothing was recorded", true);
+    download(text, `recording-${new Date().toISOString().replace(/[:.]/g, "-")}.amnesic-debug.json`);
+    say(`saved a recording of ${megabytes(text.length)}`);
+  }
+
   function load(text) {
     try {
       const { operations, applied, stale } = runtime.session.load(text);
@@ -280,6 +293,25 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
             return row(table, code(key.slice(0, 12)), about, held.answer_sha256 ? code(held.answer_sha256.slice(0, 12)) : (held.result_state ?? ""));
           }))));
 
+    // The debug recording: everything asked and answered while it is on.
+    const debug = runtime.debug;
+    const kept = debug
+      ? el("section", {},
+          el("h2", {}, "Debug recording"),
+          el("p", { class: "amnesic-note" },
+            "Off unless started here. While on, every request and every answer between the parts of the page is kept in memory, " +
+            "refusals and failures included, to be saved as a file for someone to look at. It holds everything typed."),
+          el("p", {},
+            debug.recording()
+              ? el("button", { type: "button", onclick: () => { debug.stop(); render(); } }, "Stop recording")
+              : el("button", { type: "button", onclick: () => { debug.start(); render(); } },
+                  debug.events() ? "Start a new recording" : "Start recording"),
+            debug.events()
+              ? el("button", { type: "button", onclick: saveRecording }, "Save recording")
+              : "",
+            debug.recording() ? `recording: ${debug.events()} event(s)` : debug.events() ? `stopped: ${debug.events()} event(s)` : "off"))
+      : "";
+
     const jobs = runtime.jobs.list();
     const queue = el("section", {},
       el("h2", {}, "Work"),
@@ -307,7 +339,7 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
     const own = panels
       ? panels({ el, runtime, say, reloadApp: () => frame.contentWindow.location.reload() })
       : [];
-    panel.replaceChildren(session, choices, ...own, loaded, recorded, queue, able);
+    panel.replaceChildren(session, choices, ...own, kept, loaded, recorded, queue, able);
   }
 
   const ready = Promise.resolve(tab).then((made) => {

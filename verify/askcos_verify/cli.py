@@ -746,6 +746,20 @@ def gateway(
         _fail(e)
 
 
+@app.command()
+def debug_recording(
+    recording: Annotated[Path, typer.Argument(help="A debug recording saved from the amnesic view")],
+    out: Annotated[Path, typer.Argument(help="A directory for callees, answers, searches and calls")],
+) -> None:
+    """A tab's debug recording, as the files the comparisons read."""
+    from askcos_verify import debug
+
+    try:
+        emit(debug.write(debug.read(recording), out))
+    except debug.Unreadable as e:
+        _fail(e)
+
+
 # -- experiments --------------------------------------------------------------
 
 

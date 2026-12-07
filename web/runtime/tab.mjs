@@ -65,7 +65,57 @@ export async function bootTab({ base, models = null, build = {}, eager = false }
   };
   const refresh = async () => Object.assign(info, await remote.call("state"));
 
-  const runtime = {
+  // -- the debug recording ----------------------------------------------------------
+  // Off unless started. While on, every request the application makes of
+  // the gateway and every question the gateway puts to a module is kept,
+  // with its answer or its failure, in the order they happened. It holds
+  // everything that was typed, and what was refused, which no session row
+  // does. The module events carry the requests and recordings that
+  // `verify/askcos_verify/debug.py` turns into the files the comparisons read.
+  let recording = null;
+  const watched = (kind, name, call) => async (...args) => {
+    if (!recording) return call(...args);
+    const event = { kind, name, at: Date.now(), args };
+    recording.events.push(event);
+    try {
+      const result = await call(...args);
+      Object.assign(event, { ms: Date.now() - event.at, result });
+      return result;
+    } catch (error) {
+      Object.assign(event, { ms: Date.now() - event.at, error: String(error?.message ?? error) });
+      throw error;
+    }
+  };
+  const debug = {
+    recording: () => Boolean(recording && !recording.stopped),
+    events: () => recording?.events.length ?? 0,
+    start() {
+      recording = { started: new Date().toISOString(), stopped: null, events: [] };
+    },
+    stop() {
+      if (recording && !recording.stopped) recording.stopped = new Date().toISOString();
+    },
+    // The file, or null when nothing was recorded.
+    save() {
+      if (!recording) return null;
+      return JSON.stringify({
+        format: "amnesic-debug",
+        version: 1,
+        build: store.build,
+        datasets: info.datasets,
+        started: recording.started,
+        stopped: recording.stopped,
+        events: recording.events,
+      });
+    },
+    discard() {
+      recording = null;
+    },
+  };
+  const whileRecording = (kind, name, call) => async (...args) =>
+    (recording && !recording.stopped ? watched(kind, name, call) : call)(...args);
+
+  const modules = {
     search: afterLive("search"),
     expand: afterLive("expand"),
     spent: afterLive("spent"),
@@ -76,6 +126,9 @@ export async function bootTab({ base, models = null, build = {}, eager = false }
     priced: (...args) => remote.call("priced", ...args),
     sources: () => remote.call("sources"),
   };
+  const runtime = Object.fromEntries(
+    Object.entries(modules).map(([name, call]) => [name, whileRecording("module", name, call)])
+  );
   if (eager) await live();
   const jobs = makeJobs();
 
@@ -188,5 +241,7 @@ export async function bootTab({ base, models = null, build = {}, eager = false }
     rows: () => Object.fromEntries(store.tables().map((table) => [table, store.keys(table).length])),
   };
 
-  return { ...gateway, store, jobs, runtime, info, worker, live, refresh, session, sets };
+  const dispatch = (request) =>
+    whileRecording("gateway", `${request.method ?? "GET"} ${request.url}`, gateway.dispatch)(request);
+  return { ...gateway, dispatch, store, jobs, runtime, info, worker, live, refresh, session, sets, debug };
 }

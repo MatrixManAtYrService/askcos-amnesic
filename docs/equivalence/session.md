@@ -41,6 +41,12 @@ The page at `/amnesic/` is a bar and two views.
     a set the build does not hold; Apply puts back the build's defaults
     for the two chosen.
   - **Refusals**: a refused request's reason is on the bar and listed.
+  - **Debug recording**: off unless started. While on, every request the
+    frontend makes of the gateway and every question the gateway puts to a
+    module is kept with its answer, refusals and failures included.
+    `askcos-verify debug-recording <file> <dir>` writes it out as
+    `callees.jsonl`, `answers.jsonl`, `searches.jsonl` and `calls.jsonl`,
+    the first three in the formats the comparisons with upstream read.
 
 The runtime belongs to the shell, so a search made in one view is in the
 store the other saves. The frontend's address is mirrored into the shell's
