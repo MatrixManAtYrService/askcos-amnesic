@@ -76,7 +76,15 @@ export function makeDispatcher(routes, { missing = () => {}, now = () => Date.no
           : { status: 500, body: { detail: String(error?.message ?? error) } };
       }
     }
-    calls.push({ method: verb, path: parsed.pathname, status: answer.status, ms: now() - started });
+    // A call that was not answered keeps its reason: the application asking
+    // may show its user something else, or nothing.
+    calls.push({
+      method: verb,
+      path: parsed.pathname,
+      status: answer.status,
+      ms: now() - started,
+      ...(answer.status >= 400 && answer.body?.detail ? { detail: String(answer.body.detail) } : {}),
+    });
     return answer;
   }
 

@@ -43,7 +43,9 @@ export const STYLE = `
   .amnesic-bar button { all: unset; cursor: pointer; padding: 3px 12px; border-radius: 4px; }
   .amnesic-bar button[aria-pressed=true] { background: #3b4352; color: #fff; }
   .amnesic-bar button:focus-visible { outline: 2px solid #8ab4ff; }
-  .amnesic-bar .amnesic-status { margin-left: auto; font-size: 12px; opacity: 0.8; }
+  .amnesic-bar .amnesic-status { margin-left: auto; font-size: 12px; opacity: 0.8;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .amnesic-bar .amnesic-status.amnesic-refused { opacity: 1; color: #ffcf8a; cursor: pointer; }
   .amnesic-view { flex: 1; min-height: 0; border: 0; width: 100%; }
   .amnesic-panel { overflow: auto; padding: 16px 24px; background: #f6f7f9; }
   .amnesic-panel section { background: #fff; border: 1px solid #dde1e7; border-radius: 6px;
@@ -101,6 +103,28 @@ export function startShell({ root, app, tab, capabilities = null }) {
     const at = place();
     if (at?.startsWith("/") && `#${at}` !== location.hash) history.replaceState(null, "", `#${at}`);
   }, 500);
+
+  // -- what was refused, said on the bar -------------------------------------------
+  // The application is told why a request was refused and may not pass it
+  // on: upstream's frontend shows a refused expansion as "No precursor
+  // found". So the reason is said here, over whichever view is open, until
+  // a later request of the same path is answered.
+  let seen = 0;
+  let refusal = null;
+  setInterval(() => {
+    if (!runtime?.calls) return;
+    for (const call of runtime.calls.slice(seen)) {
+      if (call.detail) refusal = call;
+      else if (refusal && call.path === refusal.path && call.status < 400) refusal = null;
+    }
+    seen = runtime.calls.length;
+    status.textContent = refusal ? `refused: ${refusal.detail}` : "ready";
+    status.title = refusal ? `${refusal.method} ${refusal.path}: ${refusal.detail}` : "";
+    status.classList.toggle("amnesic-refused", Boolean(refusal));
+  }, 500);
+  status.addEventListener("click", () => {
+    if (refusal) show("amnesic");
+  });
 
   // -- the amnesic view -------------------------------------------------------------
   let runtime = null;
@@ -252,7 +276,13 @@ export function startShell({ root, app, tab, capabilities = null }) {
       runtime.missing.length
         ? el("table", {}, el("tr", {}, el("th", {}, "asked for and not in this build")),
             ...[...new Set(runtime.missing.map((call) => `${call.method} ${call.path}`))].map((line) => row(code(line))))
-        : el("p", { class: "amnesic-note" }, "Nothing has been asked for that is not here."));
+        : el("p", { class: "amnesic-note" }, "Nothing has been asked for that is not here."),
+      runtime.calls.some((call) => call.detail)
+        ? el("table", {}, el("tr", {}, el("th", {}, "refused"), el("th", {}, "why")),
+            ...[...new Map(runtime.calls.filter((call) => call.detail)
+              .map((call) => [`${call.path} ${call.detail}`, call])).values()].slice(-20).reverse()
+              .map((call) => row(code(`${call.method} ${call.path}`), call.detail)))
+        : "");
 
     panel.replaceChildren(session, choices, loaded, recorded, queue, able);
   }

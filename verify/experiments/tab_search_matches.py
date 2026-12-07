@@ -260,12 +260,31 @@ def tab_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     # -- the tab is the node arm -------------------------------------------------
     by_key = {row["key"]: row for row in replay["rows"] if row["table"] == "searches"}
     node_hashes: list[str] = replay.get("line_hashes", [])
-    same, differing, per_target = 0, [], []
+    # A search the planner refuses leaves no row in the store, so there is no
+    # hash to compare: the two arms agree there when the tab's task failed
+    # with the reason node's answer gives. Upstream's Retro* raises on a
+    # precursor RDKit cannot read, and the port refuses where it raises.
+    node_answers = [
+        json.loads(line)
+        for line in (Path(node_dir) / "answers.jsonl").read_text().splitlines()
+        if line.strip()
+    ]
+    same, refused_alike, differing, per_target = 0, 0, [], []
     for index, target in enumerate(targets):
         one = next((s for s in tab["searches"] if s["id"] == str(index)), None)
         row = by_key.get(one["key"]) if one and one.get("key") else None
         node_hash = node_hashes[index] if index < len(node_hashes) else None
         agrees = bool(row) and node_hash is not None and row["answer_sha256"] == node_hash
+        node_answer = node_answers[index] if index < len(node_answers) else {}
+        if (
+            not agrees
+            and one
+            and one["state"] == "FAILURE"
+            and node_answer.get("outcome") == "refused"
+            and one.get("detail") == f"refused: {node_answer.get('why')}"
+        ):
+            agrees = True
+            refused_alike += 1
         same += agrees
         if not agrees:
             differing.append(
@@ -304,7 +323,9 @@ def tab_search_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         )
     else:
         arm_verdict = "confirmed"
-        arm_why = f"all {same} search(es) have the same answer in the tab and under node"
+        arm_why = f"all {same} search(es) have the same answer in the tab and under node" + (
+            f"; {refused_alike} of them refused by both, for the same reason" if refused_alike else ""
+        )
     x.note(same_as_node=f"{arm_verdict}: {arm_why}")
     for line in differing:
         x.note(differs=line[:600])
