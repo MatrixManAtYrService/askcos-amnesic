@@ -4,7 +4,15 @@
 //          [--path /index.html] [--ready __ready] [--call __runCorpus] \
 //          [--run-minutes 30] [--inject script.js] [--spa] \
 //          [--overlay served/name=file ...] \
-//          [--origin https://host:port] [--trust-spki <base64 sha256>]
+//          [--origin https://host:port] [--trust-spki <base64 sha256>] \
+//          [--prefix /path/] [--pages] [--profile dir] [--facts]
+//
+// `--prefix` and `--pages` are the server's: the directory under a path, and
+// answered as GitHub's Pages answers. `--path` is then given with the prefix.
+// `--profile` is a browser profile to use and leave behind, so that a second
+// run is a second visit: what the first kept in the origin's storage and
+// its service worker are still there. `--facts` writes `<out.json>.page.json`
+// as `--origin` does, for a page this driver serves itself.
 //
 // `--origin` drives a page somebody else is serving, and starts no server:
 // the page directory is then not read, and `-` will do for it. The browser
@@ -46,13 +54,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const argv = process.argv.slice(2);
-const options = { path: "/", ready: "__ready", call: "__runCorpus", "run-minutes": "30", inject: "", origin: "", "trust-spki": "", overlay: [] };
+const options = { path: "/", ready: "__ready", call: "__runCorpus", "run-minutes": "30", inject: "", origin: "", "trust-spki": "", prefix: "", profile: "", overlay: [] };
 let spa = false;
+let pages = false;
+let facts = false;
 const positional = [];
 for (let at = 0; at < argv.length; at += 1) {
   const name = argv[at].startsWith("--") ? argv[at].slice(2) : null;
   if (name === "overlay") options.overlay.push(argv[++at]);
   else if (name === "spa") spa = true;
+  else if (name === "pages") pages = true;
+  else if (name === "facts") facts = true;
   else if (name !== null && name in options) options[name] = argv[++at];
   else if (name !== null) {
     console.error(`headless: no such option as --${name}`);
@@ -96,7 +108,8 @@ if (!origin) {
   const serverDir = new URL(".", import.meta.url).pathname;
   server = spawn(
     process.execPath,
-    [join(serverDir, "serve.mjs"), pageDir, String(port), digestPath, ...(spa ? ["--spa"] : []), ...options.overlay],
+    [join(serverDir, "serve.mjs"), pageDir, String(port), digestPath, ...(spa ? ["--spa"] : []), ...(pages ? ["--pages"] : []),
+      ...(options.prefix ? ["--prefix", options.prefix] : []), ...options.overlay],
     { stdio: ["ignore", "pipe", "inherit"] }
   );
   server.stdout.setEncoding("utf8");
@@ -116,7 +129,7 @@ if (!origin) {
 
 // -------------------------------------------------------------- the browser
 
-const profile = mkdtempSync(join(tmpdir(), "askcos-chromium-"));
+const profile = options.profile || mkdtempSync(join(tmpdir(), "askcos-chromium-"));
 const browser = spawn(
   chromium,
   [
@@ -210,7 +223,7 @@ const send = (method, params = {}, sessionId) => {
 const { targetId } = await send("Target.createTarget", { url: "about:blank" });
 const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
 await send("Runtime.enable", {}, sessionId);
-if (options.origin) {
+if (options.origin || facts) {
   await send("Network.enable", {}, sessionId);
   await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId);
 }
@@ -315,15 +328,15 @@ log(
     (outPath === "-" ? "" : ` -> ${outPath}`)
 );
 
-if (options.origin) {
-  const facts = await evaluate(
+if (options.origin || facts) {
+  const said = await evaluate(
     `({ secure: isSecureContext, isolated: crossOriginIsolated, ` +
       `service_worker: Boolean(navigator.serviceWorker && navigator.serviceWorker.controller), ` +
       `frames_isolated: [...document.querySelectorAll("iframe")].map((f) => f.contentWindow.crossOriginIsolated) })`,
     30_000
   );
   const elsewhere = [...new Set(requested.filter((url) => /^(https?|wss?):/.test(url) && !url.startsWith(origin + "/")))];
-  const page = { origin, ...facts, requests: requested.length, elsewhere };
+  const page = { origin, ...said, requests: requested.length, elsewhere };
   log(`page: ${JSON.stringify({ ...page, elsewhere: elsewhere.length })}`);
   for (const url of elsewhere.slice(0, 20)) log(`asked elsewhere: ${url.slice(0, 200)}`);
   if (outPath !== "-") writeFileSync(`${outPath}.page.json`, JSON.stringify(page, null, 1) + "\n");
@@ -343,9 +356,11 @@ const exited = new Promise((resolve) => browser.once("exit", resolve));
 browser.kill("SIGTERM");
 await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
 
-try {
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-} catch (error) {
-  log(`left ${profile} behind: ${error.code ?? error.message}`);
+if (!options.profile) {
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (error) {
+    log(`left ${profile} behind: ${error.code ?? error.message}`);
+  }
 }
 process.exit(0);

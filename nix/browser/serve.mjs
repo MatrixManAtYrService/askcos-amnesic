@@ -1,7 +1,15 @@
 // A static file server for the page, with the MIME types WASM needs.
 //
 // usage: node serve.mjs <directory> [port] [digest.json] [--spa] [--isolate]
-//          [--host 0.0.0.0] [--tls cert.pem key.pem] [served/name=file ...]
+//          [--host 0.0.0.0] [--tls cert.pem key.pem] [--prefix /path/]
+//          [--pages] [--cors] [served/name=file ...]
+//
+// `--prefix` serves the directory under a path and nothing outside it, as a
+// project's Pages does. `--pages` answers as GitHub's Pages does where that
+// differs from `--spa`: a path that names no file gets `404.html` with a
+// 404, and a directory asked for without its slash is redirected to it.
+// `--cors` lets a page of any origin read what is served, which is what a
+// host of data has to do for a page hosted elsewhere.
 //
 // `--isolate` sends the three headers that make a page cross-origin isolated,
 // on every response. `--host` is the address listened on, 127.0.0.1 unless
@@ -51,11 +59,17 @@ let spa = false;
 let isolate = false;
 let host = "127.0.0.1";
 let tls = null;
+let prefix = "/";
+let pages = false;
+let cors = false;
 for (let at = 5; at < process.argv.length; at += 1) {
   const one = process.argv[at];
   if (one === "--spa") spa = true;
   else if (one === "--isolate") isolate = true;
   else if (one === "--host") host = process.argv[++at];
+  else if (one === "--prefix") prefix = `/${process.argv[++at].replace(/^\/+|\/+$/g, "")}/`.replace("//", "/");
+  else if (one === "--pages") pages = true;
+  else if (one === "--cors") cors = true;
   else if (one === "--tls") tls = { cert: readFileSync(process.argv[++at]), key: readFileSync(process.argv[++at]) };
   else rest.push(one);
 }
@@ -111,7 +125,7 @@ const answer = (request, response) => {
     request.on("end", () => {
       writeFileSync(digestPath, Buffer.concat(chunks));
       console.log(`wrote ${digestPath}`);
-      response.writeHead(200, { "content-type": "text/plain" }).end(digestPath);
+      response.writeHead(status, { "content-type": "text/plain" }).end(digestPath);
     });
     return;
   }
@@ -131,7 +145,21 @@ const answer = (request, response) => {
     return;
   }
 
-  const path = url.pathname === "/" ? "/index.html" : url.pathname;
+  if (cors && request.method === "OPTIONS") {
+    response.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }).end();
+    return;
+  }
+  if (!url.pathname.startsWith(prefix)) {
+    if (`${url.pathname}/` === prefix) {
+      response.writeHead(301, { location: prefix }).end();
+      return;
+    }
+    response.writeHead(404).end("not found");
+    console.log(`404 ${url.pathname} (outside ${prefix})`);
+    return;
+  }
+  const within = url.pathname.slice(prefix.length - 1);
+  const path = within === "/" ? "/index.html" : within;
   const laid = overlay.get(normalize(decodeURIComponent(path)));
   // Keep the request inside the served directory.
   let file =
@@ -141,9 +169,11 @@ const answer = (request, response) => {
     return;
   }
   let size;
+  let status = 200;
   const sized = (one) => {
     const stat = statSync(one);
     if (!stat.isDirectory()) return stat.size;
+    if (pages && !url.pathname.endsWith("/")) throw Object.assign(new Error("a directory"), { slash: true });
     // A directory is its index, as on any static host.
     file = join(one, "index.html");
     return statSync(file).size;
@@ -152,8 +182,17 @@ const answer = (request, response) => {
     try {
       size = sized(file);
     } catch (error) {
-      if (!spa || extname(path) !== "") throw error;
-      file = join(root, "index.html");
+      if (error.slash) {
+        response.writeHead(301, { location: `${url.pathname}/${url.search}` }).end();
+        return;
+      }
+      if (pages) {
+        file = join(root, "404.html");
+        status = 404;
+      } else {
+        if (!spa || extname(path) !== "") throw error;
+        file = join(root, "index.html");
+      }
       size = sized(file);
     }
   } catch {
@@ -167,9 +206,10 @@ const answer = (request, response) => {
     // The model is 157 MB and the page is reloaded often while measuring.
     "cache-control": "no-cache",
     ...isolation,
+    ...(cors ? { "access-control-allow-origin": "*" } : {}),
   });
   createReadStream(file).pipe(response);
-  console.log(`200 ${path} (${size} bytes)`);
+  console.log(`${status} ${path} (${size} bytes)`);
 };
 (tls ? createSecureServer(tls, answer) : createServer(answer)).listen(port, host, () => {
   console.log(`serving ${root} at ${tls ? "https" : "http"}://${host}:${port}/${isolate ? ", isolated" : ""}`);

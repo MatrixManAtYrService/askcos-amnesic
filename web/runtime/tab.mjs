@@ -8,8 +8,9 @@
 //   store                                                   amnesic/state.mjs
 //   jobs                                                    amnesic/jobs.mjs
 //   runtime                                                 calls into the worker
-//   info                                                    timings and what is loaded; versions and
-//                                                           datasets once the live tier is
+//   info                                                    timings, what is loaded and `data` (what was
+//                                                           fetched from where, kept, or refused);
+//                                                           versions and datasets once the live tier is
 //   live()                                                  load everything now
 //   refresh()                                               bring `info` up to date
 //   session                                                 save(), load(text), stale(), rows()
@@ -29,15 +30,16 @@ const HEAVY = 2e9;
 // page is ready as soon as it can replay, and the rest loads when a search,
 // an expansion or a price is first asked for.
 //
-// `models` names the template sets the host holds; left out, the host says
-// (`model/sets.json`). Each is fetched when a question first names it.
-export async function bootTab({ base, models = null, build = {}, eager = false }) {
+// `models` names the template sets to offer; left out, the manifest beside
+// the runtime says. Each is fetched when a question first names it.
+// `sources` are more places to ask for data, after the manifest's own.
+export async function bootTab({ base, models = null, sources = [], build = {}, eager = false }) {
   const worker = new Worker(new URL("web/runtime/worker.mjs", base), { type: "module" });
   const failed = new Promise((_, reject) => {
     worker.addEventListener("error", (event) => reject(new Error(`the runtime worker failed: ${event.message}`)));
   });
   const remote = client(worker);
-  const info = await Promise.race([remote.call("boot", { base, models }), failed]);
+  const info = await Promise.race([remote.call("boot", { base, models, sources }), failed]);
   Object.assign(info, { versions: null, datasets: null });
 
   // What a session records itself as made against is known once the live

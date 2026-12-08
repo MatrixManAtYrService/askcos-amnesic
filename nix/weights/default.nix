@@ -1,7 +1,9 @@
 # Hash-pinned fetches of upstream model files.
 #
 # `bundle` says whether a file may go into the default static bundle; see
-# "Licensing and provenance" in PLAN.md. Files with `hash = null` have not been
+# "Licensing and provenance" in PLAN.md. `tier` is what the terms mean for
+# handing the file on, in the words of `verify/askcos_verify/datasets.py`;
+# it goes into the page's manifest (`nix/data`). Files with `hash = null` have not been
 # fetched yet, so their terms and sizes are unconfirmed.
 { pkgs, inputs }:
 let
@@ -24,8 +26,8 @@ let
       python ${./convert_templ_rel.py} mar $out
     '';
 
-  mar = { name, url, hash, licence, bundle }: rec {
-    inherit name licence bundle;
+  mar = { name, url, hash, licence, bundle, tier }: rec {
+    inherit name licence bundle tier;
     onnx = convert name file;
     file =
       if hash == null then
@@ -72,6 +74,7 @@ in
       hash = "sha256-Z/IsCT37im+iSVLCx/HPUn5FwVplV66MIaRGqR6uUdI=";
       licence = "free use (reported)";
       bundle = true;
+      tier = "open";
     };
     pistachio_ringbreaker = mar {
       name = "pistachio_ringbreaker";
@@ -79,6 +82,7 @@ in
       hash = null;
       licence = "free use (reported)";
       bundle = true;
+      tier = "unverified";
     };
     pistachio = mar {
       name = "pistachio";
@@ -86,6 +90,7 @@ in
       hash = "sha256-neDmftoYo0oxHR+DEa4tkUUD25KQAjLOwe7ut9KKzps=";
       licence = "free use (reported)";
       bundle = true;
+      tier = "unverified";
     };
     reaxys = mar {
       name = "reaxys";
@@ -93,6 +98,7 @@ in
       hash = "sha256-+wW7IW3yxkg7zMc428DlsXqdbOPE8H9K2Nzaegx6xSY=";
       licence = "CC BY-NC 4.0";
       bundle = false;
+      tier = "noncommercial";
     };
     reaxys_biocatalysis = mar {
       name = "reaxys_biocatalysis";
@@ -100,6 +106,7 @@ in
       hash = null;
       licence = "CC BY-NC 4.0";
       bundle = false;
+      tier = "noncommercial";
     };
   };
 }

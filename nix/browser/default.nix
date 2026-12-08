@@ -4,7 +4,9 @@
 # now everything ran under node; a tab is a different place, with a different
 # inference backend (ONNX Runtime Web rather than onnxruntime-python), real
 # download sizes and a memory ceiling.
-{ pkgs, lib, chem, modulesWasm, weights, duckdb, ort, pricerFiles, pricerFixture }:
+{ pkgs, lib, chem, modulesWasm, weights, duckdb, ort, pricerFiles, pricerFixture
+  # `nix/data`: the manifest and chunks the runtime reads its data through.
+, data }:
 let
   # The set the first page (`app.mjs`) and the digest are about.
   model = weights.templateRelevance.bkms_metabolic;
@@ -12,10 +14,12 @@ let
   # fetches one when a question first names it, so a visitor who never asks
   # for the larger pays nothing for it.
   models = { inherit (weights.templateRelevance) bkms_metabolic pistachio reaxys; };
-  # A page with the set loaded and one step asked of it, by
-  # `performance.measureUserAgentSpecificMemory()` in headless Chromium on a
-  # laptop (docs/equivalence/pistachio.md). The page's guard reads these.
-  measuredMemory = { bkms_metabolic = 1150000000; pistachio = 4410000000; reaxys = 1450000000; };
+  # What the runtime reads: every set, as a manifest and hash-named chunks.
+  # `model/`, `filter/`, `scorer/` and the catalogue are here as plain files
+  # too, for the two earlier pages (`app.mjs`, `pricer.mjs`), which fetch
+  # them by path.
+  pageData = data.of { sets = lib.attrNames models; };
+  layCatalogue = data.layCatalogue { manifest = "${pageData}/manifest.json"; };
 
   # Pinned in `nix/ort`, which the live node runner shares.
 
@@ -58,14 +62,12 @@ let
       ln -s ${set.onnx}/model.onnx ${set.onnx}/meta.json \
             ${set.onnx}/templates.jsonl $out/model/${name}/
     '') models)}
-    {
-      echo '['
-      ${lib.concatStringsSep "
-      echo ','
-      " (lib.mapAttrsToList (name: set: ''
-        echo "{\"name\": \"${name}\", \"download\": $(du -Lsb $out/model/${name} | cut -f1), \"memory\": ${toString measuredMemory.${name}}}"'') models)}
-      echo ']'
-    } > $out/model/sets.json
+    ln -s ${pageData}/manifest.json $out/manifest.json
+    mkdir $out/data
+    mirror() {
+      ${data.mirror pageData}
+    }
+    mirror $out/data
 
     # Only the backend the page asks for: the asyncify, jsep and jspi builds
     # are 16 to 26 MB each and nothing here uses them.
@@ -182,8 +184,9 @@ let
         echo "       with no catalogue or cases, the page's own fixtures answer" >&2
         exit 2
       fi
+      ${layCatalogue}
       overlay=()
-      if [ -n "''${2:-}" ]; then overlay+=(--overlay "catalogue.parquet=$2"); fi
+      if [ -n "''${2:-}" ]; then lay_catalogue "$2" --overlay; fi
       if [ -n "''${3:-}" ]; then overlay+=(--overlay "runtime-cases.jsonl=$3"); fi
       echo "runtime page: $(cat ${page}/.runtime-size)" >&2
       exec node ${driver}/headless.mjs ${lib.getExe pkgs.chromium} ${page} \

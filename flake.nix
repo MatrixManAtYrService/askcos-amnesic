@@ -59,8 +59,12 @@
             inherit pkgs lib inputs chem weights upstream;
             modulesWasm = modules.wasm;
           };
+          data = import ./nix/data {
+            inherit pkgs lib weights;
+            pricerFixture = pricerRun.fixture;
+          };
           browser = import ./nix/browser {
-            inherit pkgs lib chem weights duckdb ort;
+            inherit pkgs lib chem weights duckdb ort data;
             modulesWasm = modules.wasm;
             # The page serves the same SQL and the same fixture the node arm
             # reads, rather than a second copy of either.
@@ -105,12 +109,18 @@
             core = inputs.askcos2-core;
             inherit buildInfo;
             runtimePage = browser.page;
+            dataOf = data.of;
+            layData = data.lay;
+            layCatalogueOf = data.layCatalogue;
+            mirrorData = data.mirror;
+            resourceData = data.resource;
+            inherit (data) allSets;
             serveScript = ./nix/browser/serve.mjs;
             inherit (browser) driver runsBrowser;
           };
         in
         f {
-          inherit system pkgs upstream weights chem modules harness browser scscoreRun fastFilterRun
+          inherit system pkgs upstream weights chem modules harness browser data scscoreRun fastFilterRun
             expandOneRun mctsRun retroStarRun duckdb pricerRun liveRun frontend;
         });
     in
@@ -176,8 +186,11 @@
           (name: drv: { type = "app"; program = "${drv}/bin/${name}"; })
           (harness.apps // browser.apps // frontend.apps));
 
-      checks = forAllSystems ({ harness, modules, chem, pricerRun, expandOneRun, mctsRun, retroStarRun, liveRun, ... }:
+      checks = forAllSystems ({ harness, modules, chem, pricerRun, expandOneRun, mctsRun, retroStarRun, liveRun, data, ... }:
         harness.checks // {
+          # Data by hash: a host serving other bytes is refused by name, and
+          # what was fetched once is not asked for again.
+          data-check = data.check;
           modules = modules.native;
           # The chemistry module's outcome order is libstdc++'s, which is
           # upstream's: held to the real table under GCC.

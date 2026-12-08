@@ -8,13 +8,15 @@
 import { startShell } from "../../amnesic/shell.mjs";
 import { bootTab } from "../runtime/tab.mjs";
 
-const base = new URL("/amnesic-runtime/", location.href).href;
+// The shell is `amnesic/index.html` under wherever the site is served.
+const site = new URL("../", location.href);
+const base = new URL("amnesic-runtime/", site).href;
 // What this build has of upstream: every module upstream can start, by
 // upstream's name, as the site's build wrote it (`/amnesic-modules.json`,
 // checked against upstream's own list), after the parts of the gateway that
 // are not modules.
 let modules = [];
-fetch("/amnesic-modules.json")
+fetch(new URL("amnesic-modules.json", site))
   .then((response) => (response.ok ? response.json() : []))
   .then((listed) => {
     modules = listed;
@@ -71,7 +73,8 @@ const booted = bootTab({ base });
 // Set before the iframe is made, since the frontend's boot script looks for
 // it as its page starts.
 window.amnesicShell = { booted, base };
-const start = location.hash.length > 1 ? location.hash.slice(1) : "/";
+// The application's place is this page's fragment, as a path on this host.
+const start = location.hash.length > 1 ? location.hash.slice(1) : site.pathname;
 
 // The frontend draws every structure through its service worker
 // (`web/frontend/sw.js`), and registers that worker only once its own page
@@ -83,13 +86,13 @@ const start = location.hash.length > 1 ? location.hash.slice(1) : "/";
 const worker =
   "serviceWorker" in navigator
     ? Promise.race([
-        navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(() => navigator.serviceWorker.ready),
+        navigator.serviceWorker.register(new URL("sw.js", site), { scope: site.pathname }).then(() => navigator.serviceWorker.ready),
         new Promise((resolve) => setTimeout(resolve, 60_000)),
       ])
     : null;
 const shell = startShell({
   root: document.body,
-  app: { name: "askcos", src: start.startsWith("/") ? start : "/", before: worker },
+  app: { name: "askcos", src: start.startsWith(site.pathname) ? start : site.pathname, before: worker },
   tab: booted,
   capabilities,
   panels: planner,

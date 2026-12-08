@@ -6,23 +6,47 @@
 // the job queue and the state, and reaches this through `amnesic/rpc.mjs`, so
 // a search that takes minutes never blocks a frame.
 //
-// It is `web/runtime/assemble.mjs` with a browser's `io`: every byte is
-// fetched from the host that served the page, under the layout `nix/browser`
-// writes.
+// It is `web/runtime/assemble.mjs` with a browser's `io`. Code comes from the
+// host that served the page, under the layout `nix/browser` writes. Data
+// (the template sets, the filter, the scorer, the catalogue) comes through
+// the manifest beside it (`amnesic/data.mjs`): in chunks named by their
+// hash, from whichever source has them, each checked before it is used and
+// kept in the origin's storage, so that a second visit asks no host for
+// them.
 //
 // The worker says nothing until it is told to boot, because where the files
 // are is the page's to say:
 //
-//     call("boot", { base, models })  ->  { timings, loaded, models }
-//     call("live")                    ->  the same, with versions and datasets
+//     call("boot", { base, models, sources })  ->  { timings, loaded, models, sets, data }
+//     call("live")                             ->  the same, with versions and datasets
 //
-// `models` names the template sets the host holds, one directory each under
-// `model/`. Left out, the host says (`model/sets.json`): each set's name,
-// the bytes it downloads and the memory a page with it loaded was measured at.
+// `models` names the template sets to offer. Left out, the manifest says:
+// each set's name, the bytes it downloads, its terms and the memory a page
+// with it loaded was measured at. `sources` are more places to ask for
+// chunks, after the manifest's own.
 import { serve } from "../../amnesic/rpc.mjs";
+import { directoryStore, makeData, readManifest } from "../../amnesic/data.mjs";
 import { assembleLazily } from "./assemble.mjs";
 
-function browserIo(base) {
+// The origin's private directory, where the browser has one to give. A
+// private window may refuse, and then nothing is kept and everything works.
+async function originStore() {
+  try {
+    return directoryStore(await navigator.storage.getDirectory(), "origin storage");
+  } catch {
+    return null;
+  }
+}
+
+async function openData(base, sources) {
+  const at = new URL("manifest.json", base).href;
+  const response = await fetch(at, { cache: "no-cache" });
+  if (!response.ok) throw new Error(`${at}: ${response.status}`);
+  const manifest = await readManifest(await response.text(), at);
+  return makeData({ manifest, sources, store: await originStore() });
+}
+
+function browserIo(base, data) {
   const where = {
     chem: "chem/",
     plannerChem: "planner-chem/",
@@ -43,10 +67,14 @@ function browserIo(base) {
     if (!response.ok) throw new Error(`${url(kind, rel)}: ${response.status}`);
     return response;
   };
+  // What the manifest lists is data and comes by hash; the rest is the
+  // page's own code.
+  const listed = (kind, rel) => (data.has(where[kind] + rel) ? where[kind] + rel : null);
   return {
     module: (kind, rel) => import(url(kind, rel)),
-    bytes: async (kind, rel) => new Uint8Array(await (await fetched(kind, rel)).arrayBuffer()),
-    text: async (kind, rel) => (await fetched(kind, rel)).text(),
+    bytes: async (kind, rel) =>
+      listed(kind, rel) ? data.bytes(listed(kind, rel)) : new Uint8Array(await (await fetched(kind, rel)).arrayBuffer()),
+    text: async (kind, rel) => (listed(kind, rel) ? data.text(listed(kind, rel)) : (await fetched(kind, rel)).text()),
     ortWasmPaths: new URL("ort/", base).href,
     async openCatalogue({ CATALOGUE, openParquet }) {
       const duckdb = await import(new URL("duckdb/duckdb.mjs", base).href);
@@ -69,9 +97,9 @@ function browserIo(base) {
       };
       // The extension comes from this host, pinned as it is under node.
       await openParquet(query, new URL("duckdb-extensions", base).href);
-      const response = await fetch(new URL("catalogue.parquet", base));
-      if (!response.ok) throw new Error(`catalogue.parquet: ${response.status}`);
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      // Whole, and not by ranges of a remote file: what a host could learn
+      // from which ranges were read is what was looked up.
+      const bytes = await data.bytes("catalogue.parquet");
       // `registerFileBuffer` hands the buffer to the engine's worker, so the
       // hash is taken from a copy that stays here.
       const kept = bytes.slice();
@@ -97,11 +125,13 @@ const need = () => {
   return lazy;
 };
 let sets = [];
+let data = null;
 const state = () => ({
   timings: { ...need().timings },
   loaded: need().loaded(),
   models: sets.map((one) => one.name),
   sets,
+  data: data.report(),
 });
 // The datasets as they stand: a template set is among them once it has loaded.
 const datasets = async () => ({ ...(await need().live()).datasets });
@@ -127,9 +157,13 @@ function probe({ wasm, buffer }) {
 
 serve(self, {
   probe,
-  async boot({ base, models = null }) {
-    const io = browserIo(base);
-    sets = models ? models.map((name) => ({ name })) : JSON.parse(await io.text("model", "sets.json"));
+  async boot({ base, models = null, sources = [] }) {
+    data = await openData(base, sources);
+    const io = browserIo(base, data);
+    const listed = Object.entries(data.manifest.datasets)
+      .filter(([, one]) => one.kind === "template_set")
+      .map(([name, one]) => ({ name, download: one.download, memory: one.memory, licence: one.licence, tier: one.tier }));
+    sets = models ? models.map((name) => listed.find((one) => one.name === name) ?? { name }) : listed;
     lazy = assembleLazily(io, { models: sets.map((one) => one.name) });
     await lazy.replay();
     return state();

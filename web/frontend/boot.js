@@ -27,12 +27,15 @@
     // A parent of another origin is not a shell of ours.
   }
   if (location.hash === "#alone") sessionStorage.setItem("amnesicAlone", "1");
+  // Where the site is served, which a project's Pages puts under a path:
+  // the page's `<base>`, written when the site is assembled.
+  const site = new URL(document.baseURI);
   if (!framed && window.parent === window && !sessionStorage.getItem("amnesicAlone")) {
-    location.replace(`/amnesic/#${location.pathname}${location.search}`);
+    location.replace(`${site.pathname}amnesic/#${location.pathname}${location.search}`);
     return;
   }
 
-  const base = new URL("/amnesic-runtime/", location.href).href;
+  const base = new URL("amnesic-runtime/", site).href;
 
   // -- who is logged in ---------------------------------------------------------
   // The frontend keeps a visitor out of the planner until it holds a token,

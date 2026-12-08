@@ -27,7 +27,7 @@
            <v-icon icon="mdi-circle-small"></v-icon>
            <a class="text-decoration-none font-weight-medium d-inline-flex align-center text-body-1"
 -            href="https://askcos-docs.mit.edu/guide/Privacy-&-Terms-of-Service/ASKCOS-Privacy-Statement.html"
-+            href="/amnesic/privacy.html"
++            href="amnesic/privacy.html"
              target="_blank" style="text-decoration: underline; color: white;">Privacy Statement
              <v-icon size="x-small">mdi mdi-open-in-new</v-icon>
            </a>
