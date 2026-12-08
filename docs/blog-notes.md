@@ -841,6 +841,14 @@ the same order over 75 molecules, model scores within 1.7e-5, and 2,603 of
 
 ## 7. Open, as of this date
 
+- **Fermenter timings before 2026-12-08 are about seven times too slow.**
+  The host's CPU was held at 500 MHz, since an unknown date. The same
+  experiment after it was fixed (run 98 against run 95, same answers and
+  digest): the Tree Builder 69 s where it was 478 s, One Step 5.2 s where
+  it was 36.7 s. Which earlier runs were throttled is not known; every
+  time in `docs/equivalence/` taken on the fermenter wants taking again
+  before it is quoted. Agreement results are not affected.
+
 - The real hosts: GitHub Pages and a bucket. Caching, compression, CORS
   and limits there are unobserved.
 - Which sets may sit in a public bucket: `reaxys` is CC BY-NC, `bkms`'s
