@@ -62,6 +62,26 @@ Upstream's own build was already relative (`base: "./"` in its
 `vite.config.js`), which is why this was four substitutions and not a
 second build.
 
+## On the real hosts
+
+2026-12-08, the app at `https://matrixmanatyrservice.github.io/askcos-amnesic/`
+(GitHub Pages, build `1e1b714`) and the data in a Cloudflare R2 bucket at
+its `r2.dev` address. Headless Brave on a laptop, driven as in run 93 but
+at somebody else's page (`headless.mjs --origin`). By hand, not an
+experiment on the fermenter.
+
+| | Result |
+|---|---|
+| **The hosted page runs a search.** | ✅ one step, 2 precursors; a search, 119 chemicals; a structure drawn; the router's base under the path. 10 chunks, 229 MB, all from the bucket; 324 requests |
+| **A second visit fetches nothing.** | ✅ the same profile, the bucket's name not resolving: the same answers, 10 chunks and 229 MB from origin storage, no request to any other host, 106 requests |
+| **An altered chunk is refused by name.** | ✅ a fresh profile, the bucket's name answered from the laptop with zeros for the model's first chunk: "pub-….r2.dev served other bytes (67108864 bytes hashing to 3b6a07d0d404…, not 4ef36320810e…)", the question failing with file, "chunk 1 of 3" and host. The bucket itself was not altered; there is one source, so no honest host to fall back to |
+
+The deploy found two things the stand-in had not: about twenty links
+computed at the host's root, one of which a person clicked into GitHub's
+404; and a first visit showing a white frame for about a minute while the
+service worker fetched its 33 MB. The first is fixed; the second now says
+what it is waiting for.
+
 ## Regression
 
 Every page now reads its data through the manifest, and a run's catalogue

@@ -5,7 +5,8 @@
 //          [--run-minutes 30] [--inject script.js] [--spa] \
 //          [--overlay served/name=file ...] \
 //          [--origin https://host:port] [--trust-spki <base64 sha256>] \
-//          [--prefix /path/] [--pages] [--profile dir] [--facts]
+//          [--prefix /path/] [--pages] [--profile dir] [--facts] \
+//          [--resolve "EXCLUDE host"]
 //
 // `--prefix` and `--pages` are the server's: the directory under a path, and
 // answered as GitHub's Pages answers. `--path` is then given with the prefix.
@@ -24,6 +25,10 @@
 // chromium's `--ignore-certificate-errors-spki-list`: one certificate's key
 // trusted by this throwaway profile, for a host whose authority is not in
 // the machine's store.
+// the machine's store. `--resolve` puts rules ahead of that one, in
+// chromium's `--host-resolver-rules` form: `EXCLUDE host` for a second host
+// the page may reach (its data's), `MAP host 127.0.0.1:port` to answer for
+// a host from this machine.
 //
 // `--inject` evaluates a script in the page before waiting for the ready
 // flag: for a page that is not ours to put a test hook in (upstream's
@@ -54,7 +59,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const argv = process.argv.slice(2);
-const options = { path: "/", ready: "__ready", call: "__runCorpus", "run-minutes": "30", inject: "", origin: "", "trust-spki": "", prefix: "", profile: "", overlay: [] };
+const options = { path: "/", ready: "__ready", call: "__runCorpus", "run-minutes": "30", inject: "", origin: "", "trust-spki": "", prefix: "", profile: "", resolve: "", overlay: [] };
 let spa = false;
 let pages = false;
 let facts = false;
@@ -146,8 +151,16 @@ const browser = spawn(
     "--js-flags=--max-old-space-size=4096",
     // Somebody else's page: no name resolves, so only an address reaches
     // anything, and the one certificate named is the one trusted.
-    ...(options.origin ? [`--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE ${new URL(options.origin).hostname}`] : []),
+    ...(options.origin
+      ? [`--host-resolver-rules=${options.resolve ? `${options.resolve}, ` : ""}MAP * ~NOTFOUND, EXCLUDE ${new URL(options.origin).hostname}`]
+      : []),
     ...(options["trust-spki"] ? [`--ignore-certificate-errors-spki-list=${options["trust-spki"]}`] : []),
+    // A public page whose data host is answered from this machine is a
+    // public page asking a local address, which a browser refuses or asks
+    // its user about.
+    ...(options.resolve.includes("MAP ")
+      ? ["--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights"]
+      : []),
     "about:blank",
   ],
   { stdio: ["ignore", "ignore", "pipe"] }
