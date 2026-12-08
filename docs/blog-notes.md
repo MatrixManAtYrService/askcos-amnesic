@@ -778,7 +778,35 @@ stack this project stood up, and to a set nobody had compared.
   asks Google for fonts and a tag manager.
 - Not a first visit on either side: both browsers held saved settings.
 
+### `reaxys` against upstream: nothing to report, which is the report (2026-12-08)
+
+Runs 91 and 92, commit `01d0e89`. Every claim confirmed at the default
+bounds on the first run, with no change to the port: 977 precursor sets in
+the same order over 75 molecules, model scores within 1.7e-5, and 2,603 of
+2,603 routes over 48 searches. Page: `docs/equivalence/reaxys.md`.
+
+- **The third set is the first with no caveat.** `bkms_metabolic` set one
+  template aside at the probability cut; `pistachio` moved the cut and lost
+  6 of 927 routes. `reaxys` did neither. Its conversion error (7.6e-5 on
+  logits) is nearer `bkms_metabolic`'s than `pistachio`'s, though it has
+  three quarters of `pistachio`'s templates. Why `pistachio` converts ten
+  times worse is still not known.
+- It is not far from the edge: a jitter of 1e-4 on the port's expansions
+  changed the routes at 2 of 240 MCTS budgets and 3 of 20 Retro\* budgets.
+- **MIT's extra precursor is MIT's.** The guest session returned 176 for
+  paracetamol and this build 175. The pinned stack and the port agree with
+  each other, so the difference is between MIT's deployment and upstream's
+  pinned sources (or the two requests). Not run down; a question to ask in
+  person, not an issue to file.
+- Cost of adding a set to the comparison: one line in `templateSets`, a
+  seed profile, a 36 MB push, and about 80 minutes of fermenter for the
+  first run (the stack rebuilt and Mongo seeded again).
+
 ## 7. Open, as of this date
+
+- `reaxys` in a tab held to node, and with its own historian in the seed.
+- Which of MIT's deployment or the request accounts for the 176th
+  precursor of paracetamol.
 
 - Why upstream's Retro\* raised on 55 of 155 crossing searches (the port
   refused the same 55).

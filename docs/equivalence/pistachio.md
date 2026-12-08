@@ -127,7 +127,8 @@ replays with the crates alone to the tab's digest `751d7657cd6f`.
 - A search with pistachio through the frontend; any browser but Chromium.
 - The runtime's peak memory while loading; a machine with 8 GB.
 - The licence, recorded as "free use (reported)" and not confirmed.
-- `pistachio_ringbreaker`, `reaxys`, `reaxys_biocatalysis`.
+- `pistachio_ringbreaker`, `reaxys_biocatalysis`. (`reaxys` has its own
+  page, [reaxys.md](reaxys.md).)
 
 ## How to re-run it
 
