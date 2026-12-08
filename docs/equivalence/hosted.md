@@ -113,11 +113,11 @@ come through the same fetch.
 
 ## What is not covered
 
-- **A real host.** No Pages service and no object store has been used.
-  What they add that the stand-in lacks: their own caching and compression,
-  their real CORS configuration, a real certificate, and whatever limits
-  they enforce. The stand-in's 404 and redirect behaviour is from GitHub's
-  documentation, not observed.
+- **The real hosts as an experiment.** They were checked by hand ("On the
+  real hosts"), on a laptop, once. Run 93 is against a stand-in. Not
+  looked at on the real hosts: their caching and compression, the
+  `r2.dev` address's rate limit, how long a first visit takes on an
+  ordinary connection.
 - **Any browser but Chromium's family.** Origin storage is asked for by
   the File System API from a worker; Firefox and Safari have it, and were
   not tried. A private window may refuse, and then nothing is kept and the
