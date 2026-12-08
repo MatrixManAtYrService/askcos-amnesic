@@ -33,7 +33,10 @@ if [[ -d "$NIX_CACHE" ]]; then
         --option extra-trusted-public-keys "$(cat "$NIX_CACHE/.signing-key.pub")")
 fi
 
-mkdir -p "$STATE" "$ASKCOS_STATE"
+mkdir -p "$STATE"
+# After the first deploy this is a link into the btrfs volume, which the
+# agent mounts: after a reboot it points nowhere until the agent is up.
+[[ -L "$ASKCOS_STATE" ]] || mkdir -p "$ASKCOS_STATE"
 
 # A ferment checkout the client pushed (deploy --ferment-src) wins over the
 # flake's pin, for co-developing the two.
