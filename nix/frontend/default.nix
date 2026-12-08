@@ -335,6 +335,96 @@ let
     '';
   };
 
+  # The data, copied to a bucket by the S3 interface: Cloudflare's R2 unless
+  # RCLONE_S3_PROVIDER says another. What is there under the same name with
+  # the same bytes is not sent again, and what was sent is compared
+  # afterwards. The keys are read from the environment by rclone and are in
+  # no file and no argument.
+  deployData = pkgs.writeShellApplication {
+    name = "deploy-data";
+    runtimeInputs = [ pkgs.rclone pkgs.curl pkgs.coreutils pkgs.findutils pkgs.gnugrep ];
+    text = ''
+      if [ $# -lt 1 ]; then
+        echo "usage: deploy-data <bucket>[/prefix] [public address] [the app's origin]" >&2
+        echo "  from the environment: S3_ENDPOINT (R2: https://<account id>.r2.cloudflarestorage.com)," >&2
+        echo "  AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (R2: an API token with Object Read & Write" >&2
+        echo "  on this bucket). With a public address, one chunk is then fetched from it as a browser" >&2
+        echo "  on the app's origin would fetch it, and hashed." >&2
+        exit 2
+      fi
+      for need in S3_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+        if [ -z "''${!need:-}" ]; then echo "deploy-data: $need is not set" >&2; exit 2; fi
+      done
+      data=${hostedSite}/amnesic-runtime/data
+      export RCLONE_S3_PROVIDER="''${RCLONE_S3_PROVIDER:-Cloudflare}"
+      export RCLONE_CONFIG=/dev/null RCLONE_S3_ENV_AUTH=true RCLONE_S3_ENDPOINT="$S3_ENDPOINT" RCLONE_S3_NO_CHECK_BUCKET=true
+      export RCLONE_S3_REGION="''${RCLONE_S3_REGION:-auto}"
+      echo "deploy-data: $(find -L "$data/chunks" -type f | wc -l | tr -d ' ') chunks, $(du -shL "$data" | cut -f1), to $1 at $S3_ENDPOINT" >&2
+      rclone copy --copy-links --checksum --transfers 4 --stats-one-line --stats 10s -v "$data" ":s3:$1"
+      rclone check --copy-links --one-way "$data" ":s3:$1"
+      echo "deploy-data: every chunk is in the bucket with the bytes it is named for" >&2
+
+      if [ -z "''${2:-}" ]; then
+        echo "deploy-data: no public address given, so it was not fetched as a browser would" >&2
+        exit 0
+      fi
+      public="''${2%/}/"
+      origin="''${3:-https://example.github.io}"
+      # The smallest chunk, so the look costs little.
+      name=$(find -L "$data/chunks" -type f -printf '%s %f\n' | sort -n | head -1 | cut -d' ' -f2)
+      work=$(mktemp -d)
+      trap 'rm -r "$work"' EXIT
+      if ! curl -fsS -H "Origin: $origin" -D "$work/headers" -o "$work/chunk" "''${public}chunks/$name"; then
+        echo "deploy-data: ''${public}chunks/$name could not be fetched: is the bucket public at that address?" >&2
+        exit 1
+      fi
+      got=$(sha256sum "$work/chunk" | cut -d' ' -f1)
+      if [ "$got" != "$name" ]; then
+        echo "deploy-data: ''${public}chunks/$name served bytes hashing to $got" >&2; exit 1
+      fi
+      if ! grep -qiE "^access-control-allow-origin: *(\*|$origin)" "$work/headers"; then
+        echo "deploy-data: $public answers, with the right bytes, but does not allow a page on $origin to read them." >&2
+        echo "  The bucket needs a CORS policy (R2: the bucket's Settings, CORS Policy):" >&2
+        echo '  [{ "AllowedOrigins": ["*"], "AllowedMethods": ["GET", "HEAD"], "AllowedHeaders": ["*"], "MaxAgeSeconds": 86400 }]' >&2
+        exit 1
+      fi
+      echo "deploy-data: $public serves a chunk, with the right bytes, to a page on $origin" >&2
+    '';
+  };
+
+  # The app, as one commit on a branch of its own with everything under
+  # `docs/`, which is a folder GitHub's Pages will serve a branch from. The
+  # commit has no parent and replaces the branch, so a redeploy does not add
+  # 100 MB to anything's history; the working tree and the current branch are
+  # not touched, and nothing is pushed.
+  deployApp = pkgs.writeShellApplication {
+    name = "deploy-app";
+    runtimeInputs = [ pkgs.git pkgs.coreutils host ];
+    text = ''
+      if [ $# -lt 2 ]; then
+        echo "usage: deploy-app <data address> <base path> [branch]" >&2
+        echo "  data address: where deploy-data's bucket is served, e.g. https://pub-….r2.dev/" >&2
+        echo "  base path: /<repository>/ for a project's Pages, / for a domain of its own" >&2
+        echo "  branch: pages unless said. Run inside the repository that will be pushed." >&2
+        exit 2
+      fi
+      branch="''${3:-pages}"
+      git rev-parse --git-dir > /dev/null
+      from=$(git rev-parse --short HEAD)
+      work=$(mktemp -d)
+      trap 'rm -rf "$work"' EXIT
+      mkdir "$work/tree"
+      host-site "$work/tree/docs" "$work/data" "$2" "''${1%/}/"
+      tree=$(GIT_INDEX_FILE="$work/index" git --work-tree="$work/tree" add -A . &&
+             GIT_INDEX_FILE="$work/index" git write-tree)
+      commit=$(git commit-tree "$tree" -m "The site, built from $from: data at ''${1%/}/, served under $2")
+      git update-ref "refs/heads/$branch" "$commit"
+      echo "deploy-app: branch $branch is now $(git rev-parse --short "$commit"), the app under docs/" >&2
+      echo "  to publish: git push --force <remote> $branch" >&2
+      echo "  then, once: the repository's Settings, Pages: deploy from branch $branch, folder /docs" >&2
+    '';
+  };
+
   # Three visits to the site hosted that way, on this machine: see
   # `drive_hosted.js`. The app is under a path and answered as GitHub's Pages
   # answers; the data is on another port, which is another origin. Any
@@ -486,7 +576,7 @@ let
         --ready __shellReady --call "$call" --run-minutes "''${6:-30}"
     '';
   };
-  lan = { inherit bundle; lan-cert = cert; lan-serve = lanServe; lan-drive = lanDrive; host-site = host; browser-hosted = hosted; };
+  lan = { inherit bundle; lan-cert = cert; lan-serve = lanServe; lan-drive = lanDrive; host-site = host; browser-hosted = hosted; deploy-data = deployData; deploy-app = deployApp; };
 in
 {
   inherit frontend site hostedSite serve;

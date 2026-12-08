@@ -231,6 +231,27 @@ nix run .#host-site -- ./app ./data /askcos-amnesic/ https://data.example/
 nix run .#browser-hosted -- answers.json    # the same, served locally and visited four times
 ```
 
+To deploy to a bucket and a repository of your own:
+
+```
+export S3_ENDPOINT=https://<account id>.r2.cloudflarestorage.com
+export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…     # an R2 API token, Object Read & Write
+nix run .#deploy-data -- <bucket> https://<the bucket's public address>/ https://<you>.github.io
+nix run .#deploy-app -- https://<the bucket's public address>/ /<repository>/
+git push --force <remote> pages
+```
+
+`deploy-data` copies the chunks by the S3 interface (R2 unless
+`RCLONE_S3_PROVIDER` names another), sends nothing the bucket already has,
+compares what is there with what was sent, and then fetches one chunk
+from the public address as a page on the app's origin would: it says so if
+the bucket is not public or lacks the CORS policy, and prints the policy.
+`deploy-app` writes the app as one parentless commit on a branch `pages`,
+under `docs/`, and pushes nothing; Pages is then set, once, to deploy from
+that branch and the folder `/docs`. The branch is its own so that a
+redeploy replaces 100 MB and does not add it to `main`, whose `docs/`
+holds the write-ups.
+
 `./app` goes to a host that serves files under a path and sets no headers
 (GitHub Pages); `./data` is `chunks/<sha256>` and goes anywhere that
 answers a GET from another origin. The app's `manifest.json` names the data
