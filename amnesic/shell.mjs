@@ -10,7 +10,7 @@
 //   startShell({ root, app, tab, capabilities })
 //
 //   root          an element to build in
-//   app           { name, src, before }: the application's name on the bar,
+//   app           { name, src, before, waiting }: the application's name on the bar,
 //                 where its page is, and optionally a promise its page must
 //                 not be loaded ahead of. Settled either way, the page loads.
 //   tab           a promise for the runtime: `{ session, info, refresh, jobs,
@@ -69,9 +69,15 @@ export const STYLE = `
 
 export function startShell({ root, app, tab, capabilities = null, panels = null }) {
   const frame = el("iframe", { class: "amnesic-view", title: app.name });
+  // What `before` waits for can be a first visit's whole download, so the
+  // frame says so and is not left white.
+  if (app.before && app.waiting) {
+    frame.srcdoc = `<body style="font: 15px system-ui, sans-serif; color: #5a6270; padding: 40px">${app.waiting}</body>`;
+  }
   Promise.resolve(app.before)
     .catch(() => {})
     .then(() => {
+      frame.removeAttribute("srcdoc");
       frame.src = app.src;
     });
   const panel = el("div", { class: "amnesic-view amnesic-panel", hidden: "" });

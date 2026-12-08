@@ -55,8 +55,17 @@ let
         'src="/ketcher/dist/' 'src="ketcher/dist/'
       substituteInPlace src/components/KetcherModal.vue --replace-fail \
         'src="/ketcher/dist/' 'src="ketcher/dist/'
-      substituteInPlace src/components/home/Launchpad.vue --replace-fail \
-        'href="/results"' 'href="results"'
+      # Every link the frontend writes as a whole-page address at the host's
+      # root, fixed or computed: made relative, so `<base>` places it. Links
+      # by the router (`:to=`) already go through its base.
+      grep -rlE "href=\"[\`']?/[a-z]" src | xargs sed -i -E \
+        -e 's|(:href="[`'"'"'])/([a-z])|\1\2|g' \
+        -e 's|( href=")/([a-z])|\1\2|g'
+      if grep -rnE "href=\"[\`']?/[a-z]" src; then
+        echo "a link still names the host's root" >&2; exit 1
+      fi
+      grep -q 'href="`network?tab=IPP&target=' src/components/home/Launchpad.vue
+      grep -q 'href="results"' src/components/home/Launchpad.vue
       cp ${../../web/frontend/boot.js} public/amnesic-boot.js
       cp ${../../web/frontend/defaults.js} public/amnesic-defaults.js
       cp ${../../web/frontend/sw.js} public/amnesic-sw.js

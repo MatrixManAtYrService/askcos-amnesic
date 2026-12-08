@@ -92,7 +92,8 @@ const worker =
     : null;
 const shell = startShell({
   root: document.body,
-  app: { name: "askcos", src: start.startsWith(site.pathname) ? start : site.pathname, before: worker },
+  app: { name: "askcos", src: start.startsWith(site.pathname) ? start : site.pathname, before: worker,
+    waiting: "A first visit fetches the application, about 33 MB, and keeps it. This takes up to a minute; later visits start at once." },
   tab: booted,
   capabilities,
   panels: planner,

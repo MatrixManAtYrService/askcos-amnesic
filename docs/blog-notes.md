@@ -839,6 +839,20 @@ the same order over 75 molecules, model scores within 1.7e-5, and 2,603 of
   15 chunks. A first visit that runs one step and a search with
   `bkms_metabolic` takes 10 chunks, 229 MB.
 
+- **The real host found what the stand-in did not** (first deploy,
+  2026-12-08). Upstream writes about twenty links as computed
+  whole-page addresses at the root (`:href="\`/network?tab=IPP&target=…\`"`);
+  the earlier search was for fixed `href="/…"` and found one. On Pages
+  the home page's link to the planner left the site's path and got
+  GitHub's 404. The drive never clicked a link. All are now made relative
+  at build, and the build fails if one remains.
+- **A first visit was a white frame for a minute.** The frame waits for the
+  service worker so the first structures can be drawn, and the worker is
+  active only after it has fetched its whole list: 203 files, 33 MB. From
+  the same machine that is instant; from Pages it was about a minute. The
+  frame now says what it is waiting for. Not measured: how much of the
+  list a first visit needs.
+
 ## 7. Open, as of this date
 
 - **Fermenter timings before 2026-12-08 are about seven times too slow.**
