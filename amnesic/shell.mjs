@@ -271,6 +271,30 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
         ...Object.entries(info.versions ?? {}).map(([name, version]) => row(name, String(version))),
         ...Object.entries(info.datasets ?? {}).map(([name, one]) => row(`dataset ${name}`, code(one.sha256.slice(0, 16))))));
 
+    // Where the data came from. It arrives in pieces named by their hash,
+    // from whichever host has them, and a piece is used only if it hashes
+    // to its name; what was fetched is kept in this browser and not asked
+    // for again (`data.mjs`).
+    const fetched = (data) => {
+      if (!data) return [];
+      const hosts = Object.entries(data.byHost);
+      const lines = [
+        el("p", { class: "amnesic-note" },
+          `Data is asked of ${data.sources.join(", ") || "no host"}, in pieces checked against their hash. ` +
+          (hosts.length
+            ? `This page fetched ${hosts.map(([host, bytes]) => `${megabytes(bytes)} from ${host}`).join(" and ")}`
+            : "This page has fetched nothing") +
+          (data.fromStore ? `, and took ${megabytes(data.fromStoreBytes)} from what this browser kept from an earlier visit.` : ".") +
+          (data.store ? "" : " This browser gives the page nowhere to keep it, so a reload fetches it again.")),
+      ];
+      const refused = [...new Set(data.refused.map((one) => `${one.host} ${one.why}, for piece ${one.chunk + 1} of ${one.path}`))];
+      if (refused.length) {
+        lines.push(el("p", { class: "amnesic-warn" }, `Refused: ${refused.slice(0, 5).join("; ")}${refused.length > 5 ? `; and ${refused.length - 5} more` : ""}.`));
+      }
+      if (data.storeFailed) lines.push(el("p", { class: "amnesic-warn" }, `Keeping it failed: ${data.storeFailed}.`));
+      return lines;
+    };
+
     // The datasets there are to ask, what each costs, and the heavy ones'
     // permission. `deviceMemory` is Chromium's, in GB and never above 8.
     const device = navigator.deviceMemory;
@@ -283,9 +307,9 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
             "Each is fetched when something first asks it. One that takes gigabytes of memory is not " +
             "fetched until it is allowed here, and the page forgets that when it is reloaded."),
           el("table", {},
-            el("tr", {}, el("th", {}, "template set"), el("th", {}, "download"), el("th", {}, "memory, page and all"), el("th", {}, ""), el("th", {}, "")),
+            el("tr", {}, el("th", {}, "template set"), el("th", {}, "terms"), el("th", {}, "download"), el("th", {}, "memory, page and all"), el("th", {}, ""), el("th", {}, "")),
             ...runtime.sets.list().map((one) =>
-              row(one.name, cost(one.download), cost(one.memory),
+              row(one.name, one.licence ?? "", cost(one.download), cost(one.memory),
                 el("button", { type: "button", onclick: () => clear({ set: one.name }, one.name) }, "Forget its answers"),
                 one.loaded ? "loaded" : one.allowed ? (one.heavy ? "allowed" : "") : el("button", {
                   type: "button",
@@ -298,6 +322,7 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
                     }
                   },
                 }, small ? `Allow ${one.name} anyway` : `Allow ${one.name}`)))),
+          ...fetched(info.data),
           runtime.sets.list().some((one) => one.heavy && !one.allowed) && small
             ? el("p", { class: "amnesic-warn" },
                 device === undefined

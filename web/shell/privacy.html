@@ -30,12 +30,17 @@
       the time, your browser, and which files were fetched. Which model and data
       files were fetched shows which parts of the app you used and which datasets
       you enabled, but not what you searched for.</p>
-    <p>In this build the buyables catalogue is downloaded whole, so the host
-      cannot tell which molecules were looked up in it. A later build may read
-      only the parts of a large data file that a search needs. Because those
-      files are sorted, the parts read could show roughly which entries were
-      looked up. If a build does that, this statement will say so, and there will
-      be a setting to download whole files instead.</p>
+    <p>The models and the catalogue may be held by a different host from the
+      page. That host sees the same things a web host does, and no more: the
+      data is fetched in pieces named by a hash of their contents, so the
+      names say which dataset was fetched and nothing about what was asked of
+      it. Each piece is checked against its name before it is used, so a host
+      cannot substitute other data without the page refusing it. The amnesic
+      view's Datasets panel says which hosts were asked.</p>
+    <p>Every data file is downloaded whole, the buyables catalogue included,
+      so no host can tell which molecules were looked up. No build reads only
+      the parts of a file that a search needs: because such files are sorted,
+      the parts read could show roughly which entries were looked up.</p>
     <p>This statement describes the software. How long a host keeps its
       logs is up to that host.</p>
 
@@ -49,6 +54,11 @@
         adds one entry, a guest label in place of a login.</li>
       <li><strong>The app's files.</strong> The service worker keeps a copy of
         the app so that it opens without fetching everything again.</li>
+      <li><strong>The data that was downloaded.</strong> The models and the
+        catalogue are kept in this site's private storage in the browser, so
+        that a second visit asks no host for them. They are the same for
+        everyone and hold nothing about what you did with them, though they
+        do show which datasets were fetched.</li>
     </ul>
     <p>None of this leaves the device. To remove it, clear this site's data in
       your browser's settings.</p>
@@ -59,8 +69,9 @@
       computer, and nobody else has it unless you give it to them.</p>
 
     <h2>No third parties</h2>
-    <p>The page loads nothing from any other host: no analytics, no
-      advertising, no fonts from a font service. Links in the page, such as
+    <p>Apart from the data's host, described above, the page loads nothing
+      from any other host: no analytics, no advertising, no fonts from a font
+      service. Links in the page, such as
       to source code, go elsewhere only when you click them.</p>
 
     <h2>Upstream ASKCOS</h2>
