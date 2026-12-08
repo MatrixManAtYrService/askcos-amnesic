@@ -11,17 +11,37 @@ same day after a prior-art review (see "Sources of the facts below"), and
 again as each phase was built and measured. See README.md for how to run what
 exists.
 
+**Redirected 2026-12-07.** The audience changed: more people have turned up
+who want ASKCOS without a 32 GB machine and without MIT's servers, and the
+conference presenter is now the lesser case. The goals below are reordered
+for that, the design it led to is in "A link that builds a local world", and
+the order of work is in "The order from 2026-12-07" under Phases. Everything
+dated before then stands as the record of what was built and why.
+
 ## Goals
 
-- One person can use ASKCOS retrosynthesis with no server-side compute.
-- A presenter can host it on one machine over a LAN with no internet.
-- A rehearsed demo replays instantly from cache.
-- One hosted page serves every audience: the freely usable data is on by
-  default, a non-commercial user enables upstream's default model themselves
-  after accepting its terms, and restricted data is self-hosted. We never
-  host bytes we may not host.
+In order. The first three were reordered or added on 2026-12-07.
+
+- **A newcomer follows one link and is using ASKCOS**, with nothing
+  installed, on an ordinary laptop, with no server-side compute.
+- **What they get matches a guest session at askcos.mit.edu by default**, as
+  closely as it can be made to, so that a difference they notice is a known
+  and listed one. Deviations are then decided with the people who run
+  upstream, not assumed in advance.
+- **The data outlives any one host.** A file is named by its hash, any
+  number of hosts can serve it, a user can keep a copy on disk that is
+  itself a mirror, and once it has loaded the page works with the network
+  unplugged.
+- One hosted page serves every audience. The page a bare visit reaches
+  starts from freely usable data; a link can ask for more, including
+  upstream's non-commercial default model, and the visitor sees and approves
+  what it asks for before anything is fetched. Restricted data is brought by
+  whoever is entitled to it. We never host bytes we may not host.
 - Upstream ASKCOS stays a pinned dependency, and every rewrite is checked
   against the upstream service it replaces.
+- A presenter can host it on one machine over a LAN with no internet, and a
+  rehearsed demo replays instantly from cache. Built and measured
+  (`docs/equivalence/lan.md`); no longer what orders the work.
 
 ## Non-goals
 
@@ -158,6 +178,13 @@ by default because it holds everything the user typed.
 
 ### Datasets: three states, and how a hosted page reaches each
 
+**Revised 2026-12-07**: the three states stand, but the way into the second
+is no longer only a checkbox in this view. A link can ask for a set, and the
+init screen is where its terms are shown and accepted ("A link that builds a
+local world", below). `pistachio` also starts off, not on: its licence is
+recorded as "free use (reported)" and unconfirmed, and a bare visit should
+fetch nothing whose terms we have not read.
+
 The licence tiers in "Licensing and provenance" are not a build-time choice.
 They are a switch in the amnesic view, because the same hosted page serves
 people under different terms:
@@ -185,6 +212,101 @@ same reason: the thing that acts on them is this switch
 (`open`, `noncommercial`, `vendor`, `unverified`, and `byo` for what nobody
 hosts for us). A dataset that the fermenter can seed and the page cannot
 enable would be a comparison of two different systems.
+
+## A link that builds a local world
+
+Decided 2026-12-07. One mechanism covers licence gating, data that moves or
+is replaced, mirrors, an offline copy, and later peer-to-peer transport.
+
+### The pieces
+
+- **A dataset is named by its hash.** A *manifest* lists every file the page
+  can use: upstream's name for it, its sha256, its size, its licence tier,
+  what it was derived from, and a list of *sources* it can be fetched from.
+  The hash is the identity and a source is a hint. A host that serves other
+  bytes under the same name fails the check and is reported by name; a
+  second host carrying the same bytes shares the load. This is what `nix`
+  already does for the weights and what `datasets.py` does for the seed
+  files; the manifest carries it into the tab.
+- **A large file is a list of chunks.** Pieces of 64 MB or so, each named by
+  its own hash; the file's identity is the hash of that list. That keeps
+  every piece under what a git host accepts for one file, makes an 866 MB
+  download resumable and checkable as it arrives, and never asks a tab to
+  hash a gigabyte held in memory. It is also the shape BitTorrent has, so a
+  peer-to-peer source later is one more kind of source and not a redesign.
+- **The app and the data are separate things to host.** The app is a small
+  static site that any Pages service takes from a push: no vendor's
+  large-file feature, nothing GitHub has that GitLab lacks. The data is a
+  directory of hash-named chunks and a manifest, on any static host that
+  answers cross-origin requests.
+- **A profile is the back end's configuration.** Which template sets and
+  data files are enabled, which modules, the planner's starting settings,
+  and which manifest. Its vocabulary is upstream's: the file names of
+  `scripts/download_data.sh` and the module names of
+  `configs/module_config_full.py`, so that somebody who has deployed ASKCOS
+  recognises their own choices as checkboxes.
+- **A link carries a profile and nothing else.** In the URL's fragment, so
+  that it reaches no host's log. Data that is not the default's is given by
+  reference: a manifest's address and its hash, never the manifest, so a
+  link stays short however much it points at. A link may name data and
+  never code.
+- **A session file carries its profile too.** Configuration travels by link;
+  what a user made travels by file, because it does not fit in a URL. The
+  file holds both, so loading one on another machine can offer to build the
+  world it was made in. Two ways to set a configuration is fine.
+
+### What a visitor meets
+
+1. **The init screen, before anything is fetched.** Everything the link
+   encodes, as checkboxes that can be changed: sets, files, modules,
+   settings. Beside each set its size, its measured memory in a tab, its
+   terms and attribution, and the hosts it would come from. A bare visit
+   meets the same screen with the open tier chosen. Somebody who clicked a
+   link as if it were a place has cost the hosts one small page.
+2. **Approval accepts the terms of what is ticked.** Decided 2026-12-07:
+   upstream serves `reaxys` to any guest by default, so a link may ask for
+   it, and unticking is how a visitor whose use is commercial declines.
+3. **Progress they can read**: per file, how much, from which host, checked
+   or not, so that it is plain a whole local world is being assembled.
+4. **Run**, which switches to the askcos view in a way that shows the way
+   back. The amnesic view holds the same controls afterwards, with two
+   buttons: apply to this session, or copy a link that starts a new one.
+
+### Kept, offline, and passed on
+
+- **What is fetched is kept in the browser's origin storage, by hash.** A
+  reload or a second click on the same link fetches nothing. This is a
+  change from the 2026-12-02 review's "OPFS is not in the first build": that
+  was about state a user made, which must not depend on a store a browser
+  may evict. Data named by hash can always be fetched again, so eviction
+  costs a download and nothing else.
+- **Whole files, never remote ranges.** Once the progress bars finish the
+  page asks no host for anything, so a user can unplug before typing a
+  molecule and know that no host can reconstruct what they looked up from
+  the ranges of a Parquet file they read. That is a claim an experiment can
+  refute: count requests after Run.
+- **Save to a folder, load from a folder.** The saved folder has the layout
+  a host serves, so a copy on a disk, a copy served from `localhost` and a
+  public mirror are one format, and everyone who keeps one is another copy
+  of the data. Loading from a folder needs no server. `localhost` works as a
+  source like any other, but a public page asking it is something Chrome
+  now puts a permission prompt in front of, so it is not the first thing to
+  ask of a newcomer.
+
+### Hosting
+
+- First: the app on GitHub Pages, the data in an object store paid for by
+  the project. Measured 2026-12-07: the site as built is 1.2 GB with one
+  file of 866 MB, against Pages' limit of about 1 GB a site and git's
+  100 MB a file. Without `pistachio` it is about 300 MB.
+- The page is single-threaded by choice (`web/runtime/assemble.mjs`), so it
+  should not need the isolation headers a Pages host cannot send. The LAN
+  build sends them; that the page works without is to be confirmed by the
+  first deploy, not assumed.
+- Later: an archival deposit as one more source, made with upstream's
+  agreement and preferably by them. The vendors' buyables catalogues have
+  terms nobody published and are not mirrored by us at all.
+- Later, if mirrors prove not to be enough: WebTorrent as a kind of source.
 
 ## Settled decisions
 
@@ -489,8 +611,9 @@ flag: see "The two views". The last column is that switch's starting state.
 |---|---|---|
 | ASKCOS code, frontend | MIT | on |
 | Fast filter, SCScore weights | MIT | on |
-| Template relevance: Pistachio, Pistachio ring-breaker, BKMS | Free use | on |
-| Template relevance: Reaxys, Reaxys biocatalysis, and their template sets | CC BY-NC 4.0 | off, with a checkbox: the terms, then the page fetches it |
+| Template relevance: BKMS | Free use | on |
+| Template relevance: Pistachio, Pistachio ring-breaker | Free use, as reported and not confirmed | off; a link or the amnesic view enables it (changed 2026-12-07) |
+| Template relevance: Reaxys, Reaxys biocatalysis, and their template sets | CC BY-NC 4.0 | off; a link or the amnesic view enables it, and approving the init screen accepts the terms shown there |
 | CAS-derived models and data | MLPDS members only | greyed out, with a link saying how to self-host it |
 | RXNMapper weights | not checked | pending |
 | Seed data files (chemicals, reactions, templates, buyables) | partly established — see below | the `open` ones on; the rest follow their tier |
@@ -520,9 +643,11 @@ non-commercial.
 - **Safari is best-effort.** The review reports that 64-bit WASM memory is
   only in a beta, which leaves a 4 GB ceiling, and that Safari evicts site
   storage after seven days without interaction.
-- The site is served from one origin over HTTPS with the cross-origin
-  isolation headers that WASM threads require. Every asset must be
-  same-origin, because one non-compliant asset disables isolation.
+- ~~The site is served from one origin over HTTPS with the cross-origin
+  isolation headers that WASM threads require.~~ The runtime is
+  single-threaded and the hosted page is to run without those headers, with
+  its data on another origin ("A link that builds a local world"). The LAN
+  build still sends them.
 - Keep each worker's working set under 4 GB regardless.
 
 ## Phases
@@ -1457,8 +1582,10 @@ learned on the way, in the order it was learned, for the write-up.)
   13, against none on the tables. The ports' measured error is 2.4e-5 on a
   model score.
 
-**After the six stages** (ordered 2026-12-06). What the stages left open is
-folded into the step it belongs with, so nothing is carried as a loose end.
+**After the six stages** (ordered 2026-12-06; **reordered 2026-12-07**, see
+"The order from 2026-12-07" below, which says where each of D, E and F
+went). What the stages left open is folded into the step it belongs with, so
+nothing is carried as a loose end.
 
 | | Step | Carries with it |
 |---|---|---|
@@ -1472,6 +1599,38 @@ folded into the step it belongs with, so nothing is carried as a loose end.
 Belonging to the harness and not to a step: the signs `run_fetching` takes
 for a failed fetch are a guess and get corrected as they are met; stage 1's
 page still reports run 61 and wants one re-run.
+
+#### The order from 2026-12-07
+
+The goals changed ("Goals") and so did the order. There is a date on it: the
+user is at MIT in a few weeks and means to show this to whoever runs
+upstream, as a whole that works, matching a guest session there as closely
+as it can, and then to ask which differences they would want. So a step is
+judged by whether it removes a moment in that demonstration where the page
+has to be excused.
+
+Before the demonstration, in order:
+
+| | Step | Done when |
+|---|---|---|
+| 1 | **Measure `reaxys` in a tab, and list every difference from a guest session at askcos.mit.edu.** The set is upstream's default and has never been fetched here. Its size decides whether the default experience fits an ordinary laptop, so it is measured before anything is built on it. The list is made side by side, in a browser, and is the to-do list for step 5 | **done, 2026-12-07.** The list is `docs/equivalence/guest.md`: sixteen differences, and the same chemistry underneath (175 of MIT's 176 precursors for paracetamol, scores equal). It moved one thing to the front of step 5 that was on nobody's list: the site serves a six-row catalogue unless given one, so every price is 0 and every ranking is in another order than MIT's. `reaxys` measured, on a laptop, before any comparison with upstream: 163,723 templates, a 218 MB archive, 258 MB to download once converted (a 201 MB graph and 57 MB of templates), and a page of 1.45 GB after one step of ibuprofen at 1,000 templates, against `bkms_metabolic`'s 1.14 GB by the same run and `pistachio`'s 4.41 GB. It ran with no change to the port: 181 precursors in 2.4 s, the set's fetch included. So the default fits an ordinary laptop and stays under the 2 GB guard. |
+| 2 | **Port `reaxys`** by the pipeline `bkms_metabolic` and `pistachio` went through, and compare it with upstream on the fermenter | a page under `docs/equivalence/` with its claims confirmed |
+| 3 | **The manifest, the chunked and checked fetch, and what is fetched kept by hash.** The app goes to GitHub Pages and the data to an object store. A first deploy with what exists, `pistachio` left out, comes at the start of this step and not the end: a site under a sub-path and a service worker there are where surprises are likeliest | the hosted page runs a search; a reload fetches nothing; a chunk altered on the host is refused by name |
+| 4 | **The init screen and the profile link**: review, approve, progress with hosts and sizes, Run, and the way back. This is what step C's "licence tiers" became | a link reproducing upstream's guest defaults opens to a working planner; a bare visit opens with the open tier; unplugged after Run, a search still answers and the page has asked no host for anything |
+| 5 | **Close the list from step 1.** Known already: upstream bounds a search by thirty seconds of wall clock, and this build by iterations (run by the clock and record the count reached, so the search still replays); upstream maps reacting atoms on every one-step expansion, with a mapper not ported here (`atom_map_rxnmapper`, an ALBERT transformer whose weights' terms are unchecked: the item likeliest to miss the date). Old step D's drawing fidelity and historian counts belong here, as far as the list says a guest would notice them | each line of the list is closed or stands in the page as a named difference |
+| 6 | **Save to a folder and load from one; copy a link from the amnesic view** | a folder saved from one browser builds the same world in another with no network |
+
+After it, and shaped by what is said there:
+
+- An archival deposit as a source in the manifest, and WebTorrent as a kind
+  of source if mirrors are not enough.
+- Old step E, conference packaging (phase 7). Most of it is now a profile
+  whose sources are the LAN host. What remains its own is a person with a
+  second laptop and the cable out.
+- Old step F, the rest of parity (phase 8) and the split (phase 9),
+  unchanged.
+- What old step B left open: `pistachio`'s two carried items. The set itself
+  stays in the manifest, off unless asked for.
 
 Not in the first build: the dataset terms switch, the OPFS cache, Retro\*'s
 value network, the pathway ranker, clustering, hosting the model anywhere but
@@ -1580,6 +1739,9 @@ that only exists once the clone can make some.
   from the cache rather than leaving them to be served.
 
 ### 7. Conference packaging
+
+**No longer what orders the work (2026-12-07).** The presenter's case is one
+profile among others; see "The order from 2026-12-07".
 
 - One static bundle; TLS for a LAN hostname; isolation headers; cache file
   served alongside; installable as a PWA.
@@ -1696,7 +1858,10 @@ cloned over https without credentials.
 | ~~RDKit version mismatch with upstream's pins~~ | — | **Measured in phase 1**: one artefact, 11 precursors in 2,500, absorbed by the comparator |
 | ~~In-browser speed of template application~~ | — | **Measured in phase 1**: median 75 ms per molecule, 60x faster than the Python baseline |
 | Licences of individual seed files and RXNMapper weights | Decides what the hosted page may serve without a user accepting terms | Partly measured 2026-11-29 (see Licensing): upstream publishes Pistachio and Reaxys records freely, so what remains is downstream terms, file by file, before phase 3 export. The three-state dataset switch means an unresolved file can ship as off-with-a-checkbox rather than blocking a release |
-| Weights and seed data hosted on Dropbox | Links can change or die, breaking hash-pinned fetches | **Done for the seed data, 2026-11-29**: all twenty files are on the laptop's drive with recorded digests (`verify/askcos_verify/datasets.py`). Weights are already content-addressed through `nix/weights` |
+| Weights and seed data hosted on Dropbox | Links can change or die, breaking hash-pinned fetches | **Done for the seed data, 2026-11-29**: all twenty files are on the laptop's drive with recorded digests (`verify/askcos_verify/datasets.py`). Weights are already content-addressed through `nix/weights`. That protects this build and nobody else: the manifest with several sources, and a copy any user can keep, is the answer for everyone (2026-12-07) |
+| `reaxys` is too heavy for an ordinary laptop's tab | It is upstream's default, so it is the default a newcomer is meant to get; `pistachio` takes 4.4 GB | **Measured 2026-12-07, and it is not**: 1.45 GB in a tab, 0.3 GB more than `bkms_metabolic`. Its graph is 201 MB to `pistachio`'s 908 MB, with three quarters as many templates. A machine with 8 GB has still not been tried |
+| The atom mapper is not ported | Upstream's default one-step expansion maps reacting atoms; without it the default differs visibly | Step 5; if it misses the date it stands as a named difference |
+| A data host that does not answer cross-origin requests, or a Pages site under a sub-path | Either stops the hosted page before any chemistry | Step 3 deploys first and builds second |
 | Golden outputs need x86 Linux | An ARM-built reference is not quite upstream | The amd64 box as a Nix remote builder; needed only when golden outputs or weight conversions rebuild |
 | Range-request chattiness | Many small requests per lookup would be slow even on a LAN | Phase 3 measurement; batch, sort, hold hot sets in memory |
 | Similarity search without an index | Becomes a popcount scan over fingerprints written by hand | Phase 3; may stay remote |
