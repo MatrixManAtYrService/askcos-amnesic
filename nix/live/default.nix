@@ -9,7 +9,7 @@
 { pkgs, lib, chem, modulesWasm, weights, duckdb, ort, pricerFiles, pricerFixture }:
 let
   # The template sets a runner can be asked for.
-  models = { inherit (weights.templateRelevance) bkms_metabolic pistachio; };
+  models = { inherit (weights.templateRelevance) bkms_metabolic pistachio reaxys; };
 
   # The sources keep the layout they have in the repository, because
   # `web/runtime/expand.mjs` imports `amnesic/replay.mjs` by relative path and

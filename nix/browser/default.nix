@@ -11,11 +11,11 @@ let
   # Every set the host holds, a directory each under `model/`. The runtime
   # fetches one when a question first names it, so a visitor who never asks
   # for the larger pays nothing for it.
-  models = { inherit (weights.templateRelevance) bkms_metabolic pistachio; };
+  models = { inherit (weights.templateRelevance) bkms_metabolic pistachio reaxys; };
   # A page with the set loaded and one step asked of it, by
   # `performance.measureUserAgentSpecificMemory()` in headless Chromium on a
   # laptop (docs/equivalence/pistachio.md). The page's guard reads these.
-  measuredMemory = { bkms_metabolic = 1150000000; pistachio = 4410000000; };
+  measuredMemory = { bkms_metabolic = 1150000000; pistachio = 4410000000; reaxys = 1450000000; };
 
   # Pinned in `nix/ort`, which the live node runner shares.
 

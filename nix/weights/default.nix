@@ -90,7 +90,7 @@ in
     reaxys = mar {
       name = "reaxys";
       url = "https://www.dropbox.com/s/yry380bd2ik1r4w/reaxys.mar?dl=1";
-      hash = null;
+      hash = "sha256-+wW7IW3yxkg7zMc428DlsXqdbOPE8H9K2Nzaegx6xSY=";
       licence = "CC BY-NC 4.0";
       bundle = false;
     };

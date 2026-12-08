@@ -721,6 +721,63 @@ issues against upstream. Nothing has been filed.
 6. **`average_model_score` divides by the backends asked.** Behaviour,
    possibly intended.
 
+## 6c. The goal moved, and `reaxys` turned out small (2026-12-07)
+
+**The audience changed.** More people turned up who want ASKCOS without a
+32 GB machine and without MIT's servers; the conference presenter became
+the lesser case. The plan was reordered around one link that a newcomer
+follows, a default that matches a guest session at askcos.mit.edu, and data
+named by hash with any number of hosts (PLAN.md, "A link that builds a
+local world"). There is a date: a visit to MIT in a few weeks.
+
+**Every weight and seed file is a Dropbox share link**, in upstream's
+`download_data.sh` and so in `nix/weights`. A hash pin protects this build
+from a changed file and nobody else. Blog case, and a thing to raise with
+upstream in person rather than file.
+
+**`reaxys`, upstream's default set, had never been fetched here.** The
+worry was that it would cost a tab what `pistachio` does. It does not:
+
+| | templates | download | page after one step |
+|---|---|---|---|
+| `bkms_metabolic` | 7,984 | 168 MB | 1.14 GB (1.15 on record) |
+| `reaxys` | 163,723 | 258 MB | 1.45 GB |
+| `pistachio` | 219,536 | 1.0 GB | 4.41 GB (on record, not re-run) |
+
+One step of ibuprofen at 1,000 templates, a headless Chromium-family
+browser (Brave) on the arm64 laptop, the page served isolated from the same
+machine with the six-row fixture catalogue,
+`performance.measureUserAgentSpecificMemory()`. The control reproduced the
+figure on record to 1%. `reaxys` answered 181 precursors in 2.4 s, its
+fetch and session included, with no change to the port; the conversion's
+own check, ONNX against PyTorch, is 7.6e-5 on a logit.
+
+- **The guess was wrong in the cheap direction.** Three quarters of
+  `pistachio`'s template count, a fifth of its graph. 201 MB over 163,723
+  templates is about 300 floats a template, where `pistachio`'s last layer
+  has 1,024: so probably a narrower layer before the last. That is
+  arithmetic; the graph's shapes were not read.
+- Not done: any comparison with upstream; a search; the real catalogue; a
+  machine with 8 GB; the fermenter. The measuring hook was a script handed
+  to `headless.mjs` by `--inject` and is not in the repository.
+
+**Beside a guest session at MIT, the same day** (`docs/equivalence/guest.md`).
+One step of paracetamol with `reaxys`, the frontend's own body posted to
+both: 175 of MIT's 176 precursors, model scores and plausibilities equal to
+four places, the one missing at model rank 176 with a score of 4.0e-6. That
+is the first time the port has been held to the public service and not to a
+stack this project stood up, and to a set nobody had compared.
+
+- **The loudest difference was not a port at all.** `precursor_score` was
+  -730 here and -0.0143 there for the same precursor. `amnesic-site` serves
+  a six-row fixture catalogue unless handed the real one, so nothing is
+  buyable and the heuristic ranks by something else. Every experiment
+  passes the real catalogue; a person running the first of the two commands
+  the README gives does not.
+- MIT's public deployment serves six template sets and all 35 modules, and
+  asks Google for fonts and a tag manager.
+- Not a first visit on either side: both browsers held saved settings.
+
 ## 7. Open, as of this date
 
 - Why upstream's Retro\* raised on 55 of 155 crossing searches (the port
