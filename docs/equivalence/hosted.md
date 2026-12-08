@@ -1,5 +1,10 @@
 # The site as a public host would serve it
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: served under a path, with no isolation headers and its data on
 another origin, the page runs a search. A second visit with the data's host
 stopped gives the same answers and asks no other origin for anything. A

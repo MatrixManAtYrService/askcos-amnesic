@@ -1,5 +1,10 @@
 # A search in a browser tab
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: over 12 targets at 30 iterations, a search in headless Chromium
 gave the same answer as the same search under node, 12 of 12, and the state
 file the tab saved replays with the ported crates alone to the digest the tab

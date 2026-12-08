@@ -1,5 +1,10 @@
 # `expand_one`, live: the port's pieces on each other's output
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: over 75 molecules the port, expanding with its own chemistry,
 models and catalogue, kept the same precursors as upstream's running stack
 for the 73 molecules upstream's stack answered, with every leaf inside its

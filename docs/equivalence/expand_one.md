@@ -1,5 +1,10 @@
 # `expand_one`: one retrosynthetic step
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: over 75 molecules, upstream's own controller and the port agreed
 on all 2,025 outcomes — the same precursors in the same rank order, the same
 properties attached to each, the same retro ranks, and no computed score

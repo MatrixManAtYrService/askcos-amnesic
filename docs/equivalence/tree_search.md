@@ -1,5 +1,10 @@
 # `tree_search_mcts`: the search itself
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: upstream's own MCTS and the port explored the same graph, took
 the same steps, asked the same questions in the same order and enumerated the
 same four routes — 8 chemicals, 5 reactions, 3 iterations, 13 edges, and no

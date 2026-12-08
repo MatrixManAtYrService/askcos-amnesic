@@ -1,5 +1,10 @@
 # The pricer: is this molecule purchasable?
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: a browser tab agrees with the running service — 250/250
 decisions, 200/200 prices at a worst difference of 0, over a 5.42 MB file the
 page downloaded over HTTP and counted 739,719 rows in for itself.**

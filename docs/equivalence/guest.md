@@ -1,5 +1,10 @@
 # A guest at askcos.mit.edu, beside `nix run .#amnesic-site`
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: asked the same one-step question with the same template set,
 the two give the same chemistry: 175 of MIT's 176 precursors for
 paracetamol, with model scores and plausibilities equal to the digits

@@ -1,5 +1,10 @@
 # Upstream's default template set: `reaxys`
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: with `reaxys`, the port agrees with upstream's own stack on
 everything compared. One step: the same 977 precursor sets in the same
 order for 75 of 75 molecules, nothing set aside, the template model's

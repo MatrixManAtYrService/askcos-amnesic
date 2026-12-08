@@ -1,5 +1,10 @@
 # A second template set: `pistachio`
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: the orchestration and both planners agree with upstream exactly,
 as they did for `bkms_metabolic`. The template model's scores are within
 5.2e-4, not 1e-4, and that difference moves the cumulative-probability cut:

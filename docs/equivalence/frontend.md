@@ -1,5 +1,10 @@
 # Upstream's frontend on the page's runtime
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: upstream's own frontend, built from its source with its API
 client's `fetch` pointed at the page, ran a one-step expansion and a tree
 search in headless Chromium with no server behind it: 58 precursor sets drawn from One Step, and a 30-iteration search whose 200 trees the Tree Explorer showed, replaying from the saved state file to the same digest. Nothing

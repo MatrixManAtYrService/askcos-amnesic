@@ -1,5 +1,10 @@
 # `scscore`
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: the port's scores are within 5.2e-7 of the running service over 76
 molecules, and both sides parsed all 76. Upstream's own two routes to the same
 score differ by 4.3e-7, so equality was never available from either side and

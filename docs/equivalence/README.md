@@ -9,6 +9,19 @@ from the tab: **if this differs from upstream ASKCOS, is that rounding or is
 it a degradation?** So a page states a bound, says where the bound comes from,
 and says what was not checked.
 
+## Times taken on the fermenter
+
+Until 2026-12-08 the fermenter's CPU was held at 500 MHz, from a date
+nobody knows. The one experiment run again since (`tree_builder_in_tab`,
+run 98 against run 95, the same answers and digest) took 69 s where it had
+taken 478 s for the Tree Builder, and 5.2 s where it had taken 36.7 s for
+One Step. So a time on these pages that was taken on the fermenter before
+that date is likely slow by about seven times, and none has been taken
+again. Times taken on a laptop are not affected, and neither is any
+agreement result: those compare answers.
+
+## The pages
+
 | Page | Component | Headline |
 |---|---|---|
 | [chemistry.md](chemistry.md) | RDKit and `rdchiral_cpp` under Emscripten | identical fingerprints, canonical SMILES and precursors, 76/76 |

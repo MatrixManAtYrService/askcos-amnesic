@@ -1,5 +1,10 @@
 # One bundle, served to another machine
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: the whole site, served over HTTPS with the isolation headers
 from the fermenter, was opened by a browser on a laptop on the same network
 with every name made unresolvable. It ran a search, saved, and in a fresh

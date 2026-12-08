@@ -1,5 +1,10 @@
 # The amnesic view
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: in headless Chromium on the reference machine, the view's own
 buttons did what its panels say: a 4.4 GB template set was refused until
 allowed, a loaded file merged with the page's work, a file made against

@@ -1,5 +1,10 @@
 # A search, live: the port against upstream's whole stack
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: over 12 targets at four budgets the port, with nothing of
 upstream's in the loop, explored the same chemicals and the same reactions
 as upstream's running stack in all 48 searches, and listed the same routes

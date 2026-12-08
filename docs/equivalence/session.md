@@ -1,5 +1,10 @@
 # A session saved, the tab closed, the session loaded
 
+> **Times.** Any time on this page taken on the fermenter before 2026-12-08
+> is slow by about seven times: its CPU was held at 500 MHz
+> ([the index](README.md#times-taken-on-the-fermenter) says what was
+> measured). Laptop times and every agreement result stand.
+
 **Headline: a search made in one headless Chromium was saved as a file;
 a second Chromium, started from nothing, loaded the file and showed the same
 200 trees with structures drawn, to the same digest, without ever loading
