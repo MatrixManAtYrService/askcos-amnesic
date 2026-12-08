@@ -14,9 +14,10 @@ let
 
   forge = packages: { channels = [ "conda-forge" ]; inherit packages; };
 
-  # Template sets served by template relevance. Only freely usable ones by
-  # default; see nix/weights for the rest.
-  templateSets = [ "bkms_metabolic" "pistachio" ];
+  # Template sets served by template relevance on the reference stack.
+  # `reaxys` is CC BY-NC 4.0 and upstream's default: it is here to be
+  # compared against, which is not distribution (see nix/weights).
+  templateSets = [ "bkms_metabolic" "pistachio" "reaxys" ];
   modelStore = pkgs.linkFarm "template-relevance-mars" (map
     (name: { name = "${name}.mar"; path = weights.templateRelevance.${name}.file; })
     templateSets);

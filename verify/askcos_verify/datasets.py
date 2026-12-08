@@ -247,6 +247,17 @@ PROFILES: dict[str, tuple[str, ...]] = {
         "buyables/chemspace_buyables_2026Oct.json.gz",
         "buyables/buyables.json.gz",
     ),
+    # `bkms`, and upstream's default set beside it, as `pistachio` above.
+    "reaxys": (
+        "templates/retro.templates.bkms_metabolic.json.gz",
+        "templates/retro.templates.reaxys.json.gz",
+        "historian/historian.bkms_metabolic.json.gz",
+        "historian/reactions.bkms_metabolic.json.gz",
+        "buyables/mcule_buyables_fd2.json.gz",
+        "buyables/chembridge_buyables.json.gz",
+        "buyables/chemspace_buyables_2026Oct.json.gz",
+        "buyables/buyables.json.gz",
+    ),
     "open": tuple(d.name for d in MANIFEST if d.tier == "open"),
     "all": tuple(d.name for d in MANIFEST if d.url),
 }
