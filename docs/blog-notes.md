@@ -802,7 +802,51 @@ the same order over 75 molecules, model scores within 1.7e-5, and 2,603 of
   seed profile, a 36 MB push, and about 80 minutes of fermenter for the
   first run (the stack rebuilt and Mongo seeded again).
 
+## 6d. Under a path, on somebody else's host (2026-12-08)
+
+- **Upstream's frontend was already relative** (`base: "./"` in its vite
+  config). What was not: the router's history base, two `ketcher/dist/`
+  script addresses, one `href="/results"`. Everything else that broke under
+  `/askcos-amnesic/` was ours: fonts by `url("/fonts/…")`, no icon link so
+  the browser asked the host's root for `/favicon.ico`, the service
+  worker's denylist anchored at `^/api/`, the shell's absolute script
+  addresses.
+- **One source for the path: `<base href>`.** The build writes it into
+  `index.html` and `404.html`; the router, the boot script and the shell
+  read `document.baseURI` or their own address. Nothing is compiled with
+  the path in it, so the same build serves at the root for the experiments
+  and under a path on Pages.
+- **None of it showed at the root.** Every experiment before this served
+  at `/`. A stand-in that behaves as Pages does (no headers, `404.html`
+  with a 404, a redirect for a directory without its slash) found them
+  in one visit. The stand-in's behaviour is from GitHub's
+  documentation and has not been held against the real thing.
+- **A chunk is 64 MiB; a file's name is the hash of its chunk list.** The
+  largest file the app's host gets is DuckDB's engine, 34 MB, under the
+  100 MB a git host takes. The data is `chunks/<sha256>` and nothing else,
+  so a mirror, the browser's origin storage and a folder a user picks are
+  one layout, and two files sharing a chunk store it once.
+- **A host is a hint.** The manifest lists sources in order; each answer is
+  hashed before use. A wrong answer costs one request and is reported with
+  the host's name and both hashes; the next source is asked. This is what
+  lets data sit in a bucket nobody has to trust.
+- **Whole chunks, never ranges, is the privacy position.** After the first
+  visit the data's host hears nothing. Measured: the second visit made no
+  request to another origin. It still asked the app's host for the app.
+- **A request log that counted refused bytes as fetched** was the one fault
+  the node check caught in the new code before a browser saw it.
+- **Cost on record:** 101 MB of app, 487 MB of data without `pistachio`,
+  15 chunks. A first visit that runs one step and a search with
+  `bkms_metabolic` takes 10 chunks, 229 MB.
+
 ## 7. Open, as of this date
+
+- The real hosts: GitHub Pages and a bucket. Caching, compression, CORS
+  and limits there are unobserved.
+- Which sets may sit in a public bucket: `reaxys` is CC BY-NC, `bkms`'s
+  terms are reported and not read, the real catalogue is a vendor's.
+- Opening with the app's host gone too (the runtime's files are not in the
+  service worker's cache).
 
 - `reaxys` in a tab held to node, and with its own historian in the seed.
 - Which of MIT's deployment or the request accounts for the 176th

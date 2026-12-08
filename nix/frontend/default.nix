@@ -305,7 +305,7 @@ let
   # `pistachio` is not in either (`hostedSite`).
   host = pkgs.writeShellApplication {
     name = "host-site";
-    runtimeInputs = [ pkgs.coreutils pkgs.gnused ];
+    runtimeInputs = [ pkgs.coreutils pkgs.gnused pkgs.findutils ];
     text = ''
       if [ $# -lt 2 ]; then
         echo "usage: host-site <new app directory> <new data directory> [base path] [data address]" >&2

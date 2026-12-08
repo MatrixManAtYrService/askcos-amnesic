@@ -224,6 +224,20 @@ nix run .#lan-serve -- certs 8443 [catalogue.parquet]
 nix run .#bundle -- site [catalogue.parquet]   # or: plain files, for another host
 ```
 
+### On two static hosts
+
+```
+nix run .#host-site -- ./app ./data /askcos-amnesic/ https://data.example/
+nix run .#browser-hosted -- answers.json    # the same, served locally and visited four times
+```
+
+`./app` goes to a host that serves files under a path and sets no headers
+(GitHub Pages); `./data` is `chunks/<sha256>` and goes anywhere that
+answers a GET from another origin. The app's `manifest.json` names the data
+address; every chunk is hashed before it is used and kept in the browser
+afterwards. `pistachio` is left out. [How it was
+checked](docs/equivalence/hosted.md); it has not been put on the real hosts.
+
 Another machine opens `https://<address>:8443/amnesic/`. It has to trust
 `certs/ca.pem` first: without HTTPS a browser gives a page from another
 machine no service worker, and no structure is drawn. Nothing is fetched
