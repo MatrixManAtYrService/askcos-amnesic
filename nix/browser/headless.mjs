@@ -1,11 +1,3 @@
-// A check that gives up throws, and the server and the browser would outlive
-// it and hold whatever ran this open: an experiment was left "running" for a
-// night that way. Whatever ends this process ends them.
-process.on("exit", () => {
-  server?.kill("SIGTERM");
-  browser.kill("SIGTERM");
-});
-
 // Drive the page in a real headless browser and keep what it answers.
 //
 // usage: node headless.mjs <chromium> <page dir> [out.json] [port] \
@@ -176,6 +168,14 @@ const browser = spawn(
   { stdio: ["ignore", "ignore", "pipe"] }
 );
 browser.stderr.setEncoding("utf8");
+
+// A check that gives up throws, and the server and the browser would outlive
+// it and hold whatever ran this open: an experiment was left "running" for a
+// night that way. Whatever ends this process ends them.
+process.on("exit", () => {
+  server?.kill("SIGTERM");
+  browser.kill("SIGTERM");
+});
 
 let browserWs;
 const listening = new Promise((resolve) => {
