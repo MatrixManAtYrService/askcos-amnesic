@@ -46,6 +46,9 @@ export const STYLE = `
   .amnesic-bar button { all: unset; cursor: pointer; padding: 3px 12px; border-radius: 4px; }
   .amnesic-bar button[aria-pressed=true] { background: #3b4352; color: #fff; }
   .amnesic-bar button:focus-visible { outline: 2px solid #8ab4ff; }
+  .amnesic-bar button.amnesic-pointed { outline: 2px solid #ffcf8a; animation: amnesic-point 1.2s ease-in-out 6; }
+  .amnesic-bar .amnesic-pointer { color: #ffcf8a; font-size: 12px; margin-left: 6px; }
+  @keyframes amnesic-point { 50% { outline-offset: 3px; background: #5a4a2a; } }
   .amnesic-bar .amnesic-status { margin-left: auto; font-size: 12px; opacity: 0.8;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .amnesic-bar .amnesic-status.amnesic-refused { opacity: 1; color: #ffcf8a; cursor: pointer; }
@@ -411,5 +414,19 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
   });
   show(app.name);
 
-  return { ready, show, save, load, loadFile: async (file) => load(await textOf(file)), gzipped, clear, place };
+  // Point at a view's button for a while, with a few words: the way back
+  // to something a visitor has just left.
+  function point(name, words, ms = 12_000) {
+    const said = el("span", { class: "amnesic-pointer", role: "status" }, words);
+    buttons[name].classList.add("amnesic-pointed");
+    buttons[name].after(said);
+    const done = () => {
+      buttons[name].classList.remove("amnesic-pointed");
+      said.remove();
+    };
+    setTimeout(done, ms);
+    buttons[name].addEventListener("click", done, { once: true });
+  }
+
+  return { ready, show, save, load, loadFile: async (file) => load(await textOf(file)), gzipped, clear, place, point };
 }

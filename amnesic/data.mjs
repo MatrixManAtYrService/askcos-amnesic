@@ -94,6 +94,7 @@ export function memoryStore() {
       const kept = held.get(hash);
       return kept && (size === undefined || kept.length === size) ? kept : null;
     },
+    has: async (hash, size) => held.has(hash) && (size === undefined || held.get(hash).length === size),
     put: async (hash, bytes) => void held.set(hash, bytes.slice()),
     drop: async (hash) => void held.delete(hash),
     list: async () => [...held.keys()],
@@ -118,6 +119,16 @@ export function directoryStore(root, kind = "directory") {
         return new Uint8Array(await file.arrayBuffer());
       } catch (error) {
         if (error?.name === "NotFoundError") return null;
+        throw error;
+      }
+    },
+    // Is it there, whole, without reading it.
+    async has(hash, size) {
+      try {
+        const file = await (await (await chunks()).getFileHandle(hash)).getFile();
+        return size === undefined || file.size === size;
+      } catch (error) {
+        if (error?.name === "NotFoundError") return false;
         throw error;
       }
     },
@@ -162,6 +173,7 @@ export function directoryStore(root, kind = "directory") {
 //   has(path)      is it in the manifest
 //   bytes(path)    the file, every chunk from the store or fetched and checked
 //   text(path)
+//   keep(path)     fetch it into the store, checked, and hold none of it
 //   report()       how many requests were made, what was accepted from
 //                  which host, what was refused and why, what came from
 //                  the store; per file, how far along it is
@@ -279,10 +291,49 @@ export function makeData({ manifest, sources = [], store = null, fetch: fetching
     }
   };
 
+  // Fetch a file into the store and hold none of it: for a page that
+  // gathers everything it was allowed before it is asked anything, so that
+  // afterwards no host need be asked. What the store already has is not
+  // read. With no store there is nowhere to keep it, and nothing is fetched.
+  const keep = async (path) => {
+    const file = manifest.files[path];
+    if (!file) throw new Error(`${path} is not in the manifest`);
+    if (!store) return { kept: false };
+    const state = (files[path] = { size: file.size, have: 0, chunks: file.chunks.length, done: 0, state: "keeping", already: 0 });
+    try {
+      let next = 0;
+      const worker = async () => {
+        while (next < file.chunks.length) {
+          const index = next++;
+          const chunk = file.chunks[index];
+          let there = false;
+          try {
+            there = await store.has(chunk.sha256, chunk.size);
+          } catch (error) {
+            log.storeFailed = String(error?.message ?? error);
+          }
+          if (there) state.already += chunk.size;
+          else await chunkBytes(chunk, { path, chunk: index, of: file.chunks.length });
+          state.have += chunk.size;
+          state.done += 1;
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(parallel, file.chunks.length) }, worker));
+      if (log.storeFailed) throw new Error(`${path} was fetched and could not be kept: ${log.storeFailed}`);
+      state.state = "kept";
+      return { kept: true, already: state.already === file.size };
+    } catch (error) {
+      state.state = "failed";
+      state.error = String(error?.message ?? error);
+      throw error;
+    }
+  };
+
   return {
     manifest,
     sources: all,
     has: (path) => Boolean(manifest.files[path]),
+    keep,
     bytes: load,
     text: async (path) => new TextDecoder().decode(await load(path)),
     report: () => ({

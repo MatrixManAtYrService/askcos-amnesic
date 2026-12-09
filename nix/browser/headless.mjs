@@ -6,7 +6,7 @@
 //          [--overlay served/name=file ...] \
 //          [--origin https://host:port] [--trust-spki <base64 sha256>] \
 //          [--prefix /path/] [--pages] [--profile dir] [--facts] \
-//          [--resolve "EXCLUDE host"]
+//          [--resolve "EXCLUDE host"] [--unpluggable]
 //
 // `--prefix` and `--pages` are the server's: the directory under a path, and
 // answered as GitHub's Pages answers. `--path` is then given with the prefix.
@@ -63,6 +63,7 @@ const options = { path: "/", ready: "__ready", call: "__runCorpus", "run-minutes
 let spa = false;
 let pages = false;
 let facts = false;
+let unpluggable = false;
 const positional = [];
 for (let at = 0; at < argv.length; at += 1) {
   const name = argv[at].startsWith("--") ? argv[at].slice(2) : null;
@@ -70,6 +71,7 @@ for (let at = 0; at < argv.length; at += 1) {
   else if (name === "spa") spa = true;
   else if (name === "pages") pages = true;
   else if (name === "facts") facts = true;
+  else if (name === "unpluggable") unpluggable = true;
   else if (name !== null && name in options) options[name] = argv[++at];
   else if (name !== null) {
     console.error(`headless: no such option as --${name}`);
@@ -113,7 +115,7 @@ if (!origin) {
   const serverDir = new URL(".", import.meta.url).pathname;
   server = spawn(
     process.execPath,
-    [join(serverDir, "serve.mjs"), pageDir, String(port), digestPath, ...(spa ? ["--spa"] : []), ...(pages ? ["--pages"] : []),
+    [join(serverDir, "serve.mjs"), pageDir, String(port), digestPath, ...(spa ? ["--spa"] : []), ...(pages ? ["--pages"] : []), ...(unpluggable ? ["--unpluggable"] : []),
       ...(options.prefix ? ["--prefix", options.prefix] : []), ...options.overlay],
     { stdio: ["ignore", "pipe", "inherit"] }
   );
@@ -362,12 +364,20 @@ if (options.origin || facts) {
 // immediate recursive delete loses the race with ENOTEMPTY — so wait for it
 // to be gone, and treat a leftover temporary directory as untidiness rather
 // than as a failed check.
-socket.close();
-server?.kill("SIGTERM");
-
 const exited = new Promise((resolve) => browser.once("exit", resolve));
+// Asked to close, the browser writes out what its pages kept; killed, it
+// may not, and a profile left for a second visit would then lack what the
+// first put in `localStorage` in its last seconds.
+if (options.profile) {
+  send("Browser.close", {}).catch(() => {});
+  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
+}
+socket.close();
+// The server too, so that the next run finds its port free.
+const served = server ? new Promise((resolve) => server.once("exit", resolve)) : null;
+server?.kill("SIGTERM");
 browser.kill("SIGTERM");
-await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
+await Promise.race([Promise.all([exited, served]), new Promise((resolve) => setTimeout(resolve, 10_000))]);
 
 if (!options.profile) {
   try {

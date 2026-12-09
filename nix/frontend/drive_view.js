@@ -46,6 +46,8 @@
   window.__viewReady = false;
   (async () => {
     await until("the shell", () => window.amnesicShell?.ready);
+    // The first screen: approve what a bare visit offers, and run.
+    await window.amnesicShell.init.go();
     window.__tab = await window.amnesicShell.ready;
     await until("the frontend in the askcos view", () => document.querySelector("iframe").contentWindow.document.querySelector("#app")?.__vue_app__);
     window.__viewReady = true;

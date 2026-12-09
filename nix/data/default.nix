@@ -98,9 +98,14 @@ let
     exec ${node} ${tool}/manifest.mjs lay "$@"
   '';
 
-  # The fetch, the store and the manifest's own checks, with no network.
+  # The fetch, the store, the manifest's own checks and the profile, with no
+  # network.
   check = pkgs.runCommand "amnesic-data-check" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
-    node ${./check.mjs} ${tool} | tee $out
+    mkdir both
+    cp ${../../amnesic/data.mjs} both/data.mjs
+    cp ${../../amnesic/digest.mjs} both/digest.mjs
+    cp ${../../amnesic/profile.mjs} both/profile.mjs
+    node ${./check.mjs} both | tee $out
   '';
 in
 {

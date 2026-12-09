@@ -41,6 +41,17 @@
       so no host can tell which molecules were looked up. No build reads only
       the parts of a file that a search needs: because such files are sorted,
       the parts read could show roughly which entries were looked up.</p>
+    <p>Nothing is fetched until you approve it. The first screen lists what
+      would be fetched, from which host and on what terms; before you approve,
+      the page has asked its own host for that screen and nothing else. Once
+      everything approved has arrived the page asks no host for anything
+      more, and can be used with the network unplugged. A browser checks by
+      itself, now and then, whether a site's service worker has changed; that
+      request says nothing about what you did.</p>
+    <p>A link to this page can carry a configuration: which template sets,
+      and what a search starts from. It is in the part of the address after
+      the <code>#</code>, which a browser does not send to any host. It holds
+      nothing that was searched for.</p>
     <p>This statement describes the software. How long a host keeps its
       logs is up to that host.</p>
 
@@ -51,9 +62,11 @@
       <li><strong>ASKCOS's own browser storage.</strong> Upstream's frontend
         saves your settings, its colour theme, your recent search history and the
         last target you searched for in the browser's local storage. This page
-        adds one entry, a guest label in place of a login.</li>
+        adds a guest label in place of a login, and the configuration you last
+        approved on the first screen, so that it is not asked again.</li>
       <li><strong>The app's files.</strong> The service worker keeps a copy of
-        the app so that it opens without fetching everything again.</li>
+        the app, and the page keeps a copy of the code that answers in place
+        of a server, so that it opens and runs without a host.</li>
       <li><strong>The data that was downloaded.</strong> The models and the
         catalogue are kept in this site's private storage in the browser, so
         that a second visit asks no host for them. They are the same for

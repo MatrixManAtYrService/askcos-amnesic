@@ -1,28 +1,40 @@
-"""Does the site work as a public host would serve it, and is its data what it says?
+"""Does the site work as a public host would serve it, and does a visitor decide what it fetches?
 
-Step 3 of PLAN.md's order from 2026-12-07. The site was only ever served at
-the root of a host that also held its data. A Pages service puts it under a
-path and cannot hold a gigabyte; the data goes to another origin, as chunks
-named by their hash (`amnesic/data.mjs`). One headless Chromium, the app
-under `/askcos-amnesic/` answered as GitHub's Pages answers, the data on
-another port (`nix run .#browser-hosted`), four visits and three claims:
+Steps 3 and 4 of PLAN.md's order from 2026-12-07. A Pages service puts the
+site under a path and cannot hold a gigabyte; the data goes to another
+origin, as chunks named by their hash (`amnesic/data.mjs`). A visit meets a
+first screen (`web/shell/init.mjs`) that says what would be fetched, from
+where and on what terms, and fetches it once approved; a link carries a
+configuration in its fragment (`amnesic/profile.mjs`). One headless
+Chromium, the app under `/askcos-amnesic/` answered as GitHub's Pages
+answers, the data on another port (`nix run .#browser-hosted`), five visits
+and six claims:
 
-- *The hosted page runs a search.* Under the path, with no isolation
-  headers: one step and a tree search answer, every byte of data came from
-  the data's host, the frontend's router and service worker are under the
-  path and a structure is drawn through that worker.
+- *Nothing is fetched until it is approved.* A bare visit is shown the
+  template sets anybody may use; before approval the page has asked the
+  data's host for nothing and the app's host for little, and has kept
+  nothing.
+- *Unplugged after Run, a search still answers.* Once the page has run,
+  both hosts stop answering anything. One step and a tree search answer,
+  the frontend loads under the path, a structure is drawn through its
+  service worker, and the amnesic view's link reads back as what was
+  approved.
+- *A link to upstream's guest defaults opens to a working planner.* A
+  fresh browser, by a link that asks for `reaxys`: the screen offers what
+  the link asked, and with both hosts gone after Run a step and a search
+  with `reaxys` answer, and a search starts from `reaxys`.
 - *A second visit fetches nothing.* The same browser profile again with the
-  data's host stopped: the same answers, no request to any other origin,
-  everything from the origin's storage.
+  data's host stopped: straight through with no approval asked, the same
+  answers, no request to any other origin, everything from the browser.
 - *A chunk altered on the host is refused by name.* A host that serves other
   bytes under one chunk's name, ahead of the honest one: the chunk is
-  refused, naming that host, and taken from the next; with no honest host
-  the question fails saying which file, which chunk and which host, and the
-  set is not loaded.
+  refused, naming that host, and taken from the next.
+- *With no honest host, Run is not offered.* The altered host alone: the
+  first screen says which file, which chunk and which host, and stops.
 
 Upstream's stack is not asked anything, and nothing is seeded: the catalogue
 is the page's six-row fixture. That a search *agrees* with upstream is other
-experiments' claim; this one is about where the bytes come from.
+experiments' claim; this one is about where the bytes come from and when.
 """
 
 from __future__ import annotations
@@ -64,12 +76,12 @@ def warmed(commit: str) -> str:
 
 @stage("hosted-site-driven-{commit}", uses_stack=False, reads=True)
 def driven(warm: str, commit: str, minutes: int, port: int) -> str:
-    """Make the four visits; the path of what the pages said."""
+    """Make the five visits; the path of what the pages said."""
     out = _work(commit) / "answers.json"
     out.unlink(missing_ok=True)
     said = run_fetching(
         f"nix run .#browser-hosted -- {out} {port} {minutes}",
-        what="visiting the hosted site four times in a headless browser",
+        what="visiting the hosted site five times in a headless browser",
     )
     for line in (said or "").splitlines():
         if "page threw" in line or "server: 404" in line:
@@ -101,37 +113,99 @@ def hosted_site(x: FlowExperiment, p: Params) -> dict[str, object]:
     x.note(commit=commit, arch=arch())
     path = driven(warmed(commit), commit, p.minutes, p.port)
     said = json.loads(Path(path).read_text())
-    first, second = said["first"], said["second"]
+    first, second, guest = said["first"], said["second"], said["guest"]
     both, alone = said["altered_then_good"], said["altered_alone"]
     good = said["good"].split("//", 1)[1].strip("/")
     altered = said["altered"].split("//", 1)[1].strip("/")
+    app = first["at"].split("//", 1)[1].split("/", 1)[0]
     claims: list[tuple[str, str, str]] = []
 
-    # -- the hosted page runs a search ------------------------------------------------
-    what = "the hosted page runs a search"
+    # -- nothing is fetched until it is approved ----------------------------------------
+    what = "nothing is fetched until it is approved"
+    before = first["init"]["before"]
+    if before["state"] != "choosing":
+        claims.append(("undecided", what, f"a fresh browser was not shown the first screen: {before['state']}"))
+    elif before["hosts"] != [app] or before["cached"]:
+        claims.append(("refuted", what, f"before approval the page had asked {before['hosts']} and kept {before['cached']} file(s)"))
+    elif before["bytes"] > 1_000_000:
+        claims.append(("refuted", what, f"before approval the page had fetched {before['bytes']} bytes: {before['largest']}"))
+    elif before["profile"]["sets"] != ["bkms_metabolic"]:
+        claims.append(("refuted", what, f"a bare visit was offered {before['profile']['sets']}, not the open tier"))
+    elif first["init"]["failed"] or first["init"]["after"]["state"] != "ran":
+        claims.append(("refuted", what, f"approved, it did not run: {first['init']}"))
+    else:
+        claims.append(
+            (
+                "confirmed",
+                what,
+                f"a bare visit was offered {before['profile']['sets']}; before approval, {before['requests']} request(s) and "
+                f"{before['bytes'] / 1e3:.0f} kB, all of {app}, none of {good}, nothing kept. Approved: "
+                f"{first['data']['accepted']} chunk(s) and {sum(first['data']['byHost'].values()) / 1e6:.0f} MB of data from {good}, "
+                f"{said['frontend_bytes'] / 1e6:.0f} MB of application and {said['code_bytes'] / 1e6:.0f} MB of runtime from {app}",
+            )
+        )
+
+    # -- unplugged after Run, a search still answers -------------------------------------
+    what = "unplugged after Run, a search still answers"
     front = _steps(first)["the frontend"]
+    link = _steps(first)["the link"]
     data = first["data"]
     why = _answered(first)
-    if why:
-        claims.append(("refuted", what, why))
+    if len(first["init"]["unplugged"]) != 2:
+        claims.append(("undecided", what, f"the hosts were not both stopped: {first['init']['unplugged']}"))
     elif first["site"] != "/askcos-amnesic/" or first["isolated"]:
         claims.append(("undecided", what, f"served at {first['site']}, isolated {first['isolated']}: not the case meant"))
-    elif list(data["byHost"]) != [good] or data["fromStore"] or data["refused"]:
-        claims.append(("refuted", what, f"the data came from {data['byHost']}, {data['fromStore']} kept, refused {data['refused']}"))
+    elif why:
+        claims.append(("refuted", what, f"with both hosts gone, {why}"))
+    elif list(data["byHost"]) != [good] or data["refused"] or data["requests"] != data["accepted"]:
+        claims.append(("refuted", what, f"the data came from {data['byHost']} in {data['requests']} request(s), refused {data['refused']}"))
+    elif data["fromStore"] != data["accepted"]:
+        claims.append(("refuted", what, f"{data['fromStore']} chunk(s) read from the browser of the {data['accepted']} fetched"))
     elif front.get("threw") or not front["place"].startswith("/askcos-amnesic/") or front["worker_scope"] != "/askcos-amnesic/":
         claims.append(("refuted", what, f"the frontend under the path: {front}"))
     elif front["drawn"].get("status") != 200 or "svg" not in (front["drawn"].get("type") or ""):
         claims.append(("refuted", what, f"a structure asked of the service worker: {front['drawn']}"))
+    elif link.get("threw") or not link.get("same"):
+        claims.append(("refuted", what, f"the amnesic view's link is not the approved configuration: {link}"))
     else:
         steps = _steps(first)
         claims.append(
             (
                 "confirmed",
                 what,
-                f"under {first['site']} with no isolation: {steps['one step']['precursors']} precursor(s), a search of "
-                f"{steps['a search']['chemicals']} chemical(s) and {steps['a search']['routes']} route(s); "
-                f"{data['accepted']} chunk(s), {sum(data['byHost'].values()) / 1e6:.0f} MB, all from {good}; "
-                f"the frontend at {front['place']}, its worker's scope {front['worker_scope']}, a structure drawn through it",
+                f"both hosts stopped once the page had run, under {first['site']} with no isolation: "
+                f"{steps['one step']['precursors']} precursor(s), a search of {steps['a search']['chemicals']} chemical(s) and "
+                f"{steps['a search']['routes']} route(s), all {data['fromStore']} chunk(s) read from {data['store']}; "
+                f"the frontend at {front['place']}, a structure drawn through its worker; the link reads back as approved",
+            )
+        )
+
+    # -- a link to upstream's guest defaults opens to a working planner -----------------------
+    what = "a link to upstream's guest defaults opens to a working planner"
+    asked = guest["init"]["before"]
+    why = _answered(guest)
+    if asked["state"] != "choosing" or asked["profile"]["sets"] != ["reaxys"] or asked["profile"]["start"]["set"] != "reaxys":
+        claims.append(("refuted", what, f"the first screen did not offer what the link asked: {asked['state']}, {asked['profile']}"))
+    elif asked["hosts"] != [app] or asked["cached"]:
+        claims.append(("refuted", what, f"before approval the page had asked {asked['hosts']} and kept {asked['cached']} file(s)"))
+    elif guest["init"]["failed"] or len(guest["init"]["unplugged"]) != 2:
+        claims.append(("undecided", what, f"it did not run with both hosts stopped: {guest['init']['failed']}, {guest['init']['unplugged']}"))
+    elif why or guest.get("model") != "reaxys":
+        claims.append(("refuted", what, f"asked of {guest.get('model')}: {why}"))
+    elif "reaxys" not in guest["datasets"] or "bkms_metabolic" in guest["datasets"]:
+        claims.append(("refuted", what, f"the datasets that answered: {guest['datasets']}"))
+    elif (guest["init"]["starting"] or {}).get("model") != "reaxys":
+        claims.append(("refuted", what, f"a search would start from {guest['init']['starting']}"))
+    else:
+        steps = _steps(guest)
+        claims.append(
+            (
+                "confirmed",
+                what,
+                f"the screen offered reaxys alone; approved, {sum(guest['data']['byHost'].values()) / 1e6:.0f} MB of data; "
+                f"with both hosts stopped, {steps['one step']['precursors']} precursor(s) and a search of "
+                f"{steps['a search']['chemicals']} chemical(s) with reaxys, which is what a search starts from "
+                f"at {guest['init']['starting']['iterations']} iterations",
             )
         )
 
@@ -146,6 +220,8 @@ def hosted_site(x: FlowExperiment, p: Params) -> dict[str, object]:
     ]
     if not said["first_page"]["elsewhere"]:
         claims.append(("undecided", what, "the first visit asked no other origin either, so there was nothing to keep"))
+    elif second["init"]["before"]["state"] != "ran":
+        claims.append(("refuted", what, f"the same browser was asked to approve again: {second['init']['before']['state']}"))
     elif why:
         claims.append(("refuted", what, f"with the data's host stopped, {why}"))
     elif again["requests"] or elsewhere:
@@ -159,7 +235,7 @@ def hosted_site(x: FlowExperiment, p: Params) -> dict[str, object]:
             (
                 "confirmed",
                 what,
-                f"the data's host stopped: the same answers, {again['fromStore']} chunk(s) and "
+                f"the data's host stopped: straight through with no approval asked, the same answers, {again['fromStore']} chunk(s) and "
                 f"{again['fromStoreBytes'] / 1e6:.0f} MB from {again['store']}, no request to any other origin "
                 f"({said['second_page']['requests']} request(s) in all against the first visit's {said['first_page']['requests']})",
             )
@@ -168,32 +244,36 @@ def hosted_site(x: FlowExperiment, p: Params) -> dict[str, object]:
     # -- a chunk altered on the host is refused by name ----------------------------------
     what = "a chunk altered on the host is refused by name"
     refused = both["data"]["refused"]
-    lone = _steps(alone)["one step"]
     why = _answered(both)
     if why:
         claims.append(("refuted", what, f"with an honest host after the altered one, {why}"))
     elif len(refused) != 1 or refused[0]["host"] != altered or refused[0]["sha256"] != said["chunk"] \
             or "served other bytes" not in refused[0]["why"]:
         claims.append(("refuted", what, f"refusals with both hosts: {refused}"))
-    elif both["data"]["byHost"].get(good) != refused[0].get("bytes", both["data"]["byHost"].get(good)) \
-            or not both["data"]["byHost"].get(good):
+    elif not both["data"]["byHost"].get(good):
         claims.append(("refuted", what, f"the refused chunk did not come from the honest host: {both['data']['byHost']}"))
-    elif lone.get("status") == 200:
-        claims.append(("refuted", what, f"with only the altered host the question was answered: {lone}"))
-    elif altered not in (lone.get("detail") or "") or "model/bkms_metabolic/model.onnx: chunk 1 of" not in (lone.get("detail") or ""):
-        claims.append(("refuted", what, f"with only the altered host the failure did not name it: {lone}"))
-    elif "bkms_metabolic" in alone["datasets"]:
-        claims.append(("refuted", what, "with only the altered host the set is recorded as loaded"))
     else:
         claims.append(
             (
                 "confirmed",
                 what,
                 f"{refused[0]['why']} from {altered}, for chunk {refused[0]['chunk'] + 1} of {refused[0]['path']}; "
-                f"taken from {good} and the search answered. With {altered} alone: {lone['status']}, {lone['detail']!r}, "
-                "and the set not loaded",
+                f"taken from {good}, and the search answered",
             )
         )
+
+    # -- with no honest host, Run is not offered ------------------------------------------
+    what = "with no honest host, Run is not offered"
+    lone = alone["init"]
+    said_why = lone["failed"] or ""
+    if not lone["failed"]:
+        claims.append(("refuted", what, f"with only the altered host the page ran: {lone['after']}"))
+    elif altered not in said_why or "model/bkms_metabolic/model.onnx: chunk 1 of" not in said_why:
+        claims.append(("refuted", what, f"the failure did not name the file, the chunk and the host: {said_why!r}"))
+    elif lone["run_offered"] or lone["after"]["state"] != "failed":
+        claims.append(("refuted", what, f"Run was offered, or the screen is not at its failure: {lone['after']['state']}"))
+    else:
+        claims.append(("confirmed", what, f"the first screen stopped at {said_why!r}, and offered no Run"))
 
     for verdict, what, why in claims:
         x.note(claim=f"{verdict}: {what} - {why}")

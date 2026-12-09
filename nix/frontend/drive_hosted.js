@@ -7,7 +7,14 @@
 // which hosts were asked, what was accepted from each, what was refused and
 // why, and what was already in the origin's storage. The driver's wrapper
 // (`browser-hosted`) runs it as a first visit, as a second visit with the
-// data's host gone, and against a host that serves other bytes.
+// data's host gone, by a link that asks for another template set, and
+// against a host that serves other bytes.
+//
+// Before any of that it meets the first screen (`web/shell/init.mjs`): it
+// notes what the page had asked of any host before anything was approved,
+// approves what the screen offers, runs, and then has every host named in
+// `window.__hostedUnplug` stop answering, so that what follows is answered
+// with no host there.
 (() => {
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
   const until = async (what, probe, ms = 120_000) => {
@@ -24,27 +31,71 @@
       await sleep(200);
     }
   };
-  const MODEL = "bkms_metabolic";
-  const expandOptions = {
+  // The template set asked is the one the approved profile starts from.
+  const optionsFor = (model) => ({
     template_max_count: 100,
     template_max_cum_prob: 0.995,
     retro_backend_options: [
-      { retro_backend: "template_relevance", retro_model_name: MODEL, max_num_templates: 100, max_cum_prob: 0.995 },
+      { retro_backend: "template_relevance", retro_model_name: model, max_num_templates: 100, max_cum_prob: 0.995 },
     ],
     use_fast_filter: true,
     filter_threshold: 0.75,
     retro_rerank_backend: "relevance_heuristic",
     cluster_precursors: false,
     return_reacting_atoms: false,
-  };
+  });
 
   window.__error = null;
   window.__hostedReady = false;
+  window.__hostedInit = null;
   (async () => {
-    await until("the shell", () => window.amnesicShell?.ready);
-    // A page whose data cannot be had still has to be driven: that it says
-    // so is one of the things asked.
-    window.__tab = await window.amnesicShell.ready;
+    await until("the shell", () => window.amnesicShell?.init);
+    const init = window.amnesicShell.init;
+    await init.started;
+    // The first screen, before anybody has approved anything: what it
+    // offers, and everything this page has asked any host for so far.
+    const asked = performance.getEntriesByType("resource").map((one) => ({
+      host: new URL(one.name).host,
+      path: new URL(one.name).pathname,
+      bytes: one.transferSize || one.encodedBodySize || 0,
+    }));
+    const before = {
+      state: init.state().state,
+      profile: init.profile(),
+      requests: asked.length,
+      bytes: asked.reduce((sum, one) => sum + one.bytes, 0),
+      hosts: [...new Set(asked.map((one) => one.host))],
+      largest: asked.sort((a, b) => b.bytes - a.bytes).slice(0, 3),
+      cached: globalThis.caches ? (await (await caches.open("amnesic-code")).keys()).length : null,
+    };
+    // Approve what the screen offers, and run. A page whose data cannot be
+    // had says so here and offers no Run: that is one of the things asked.
+    let failed = null;
+    try {
+      await init.go();
+    } catch (error) {
+      failed = String(error?.message ?? error);
+    }
+    const after = init.state();
+    // From here the page says it needs no host. Take them away.
+    const unplugged = [];
+    if (!failed) {
+      for (const address of window.__hostedUnplug ?? []) {
+        try {
+          await fetch(new URL("unplug", address), { method: "POST", mode: "no-cors" });
+          unplugged.push(address);
+        } catch {
+          // Already gone.
+        }
+      }
+    }
+    window.__hostedInit = {
+      before, failed, unplugged,
+      after: { state: after.state, failure: after.failure, notes: Object.fromEntries(Object.entries(after.progress).map(([name, one]) => [name, one.note])) },
+      run_offered: Boolean(document.querySelector("#amnesic-run")),
+      starting: window.amnesicDefaults?.starting(localStorage) ?? null,
+    };
+    window.__tab = failed ? null : await window.amnesicShell.ready;
     window.__hostedReady = true;
   })().catch((error) => {
     window.__error = String(error?.stack ?? error);
@@ -58,8 +109,13 @@
       site: new URL("../", location.href).pathname,
       secure: isSecureContext,
       isolated: crossOriginIsolated,
+      init: window.__hostedInit,
       steps: [],
     };
+    out.steps.push({ name: "the first screen", state: out.init.after.state, failed: out.init.failed, run_offered: out.init.run_offered });
+    if (!tab) return out;
+    const expandOptions = optionsFor(window.amnesicShell.init.profile().start.set);
+    out.model = expandOptions.retro_backend_options[0].retro_model_name;
 
     const step = async (name, body) => {
       const started = performance.now();
@@ -132,6 +188,17 @@
         controlled: Boolean(inside.navigator.serviceWorker?.controller),
         drawn,
       };
+    });
+
+    // The amnesic view's link to this configuration: read back, it is the
+    // profile that was approved.
+    await step("the link", async () => {
+      window.amnesicShell.show("amnesic");
+      const shown = await until("the link", () => document.querySelector("#amnesic-link")?.value, 20_000);
+      const { canonical, fromFragment } = await import(new URL("amnesic/profile.mjs", window.amnesicShell.base).href);
+      const read = fromFragment(new URL(shown).hash);
+      window.amnesicShell.show("askcos");
+      return { address: shown, same: canonical(read) === canonical(window.amnesicShell.init.profile()), sets: read.sets, start: read.start };
     });
 
     const info = await tab.refresh();

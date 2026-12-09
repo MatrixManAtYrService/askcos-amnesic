@@ -17,15 +17,17 @@
 // The worker says nothing until it is told to boot, because where the files
 // are is the page's to say:
 //
-//     call("boot", { base, models, sources })  ->  { timings, loaded, models, sets, data }
+//     call("boot", { base, models, sources, manifest })  ->  { timings, loaded, models, sets, data }
 //     call("live")                             ->  the same, with versions and datasets
 //
 // `models` names the template sets to offer. Left out, the manifest says:
 // each set's name, the bytes it downloads, its terms and the memory a page
 // with it loaded was measured at. `sources` are more places to ask for
-// chunks, after the manifest's own.
+// chunks, after the manifest's own. `manifest` names one that is not the
+// page's own, as `{ url, sha256 }`.
 import { serve } from "../../amnesic/rpc.mjs";
 import { directoryStore, makeData, readManifest } from "../../amnesic/data.mjs";
+import { sha256 } from "../../amnesic/digest.mjs";
 import { assembleLazily } from "./assemble.mjs";
 
 // The origin's private directory, where the browser has one to give. A
@@ -38,11 +40,21 @@ async function originStore() {
   }
 }
 
-async function openData(base, sources) {
-  const at = new URL("manifest.json", base).href;
+// The manifest is the page's own, beside the runtime, unless another is
+// named: by its address and the hash of its text, and then it is used only
+// if it hashes to that.
+async function openData(base, sources, named) {
+  const at = named?.url ?? new URL("manifest.json", base).href;
   const response = await fetch(at, { cache: "no-cache" });
   if (!response.ok) throw new Error(`${at}: ${response.status}`);
-  const manifest = await readManifest(await response.text(), at);
+  const text = await response.text();
+  if (named) {
+    const got = await sha256(text);
+    if (got !== named.sha256) {
+      throw new Error(`${new URL(at).host} served another manifest (hashing to ${got.slice(0, 12)}…, not ${named.sha256.slice(0, 12)}…)`);
+    }
+  }
+  const manifest = await readManifest(text, at);
   return makeData({ manifest, sources, store: await originStore() });
 }
 
@@ -157,8 +169,8 @@ function probe({ wasm, buffer }) {
 
 serve(self, {
   probe,
-  async boot({ base, models = null, sources = [] }) {
-    data = await openData(base, sources);
+  async boot({ base, models = null, sources = [], manifest = null }) {
+    data = await openData(base, sources, manifest);
     const io = browserIo(base, data);
     const listed = Object.entries(data.manifest.datasets)
       .filter(([, one]) => one.kind === "template_set")
@@ -175,6 +187,13 @@ serve(self, {
     return { ...state(), versions, datasets: await datasets() };
   },
   state,
+  // Fetch these files into the browser's store and hold none of them; how
+  // far along each is shows in `state().data.files`.
+  async keep(paths) {
+    const told = {};
+    for (const path of paths) told[path] = await data.keep(path);
+    return told;
+  },
   async search(planner, target, options, expandOptions) {
     const { text, request, expansions, expansionTexts, rounds, replayMs } = await (await need().live()).search(
       planner, target, options, expandOptions

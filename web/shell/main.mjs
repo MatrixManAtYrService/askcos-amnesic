@@ -7,6 +7,7 @@
 // in the amnesic view is what the askcos view lists.
 import { startShell } from "../../amnesic/shell.mjs";
 import { bootTab } from "../runtime/tab.mjs";
+import { startInit } from "./init.mjs";
 
 // The shell is `amnesic/index.html` under wherever the site is served.
 const site = new URL("../", location.href);
@@ -69,33 +70,81 @@ const planner = ({ el, runtime, say, reloadApp }) => {
   ];
 };
 
-const booted = bootTab({ base });
+// What this session was built from, as a link that builds it again, and the
+// way back to the first screen. The link holds the template sets allowed in
+// this session and what a search starts from now: configuration, and nothing
+// that was asked or answered.
+const world = ({ el, runtime, say }) => {
+  const defaults = window.amnesicDefaults;
+  const approved = init.profile();
+  if (!approved) return [];
+  const now = defaults?.starting(localStorage) ?? {};
+  const sets = runtime.sets.list().filter((one) => one.allowed).map((one) => one.name);
+  const current = {
+    ...approved,
+    sets,
+    start: { set: sets.includes(now.model) ? now.model : sets[0] ?? null, iterations: now.iterations ?? approved.start.iterations },
+  };
+  const address = init.link(current);
+  const shown = el("input", { id: "amnesic-link", type: "text", readonly: "", value: address, size: "60", "aria-label": "a link to this configuration" });
+  return [
+    el("section", {},
+      el("h2", {}, "This session's configuration"),
+      el("p", { class: "amnesic-note" },
+        `Template sets: ${sets.join(", ") || "none"}. A link to it carries the configuration and nothing that was asked or answered; ` +
+        "whoever opens it is shown what it would fetch, and approves it or not."),
+      el("p", {},
+        el("button", { type: "button", id: "amnesic-copy-link", onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(address);
+            say("the link is copied");
+          } catch {
+            shown.select();
+            say("select the link and copy it: this browser did not let the page do it", true);
+          }
+        } }, "Copy a link to this configuration"),
+        el("button", { type: "button", id: "amnesic-choose-again", onclick: () => {
+          init.forget();
+          location.reload();
+        } }, "Choose again"),
+      ),
+      el("p", {}, shown),
+      el("p", { class: "amnesic-note" }, "Choosing again reloads the page at its first screen. The session is forgotten unless it was saved; what was fetched stays in this browser.")),
+  ];
+};
+
+// The application's place is this page's fragment, as a path on this host;
+// a fragment that carries a profile is read by the first screen and is not
+// a place.
+const start = location.hash.length > 1 && !location.hash.startsWith("#profile=") ? location.hash.slice(1) : site.pathname;
+
+// Nothing is fetched until the first screen's visitor approves it
+// (`init.mjs`): then the service worker, the runtime's code and the data,
+// and only then the runtime. The frontend draws every structure through its
+// service worker, so its frame is made after the worker is active, which
+// the first screen has waited for by the time it lets Run be pressed.
+let shell = null;
+const init = startInit({
+  root: document.body,
+  site,
+  base,
+  files: window.amnesicFiles ?? null,
+  defaults: window.amnesicDefaults ?? null,
+  boot: (profile) => bootTab({ base, enabled: profile.sets, manifest: profile.manifest ?? null }),
+  onRun: () => {
+    shell?.show("askcos");
+    shell?.point("amnesic", "← what was fetched, a link to it, and your session");
+  },
+});
+const booted = init.tab;
 // Set before the iframe is made, since the frontend's boot script looks for
 // it as its page starts.
-window.amnesicShell = { booted, base };
-// The application's place is this page's fragment, as a path on this host.
-const start = location.hash.length > 1 ? location.hash.slice(1) : site.pathname;
-
-// The frontend draws every structure through its service worker
-// (`web/frontend/sw.js`), and registers that worker only once its own page
-// has loaded: on a first visit the first structures are asked for with
-// nobody to answer. A frame made after the worker is active is controlled
-// from its first request, so the worker is registered here, as the frontend
-// would, and the frame waits for it. Not for ever: a browser that refuses
-// the worker still gets the frontend, without drawings.
-const worker =
-  "serviceWorker" in navigator
-    ? Promise.race([
-        navigator.serviceWorker.register(new URL("sw.js", site), { scope: site.pathname }).then(() => navigator.serviceWorker.ready),
-        new Promise((resolve) => setTimeout(resolve, 60_000)),
-      ])
-    : null;
-const shell = startShell({
+window.amnesicShell = { booted, base, init };
+shell = startShell({
   root: document.body,
-  app: { name: "askcos", src: start.startsWith(site.pathname) ? start : site.pathname, before: worker,
-    waiting: "A first visit fetches the application, about 33 MB, and keeps it. This takes up to a minute; later visits start at once." },
+  app: { name: "askcos", src: start.startsWith(site.pathname) ? start : site.pathname, before: init.ran },
   tab: booted,
   capabilities,
-  panels: planner,
+  panels: (given) => [...world(given), ...planner(given)],
 });
 Object.assign(window.amnesicShell, shell);

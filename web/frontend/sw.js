@@ -14,9 +14,36 @@
 // beside it: a page has one controlling worker.
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin || !url.pathname.startsWith("/api/")) return;
-  event.respondWith(forward(event, url));
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/")) return event.respondWith(forward(event, url));
+  if (event.request.method !== "GET") return;
+  // The runtime's own code, which the page put in a cache when its visitor
+  // approved it (`web/shell/init.mjs`): from there, so that answering a
+  // question asks no host. The data under it comes by hash and is not this
+  // cache's. The shell's few files are asked of the host first, so a new
+  // build is seen, and come from the cache when the host is not there.
+  if (/\/amnesic-runtime\/(?!data\/)/.test(url.pathname)) return event.respondWith(kept(event.request, true));
+  if (/\/amnesic\/[^/]*$/.test(url.pathname) || /\/amnesic-[^/]*\.json$/.test(url.pathname)) {
+    return event.respondWith(kept(event.request, false));
+  }
+  // And what the frontend's own cache leaves out: fonts, and the drawer's
+  // template library.
+  if (/\.(woff2|ttf|sdf|txt|json|webmanifest)$/.test(url.pathname)) return event.respondWith(kept(event.request, true));
 });
+
+const CODE = "amnesic-code";
+async function kept(request, first) {
+  const cache = await caches.open(CODE);
+  const hit = async () => cache.match(request.url.split("#")[0], { ignoreSearch: false });
+  if (first) return (await hit()) ?? fetch(request);
+  try {
+    return await fetch(request);
+  } catch (error) {
+    const held = await hit();
+    if (held) return held;
+    throw error;
+  }
+}
 
 const refusal = (status, detail) =>
   new Response(JSON.stringify({ detail }), { status, headers: { "content-type": "application/json" } });

@@ -99,6 +99,56 @@ check("something that is not a manifest is refused",
 check("a file not in the manifest is an error that says so",
   /is not in the manifest/.test((await raised(() => first.bytes("nope"))) ?? ""));
 
+// Keeping: into the store without being held, and not fetched twice.
+asked.length = 0;
+const keptIn = memoryStore();
+const fifth = makeData({ manifest: await readManifest(text(["https://good.example/"])), store: keptIn, fetch: hosts });
+const keptTold = await fifth.keep("a/b");
+check("keep puts every chunk in the store", keptTold.kept && !keptTold.already && (await keptIn.list()).length === 4 && asked.length === 4);
+check("and reports the file kept", fifth.report().files["a/b"].state === "kept" && fifth.report().files["a/b"].have === 1000);
+asked.length = 0;
+const keptAgain = await makeData({ manifest: await readManifest(text(["https://good.example/"])), store: keptIn, fetch: hosts }).keep("a/b");
+check("keeping what is kept asks no host", keptAgain.already && asked.length === 0);
+asked.length = 0;
+const afterwards = makeData({ manifest: await readManifest(text(["https://down.example/"])), store: keptIn, fetch: hosts });
+check("and what was kept is read with every host down", (await afterwards.bytes("a/b")).every((byte, index) => byte === bytes[index]) && asked.length === 0);
+check("with no store nothing is fetched to keep",
+  (await makeData({ manifest: await readManifest(text(["https://good.example/"])), fetch: hosts }).keep("a/b")).kept === false && asked.length === 0);
+check("keeping from a host that serves other bytes fails by name",
+  /altered\.example served other bytes/.test((await raised(async () =>
+    makeData({ manifest: await readManifest(text(["https://altered.example/"])), store: memoryStore(), fetch: hosts }).keep("a/b"))) ?? ""));
+
+// -- profiles -----------------------------------------------------------------------
+const { against, canonical, defaultProfile, filesOf, fromFragment, readProfile, toFragment } = await import(
+  pathToFileURL(join(resolve(process.argv[2]), "profile.mjs")).href
+);
+const world = {
+  datasets: {
+    free: { kind: "template_set", tier: "open", files: ["a/b"] },
+    nc: { kind: "template_set", tier: "noncommercial", files: ["a/b"] },
+    filter: { kind: "filter", tier: "open", files: ["a/b"] },
+  },
+  files: { "a/b": entry },
+};
+const bare = defaultProfile(world);
+check("a bare visit has the open template sets and starts from one", bare.sets.join() === "free" && bare.start.set === "free" && bare.start.iterations === 30);
+const guest = { sets: ["nc", "free", "nc"], start: { set: "nc", iterations: 12 } };
+const round = fromFragment(toFragment(guest));
+check("a profile survives its link", canonical(round) === canonical(guest) && round.sets.join() === "free,nc");
+check("a fragment that is a place carries no profile", fromFragment("#/network?tab=IPP") === null && fromFragment("") === null);
+check("a link's profile that is not one is an error", /not JSON|not base64/.test((await raised(async () => fromFragment("#profile=AAAA"))) ?? ""));
+check("a profile cannot say more than a profile",
+  /cannot say/.test((await raised(async () => readProfile(JSON.stringify({ ...JSON.parse(canonical(guest)), code: "https://x/" })))) ?? ""));
+check("nor its manifest more than an address and a hash",
+  /more than an address/.test((await raised(async () =>
+    readProfile(JSON.stringify({ ...JSON.parse(canonical(guest)), manifest: { url: "https://x/m.json", sha256: "0".repeat(64), run: 1 } })))) ?? ""));
+check("a manifest by reference survives",
+  fromFragment(toFragment({ ...guest, manifest: { url: "https://x/m.json", sha256: "a".repeat(64) } })).manifest.sha256 === "a".repeat(64));
+const heldAgainst = against({ ...round, sets: ["nc", "gone"], start: { set: "gone", iterations: 5 } }, world);
+check("a set the manifest lacks is dropped and named", heldAgainst.dropped.join() === "gone" && heldAgainst.profile.sets.join() === "nc" && heldAgainst.profile.start.set === "nc");
+check("a profile's files are the required ones and its sets'",
+  filesOf(bare, world).map((one) => one.dataset).join() === "free,filter" && filesOf(round, world).length === 3);
+
 if (failures.length) {
   console.error(`${failures.length} failed`);
   process.exit(1);

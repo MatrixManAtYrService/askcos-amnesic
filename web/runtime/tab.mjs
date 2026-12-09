@@ -33,13 +33,19 @@ const HEAVY = 2e9;
 // `models` names the template sets to offer; left out, the manifest beside
 // the runtime says. Each is fetched when a question first names it.
 // `sources` are more places to ask for data, after the manifest's own.
-export async function bootTab({ base, models = null, sources = [], build = {}, eager = false }) {
+//
+// `enabled` names the template sets that may be asked: the ones a visitor
+// approved (`web/shell/init.mjs`). The rest are known and refused, with
+// their terms and cost, until they are allowed. Left out, every set that
+// is not heavy may be asked. `manifest` names a manifest that is not the
+// page's own, as `{ url, sha256 }`.
+export async function bootTab({ base, models = null, sources = [], build = {}, eager = false, enabled = null, manifest = null }) {
   const worker = new Worker(new URL("web/runtime/worker.mjs", base), { type: "module" });
   const failed = new Promise((_, reject) => {
     worker.addEventListener("error", (event) => reject(new Error(`the runtime worker failed: ${event.message}`)));
   });
   const remote = client(worker);
-  const info = await Promise.race([remote.call("boot", { base, models, sources }), failed]);
+  const info = await Promise.race([remote.call("boot", { base, models, sources, manifest }), failed]);
   Object.assign(info, { versions: null, datasets: null });
 
   // What a session records itself as made against is known once the live
@@ -140,15 +146,15 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
   // costs. A phone that followed a link to a search made with such a set
   // would otherwise fetch a gigabyte and run out of memory. Nothing is
   // remembered: a reloaded page asks again.
-  const allowed = new Set();
   const heavy = (one) => (one.memory ?? 0) >= HEAVY;
+  const allowed = new Set(enabled ?? info.sets.filter((one) => !heavy(one)).map((one) => one.name));
   const gigabytes = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
   const sets = {
     list: () =>
       info.sets.map((one) => ({
         ...one,
         heavy: heavy(one),
-        allowed: !heavy(one) || allowed.has(one.name),
+        allowed: allowed.has(one.name),
         loaded: Boolean(info.datasets?.[one.name]),
       })),
     // Allowing a heavy set first asks the browser for blocks of the size it
@@ -168,10 +174,17 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
   };
   const withheld = (name) => {
     const one = info.sets.find((set) => set.name === name);
-    if (!one || !heavy(one) || allowed.has(name)) return null;
+    if (!one || allowed.has(name)) return null;
+    if (heavy(one)) {
+      return (
+        `the template set ${name} is a ${gigabytes(one.download)} download and takes about ` +
+        `${gigabytes(one.memory)} of memory; allow it in the amnesic view before asking it anything`
+      );
+    }
     return (
-      `the template set ${name} is a ${gigabytes(one.download)} download and takes about ` +
-      `${gigabytes(one.memory)} of memory; allow it in the amnesic view before asking it anything`
+      `the template set ${name} was not chosen for this session` +
+      (one.licence ? ` (its terms: ${one.licence})` : "") +
+      "; allow it in the amnesic view before asking it anything"
     );
   };
   const gateway = makeGateway({ runtime, store, jobs, models: info.models, withheld });
@@ -246,5 +259,8 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
 
   const dispatch = (request) =>
     whileRecording("gateway", `${request.method ?? "GET"} ${request.url}`, gateway.dispatch)(request);
-  return { ...gateway, dispatch, store, jobs, runtime, info, worker, live, refresh, session, sets, debug };
+  // Fetch files into the browser's store ahead of any question, so that
+  // answering one asks no host.
+  const keep = (paths) => remote.call("keep", paths);
+  return { ...gateway, dispatch, store, jobs, runtime, info, worker, live, refresh, session, sets, debug, keep };
 }

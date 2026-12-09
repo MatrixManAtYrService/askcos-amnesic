@@ -116,9 +116,37 @@ let
   #
   # The site says where it is served in one place, the `<base>` of its
   # index page, which is `/` here. `host` (below) writes another.
+  #
+  # `amnesic-files.json` lists the runtime's code, the shell and what the
+  # frontend's own worker leaves out, with sizes
+  # and one hash over all of it: what a page puts in a cache when its
+  # visitor approves, so that afterwards it runs with no host to ask, and
+  # how it knows the cache is of another build. `frontend` is the bytes the
+  # frontend's own service worker fetches for itself.
+  listFiles = ''
+    list_files() {
+      (
+        cd "$1"
+        # The frontend's worker keeps scripts, styles, pages and pictures
+        # and not what else its pages ask for: the icon font, Roboto, the
+        # drawer's template library.
+        { find -L amnesic-runtime amnesic -type f -not -path 'amnesic-runtime/data/*'
+          find -L . -type f \( -name '*.woff2' -o -name '*.sdf' -o -name '*.txt' -o -name '*.json' -o -name '*.webmanifest' -o -path './fonts/*' \) \
+            -not -path './amnesic-runtime/*' -not -path './amnesic/*' -not -name 'amnesic-files.json' | sed 's|^\./||'
+        } | LC_ALL=C sort > "$TMPDIR/listed"
+        rev=$(xargs sha256sum < "$TMPDIR/listed" | sha256sum | cut -c1-16)
+        frontend=$(grep -o '{url:"[^"]*"' sw.js | sed 's/{url:"//;s/"//' | while read -r one; do stat -L -c %s "$one" 2>/dev/null || true; done | paste -sd+ - | bc)
+        while read -r one; do printf '%s\t%s\n' "$one" "$(stat -L -c %s "$one")"; done < "$TMPDIR/listed" \
+          | jq -R -s --arg rev "$rev" --argjson frontend "''${frontend:-0}" \
+              '{ rev: $rev, frontend: $frontend, files: [split("\n")[] | select(length > 0) | split("\t") | { path: .[0], size: (.[1] | tonumber) }] }' \
+          > amnesic-files.json
+      )
+    }
+  '';
   siteOf = { sets }:
     let data = dataOf { inherit sets; }; in
-    pkgs.runCommand "askcos-amnesic-site" { } ''
+    pkgs.runCommand "askcos-amnesic-site" { nativeBuildInputs = [ pkgs.jq pkgs.bc ]; } ''
+      ${listFiles}
       mkdir -p $out
       cp -r ${frontend}/. $out/
       chmod u+w $out $out/index.html
@@ -152,6 +180,7 @@ let
       cp ${../../web/shell/privacy.html} $out/amnesic/privacy.html
       cp ${buildScript} $out/amnesic-build.js
       cp ${modulesList} $out/amnesic-modules.json
+      list_files $out
     '';
   site = siteOf { sets = allSets; };
   # What goes to a public host first: `pistachio` is a gigabyte whose terms
@@ -314,8 +343,10 @@ let
   # `pistachio` is not in either (`hostedSite`).
   host = pkgs.writeShellApplication {
     name = "host-site";
-    runtimeInputs = [ pkgs.coreutils pkgs.gnused pkgs.findutils ];
+    runtimeInputs = [ pkgs.coreutils pkgs.gnused pkgs.findutils pkgs.gnugrep pkgs.jq pkgs.bc ];
     text = ''
+      ${listFiles}
+      TMPDIR=$(mktemp -d)
       if [ $# -lt 2 ]; then
         echo "usage: host-site <new app directory> <new data directory> [base path] [data address]" >&2
         echo "       base path: where the app will be served; / unless said, /name/ for a project's Pages" >&2
@@ -338,6 +369,9 @@ let
       if [ -n "''${4:-}" ]; then
         ${resourceData} ${hostedSite}/amnesic-runtime/manifest.json "$1/amnesic-runtime/manifest.json" "$4"
       fi
+      # The manifest is among what a page keeps, and it has just changed.
+      list_files "$1"
+      rm -r "$TMPDIR"
       echo "app:  $(du -sh "$1" | cut -f1) in $1, to be served at $base" >&2
       echo "data: $(du -sh "$2" | cut -f1) in $2''${4:+, to be served at $4}" >&2
       echo "largest file: $(find "$1" "$2" -type f -printf '%s %p\n' | sort -n | tail -1)" >&2
@@ -434,7 +468,7 @@ let
     '';
   };
 
-  # Three visits to the site hosted that way, on this machine: see
+  # Five visits to the site hosted that way, on this machine: see
   # `drive_hosted.js`. The app is under a path and answered as GitHub's Pages
   # answers; the data is on another port, which is another origin. Any
   # chromium will do, so this is not the fermenter's alone: CHROMIUM names
@@ -465,7 +499,7 @@ let
 
       servers=()
       serve_data() {
-        node ${serveScript} "$work/data" "$1" "$work/kept-$1.json" --cors "''${@:2}" > "$work/data-$1.log" &
+        node ${serveScript} "$work/data" "$1" "$work/kept-$1.json" --cors --unpluggable "''${@:2}" > "$work/data-$1.log" &
         servers+=($!)
         for _ in $(seq 50); do
           if grep -q serving "$work/data-$1.log"; then return; fi
@@ -478,33 +512,50 @@ let
         servers=()
       }
       trap stop_data EXIT
+      # visit <out> <browser profile> <hosts to unplug after Run, as JSON> <fragment> [more for the driver]
       visit() {
+        { echo "window.__hostedUnplug = $3;"; cat ${./drive_hosted.js}; } > "$work/inject.js"
         node ${driver}/headless.mjs "$chromium" "$work/app" "$1" "$port" \
-          --prefix /askcos-amnesic/ --pages --facts --profile "$2" \
-          --path "/askcos-amnesic/amnesic/" --inject ${./drive_hosted.js} \
-          --ready __hostedReady --call __driveHosted --run-minutes "$minutes" "''${@:3}"
+          --prefix /askcos-amnesic/ --pages --facts --unpluggable --profile "$2" \
+          --path "/askcos-amnesic/amnesic/$4" --inject "$work/inject.js" \
+          --ready __hostedReady --call __driveHosted --run-minutes "$minutes" "''${@:5}"
       }
+      app="http://127.0.0.1:$port/"
+      # A link that asks for what a guest at askcos.mit.edu starts with.
+      guest=$(node --input-type=module -e '
+        const { toFragment } = await import(process.argv[1]);
+        console.log(toFragment({ sets: ["reaxys"], start: { set: "reaxys", iterations: 30 } }));
+      ' ${../../amnesic/profile.mjs})
 
+      # A bare visit; once it has run, neither host answers again.
       serve_data $((port + 1))
-      visit "$out.first.json" "$work/profile"
+      visit "$out.first.json" "$work/profile" "[\"$app\", \"$good\"]" ""
       stop_data
       # The same browser again, and the data's host is not there to ask.
-      visit "$out.second.json" "$work/profile"
+      visit "$out.second.json" "$work/profile" "[\"$app\"]" ""
+
+      # Another browser, by the link.
+      serve_data $((port + 1))
+      visit "$out.guest.json" "$work/profile-guest" "[\"$app\", \"$good\"]" "$guest"
+      stop_data
 
       serve_data $((port + 1))
       serve_data $((port + 2)) "chunks/$chunk=$work/other"
-      visit "$out.altered.json" "$work/profile-altered" --overlay "amnesic-runtime/manifest.json=$work/both.json"
-      visit "$out.alone.json" "$work/profile-alone" --overlay "amnesic-runtime/manifest.json=$work/alone.json"
+      visit "$out.altered.json" "$work/profile-altered" "[]" "" --overlay "amnesic-runtime/manifest.json=$work/both.json"
+      visit "$out.alone.json" "$work/profile-alone" "[]" "" --overlay "amnesic-runtime/manifest.json=$work/alone.json"
       stop_data
 
-      jq -n --arg chunk "$chunk" --arg good "$good" --arg altered "$altered" \
+      jq -n --arg chunk "$chunk" --arg good "$good" --arg altered "$altered" --arg guest "$guest" \
         --argjson app "$(du -sb "$work/app" | cut -f1)" --argjson data "$(du -sb "$work/data" | cut -f1)" \
-        --slurpfile first "$out.first.json" --slurpfile second "$out.second.json" \
+        --slurpfile first "$out.first.json" --slurpfile second "$out.second.json" --slurpfile guest_visit "$out.guest.json" \
         --slurpfile both "$out.altered.json" --slurpfile alone "$out.alone.json" \
         --slurpfile page "$out.first.json.page.json" --slurpfile page2 "$out.second.json.page.json" \
-        '{ visits: [ "first", "second", "altered", "alone" ], good: $good, altered: $altered, chunk: $chunk,
-           first: $first[0], second: $second[0], altered_then_good: $both[0], altered_alone: $alone[0],
+        --slurpfile files "$work/app/amnesic-files.json" \
+        '{ visits: [ "first", "second", "guest", "altered", "alone" ], good: $good, altered: $altered, chunk: $chunk,
+           guest_link: $guest, first: $first[0], second: $second[0], guest: $guest_visit[0],
+           altered_then_good: $both[0], altered_alone: $alone[0],
            first_page: $page[0], second_page: $page2[0],
+           code_bytes: ([$files[0].files[].size] | add), frontend_bytes: $files[0].frontend,
            app_bytes: $app, data_bytes: $data }' > "$out"
       echo "browser-hosted: $out" >&2
     '';

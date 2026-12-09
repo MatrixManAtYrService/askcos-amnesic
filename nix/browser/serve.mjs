@@ -2,7 +2,7 @@
 //
 // usage: node serve.mjs <directory> [port] [digest.json] [--spa] [--isolate]
 //          [--host 0.0.0.0] [--tls cert.pem key.pem] [--prefix /path/]
-//          [--pages] [--cors] [served/name=file ...]
+//          [--pages] [--cors] [--unpluggable] [served/name=file ...]
 //
 // `--prefix` serves the directory under a path and nothing outside it, as a
 // project's Pages does. `--pages` answers as GitHub's Pages does where that
@@ -62,6 +62,7 @@ let tls = null;
 let prefix = "/";
 let pages = false;
 let cors = false;
+let unpluggable = false;
 for (let at = 5; at < process.argv.length; at += 1) {
   const one = process.argv[at];
   if (one === "--spa") spa = true;
@@ -70,6 +71,7 @@ for (let at = 5; at < process.argv.length; at += 1) {
   else if (one === "--prefix") prefix = `/${process.argv[++at].replace(/^\/+|\/+$/g, "")}/`.replace("//", "/");
   else if (one === "--pages") pages = true;
   else if (one === "--cors") cors = true;
+  else if (one === "--unpluggable") unpluggable = true;
   else if (one === "--tls") tls = { cert: readFileSync(process.argv[++at]), key: readFileSync(process.argv[++at]) };
   else rest.push(one);
 }
@@ -116,8 +118,23 @@ const types = {
   ".webmanifest": "application/manifest+json",
 };
 
+const sockets = new Set();
+let listening = null;
 const answer = (request, response) => {
   const url = new URL(request.url, "http://localhost");
+
+  // `--unpluggable`: one POST and this host is gone, for a page that says
+  // it needs no host from some moment on. The process stays, so whatever
+  // started it is not surprised; nothing is answered again.
+  if (unpluggable && request.method === "POST" && url.pathname === "/unplug") {
+    response.writeHead(200, { "content-type": "text/plain", ...(cors ? { "access-control-allow-origin": "*" } : {}) }).end("unplugged");
+    console.log("unplugged");
+    listening.close();
+    setTimeout(() => {
+      for (const socket of sockets) socket.destroy();
+    }, 100);
+    return;
+  }
 
   if (request.method === "POST" && url.pathname === "/digest") {
     const chunks = [];
@@ -211,6 +228,11 @@ const answer = (request, response) => {
   createReadStream(file).pipe(response);
   console.log(`${status} ${path} (${size} bytes)`);
 };
-(tls ? createSecureServer(tls, answer) : createServer(answer)).listen(port, host, () => {
+listening = tls ? createSecureServer(tls, answer) : createServer(answer);
+listening.on("connection", (socket) => {
+  sockets.add(socket);
+  socket.on("close", () => sockets.delete(socket));
+});
+listening.listen(port, host, () => {
   console.log(`serving ${root} at ${tls ? "https" : "http"}://${host}:${port}/${isolate ? ", isolated" : ""}`);
 });
