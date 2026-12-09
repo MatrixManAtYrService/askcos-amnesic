@@ -45,7 +45,9 @@
   window.__error = null;
   window.__viewReady = false;
   (async () => {
-    await until("the shell", () => window.amnesicShell?.ready);
+    // Not `ready` itself: it is a promise that waits for the approval below,
+    // and a promise returned from `until` would be waited for.
+    await until("the shell", () => Boolean(window.amnesicShell?.ready));
     // The first screen: approve what a bare visit offers, and run.
     await window.amnesicShell.init.go();
     window.__tab = await window.amnesicShell.ready;

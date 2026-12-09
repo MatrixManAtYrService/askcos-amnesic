@@ -853,7 +853,43 @@ the same order over 75 molecules, model scores within 1.7e-5, and 2,603 of
   frame now says what it is waiting for. Not measured: how much of the
   list a first visit needs.
 
+## 6e. The first screen (2026-12-08)
+
+- **A place and a configuration share one fragment.** The shell already
+  kept the application's place after the `#`. A link's profile is
+  `#profile=…`; it is read, removed from the address, and the fragment is
+  the place again. A browser sends neither to a host.
+- **A link names data and settings, and the reader refuses anything
+  else.** Not "ignores": a profile with a key it does not know is an error
+  on the screen. That is the whole of the defence against a link growing a
+  way to name code.
+- **Approval is remembered, permission is not.** What was approved on the
+  first screen is kept in the browser, so the same link opens straight
+  through. A set allowed later in the amnesic view is forgotten on reload,
+  as the heavy sets always were.
+- **"Offline" needed three stores, not one.** The data by hash in origin
+  storage (step 3); the frontend in its own service worker's cache
+  (upstream's); and the runtime's code, which neither held, in a cache the
+  page fills on approval. The third was the gap: a second visit in step 3
+  made 106 requests of the app's host.
+- **And then fonts.** Upstream's worker is told to keep
+  `js,css,html,ico,png,svg`. With the host stopped every icon was a box.
+- **A test that kills its browser does not test what a browser keeps.**
+  `localStorage` is written out on a timer and on a clean exit; origin
+  storage is written at once. The first run kept the data and lost the
+  approval.
+- **Unplugging beats counting.** The first plan for "asks no host after
+  Run" was to count requests after a moment. A browser's own check for a
+  newer service worker would have been in the count, and explaining it
+  away is weaker than stopping the hosts and watching the search answer.
+- **The first screen is where the minute went.** Step 3's first real visit
+  was a white frame for a minute while 33 MB arrived. It is now a row with
+  a progress bar that somebody chose to start.
+
 ## 7. Open, as of this date
+
+- The first screen on the real hosts.
+- A link that names somebody else's manifest, followed in a browser.
 
 - **Fermenter timings before 2026-12-08 are about seven times too slow.**
   The host's CPU was held at 500 MHz, since an unknown date. The same

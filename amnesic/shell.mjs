@@ -313,8 +313,9 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
       ? el("section", {},
           el("h2", {}, "Datasets"),
           el("p", { class: "amnesic-note" },
-            "Each is fetched when something first asks it. One that takes gigabytes of memory is not " +
-            "fetched until it is allowed here, and the page forgets that when it is reloaded."),
+            "What was approved when the page started is in this browser, and loads when something first asks it. " +
+            "A set that was not approved is refused until it is allowed here, which accepts its terms; it is then " +
+            "fetched when first asked, and the page forgets the permission when it is reloaded."),
           el("table", {},
             el("tr", {}, el("th", {}, "template set"), el("th", {}, "terms"), el("th", {}, "download"), el("th", {}, "memory, page and all"), el("th", {}, ""), el("th", {}, "")),
             ...runtime.sets.list().map((one) =>

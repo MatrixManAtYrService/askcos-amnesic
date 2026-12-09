@@ -1,0 +1,116 @@
+# The first screen, and a link that carries a configuration
+
+**Headline: a visitor is shown what the page would fetch, from which host
+and on what terms, before any of it is fetched. Approved, it is fetched,
+checked and kept; from then on the page asks no host for anything, and a
+search answers with both hosts stopped. A link carries a configuration in
+its fragment: one asking for `reaxys`, upstream's guest default, opens to a
+planner that answers with it. Checked on a stand-in for the two hosts, not
+yet on the real ones.**
+
+Step 4 of the plan's order from 2026-12-07. Before it, the hosted page
+began fetching when a question first named a set, with nothing in front and
+no terms shown. A second visit still asked the app's host for the runtime's
+code, so it could not run with no network.
+
+## What was built
+
+| | |
+|---|---|
+| `amnesic/profile.mjs` | A *profile*: the template sets enabled, what a search starts from, and optionally a manifest by address and hash. `#profile=<base64url>` in a link's fragment, which a browser sends to no host. A key it does not know is refused, so a link cannot come to name code |
+| `web/shell/init.mjs` | The first screen. Each template set with its download, the memory a page with it was measured at, its terms, what it was derived from and the hosts it would come from; the filter, scorer and catalogue, always fetched; the application and the runtime. Approve fetches all of it with progress per item; Run opens the application and points at the way back |
+| `data.keep(path)` | A file fetched into the browser's store, checked, and held nowhere else: everything approved arrives before any question, without a model being loaded to get it |
+| `amnesic-files.json` | Written by the build: the runtime's code, the shell, and what the frontend's own service worker leaves out (the icon font, Roboto, the drawer's template library), with one hash over all of it. The page puts these in a cache on approval and the service worker answers from it. A cache of another build is dropped before anything is read from it |
+| the amnesic view | "This session's configuration": a link to it, and Choose again |
+
+A bare visit is offered the template sets whose tier is `open`
+(`bkms_metabolic`). What is approved is remembered in the browser, so a
+second visit, or a second click on the same link, goes straight through; a
+link asking for something else is shown again. A set that was not approved
+is known to the page and refused by name, with its terms, until it is
+allowed in the amnesic view.
+
+## The claims
+
+RESULTS
+
+The same five visits passed on a laptop with Brave before the run, and the
+same flow was gone through by hand in Chrome: ticking `reaxys`, approving,
+stopping both servers, pressing Run, one step with `reaxys` (204
+precursors for ibuprofen); then a full reload of the page with both servers
+still stopped, which started from what was kept and answered again.
+
+## What "asks no host" means, and what it leaves out
+
+Both test hosts stop answering the moment the page has run
+(`serve.mjs --unpluggable`: one POST and every socket is closed), so the
+claim is not a count of requests but that nothing after Run needed one.
+Three things are outside it:
+
+- A browser checks by itself whether a site's service worker script has
+  changed, when a page of the site is opened. With no host that check fails
+  quietly. It carries nothing about what was done.
+- A set allowed later, in the amnesic view, is fetched when first asked.
+  That is a request, made because the visitor asked for more.
+- A browser that gives the page no storage (a private window may not) is
+  told so on the screen: the data is then fetched when first needed, and
+  again after a reload. Covered by the node check, not by a browser.
+
+## What it found
+
+- **`localStorage` is not written out by a browser that is killed.** The
+  driver ended each visit with SIGTERM, and the second visit found the data
+  kept (written straight to disk) and the approval forgotten. A real
+  browser closes; the driver now asks it to (`Browser.close`) when its
+  profile is to be used again.
+- **The frontend's own service worker keeps scripts, styles, pages and
+  pictures, and not fonts.** Unplugged, every icon was an empty box. They
+  were always fetched from the host, on every visit; nobody had looked with
+  the host gone.
+- **The frontend is MIT-licensed**, which the screen says. (A first draft
+  said otherwise from memory; it was checked against upstream's LICENSE.)
+
+## Regression
+
+REGRESSION
+
+## Why the checks can fail
+
+- `nix flake check` runs 32 cases under node with no network
+  (`nix/data/check.mjs`): a profile that says more than a profile is
+  refused, as is a manifest reference with more than an address and a hash;
+  a profile survives its link; a set the manifest lacks is dropped and
+  named; keeping asks no host for what is kept, and fails by name against a
+  host serving other bytes.
+- The run's first attempts refuted two things before they were fixed: the
+  second visit was asked to approve again (the lost `localStorage`), and a
+  search was refused over an option the drive script had misnamed.
+- The altered-alone visit is the same screen failing: it stops with the
+  file, the chunk and the host, and offers no Run.
+
+## What is not covered
+
+- **The real hosts.** GitHub Pages and the R2 bucket serve the build from
+  before this step. The first screen has not been seen there.
+- **A manifest named by a link.** A profile can carry one, the worker
+  fetches it and refuses it unless it hashes to what the link says, and the
+  node check covers the profile's side. No browser has followed such a
+  link.
+- **Modules as checkboxes.** The plan's screen lists modules too. This
+  build's modules are not switchable, so the screen lists data and
+  settings; the modules are in the amnesic view as before.
+- **Any browser but Chromium's family**, and a private window.
+- **A search by the frontend's own buttons, unplugged.** The run asks the
+  page's dispatcher and loads the frontend; the hand check pressed the
+  buttons.
+- **Memory.** The screen shows what was measured in step 1; nothing is
+  measured on the visitor's machine beyond what the browser reports of it.
+- **How long approval takes on an ordinary connection.**
+
+## How to re-run it
+
+```
+nix flake check
+CHROMIUM=/path/to/chromium nix run .#browser-hosted -- answers.json   # a laptop
+nix run ./verify# -- experiment run askcos verify/experiments/hosted_site.py
+```

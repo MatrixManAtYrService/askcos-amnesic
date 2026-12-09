@@ -252,6 +252,12 @@ that branch and the folder `/docs`. The branch is its own so that a
 redeploy replaces 100 MB and does not add it to `main`, whose `docs/`
 holds the write-ups.
 
+A visit starts at a screen that says what would be fetched, from where
+and on what terms, and fetches nothing until it is approved; after Run the
+page asks no host for anything. A link can carry a configuration:
+`…/amnesic/#profile=…`, copied from the amnesic view. [How it was
+checked](docs/equivalence/first_screen.md).
+
 `./app` goes to a host that serves files under a path and sets no headers
 (GitHub Pages); `./data` is `chunks/<sha256>` and goes anywhere that
 answers a GET from another origin. The app's `manifest.json` names the data
