@@ -886,6 +886,14 @@ the same order over 75 molecules, model scores within 1.7e-5, and 2,603 of
   was a white frame for a minute while 33 MB arrived. It is now a row with
   a progress bar that somebody chose to start.
 
+- **A promise returned from a polling helper is waited for.** `until(() =>
+  shell.ready)` meant "until the shell exists" for as long as `ready`
+  resolved by itself. Once it waited for an approval, the two scripts that
+  were about to approve waited on it instead, with no error. And the driver
+  that timed out left its server and browser running, so the experiment
+  stayed "running" overnight: a timeout that does not end what it started
+  is not a timeout. Found only because the regressions were run again.
+
 ## 7. Open, as of this date
 
 - The first screen on the real hosts.

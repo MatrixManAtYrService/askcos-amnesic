@@ -32,7 +32,18 @@ allowed in the amnesic view.
 
 ## The claims
 
-RESULTS
+Run 106 on the fermenter, at `bf0e436`, headless Chromium, five visits to a
+stand-in for the two hosts (the app under `/askcos-amnesic/` on one port,
+the data on another). All six confirmed.
+
+| Claim | Result |
+|---|---|
+| Nothing is fetched until it is approved | ✅ a bare visit was offered `bkms_metabolic`; before approval 20 requests and 197 kB, all to the app's host, none to the data's, nothing kept. Approved: 10 chunks and 229 MB of data, 33 MB of application, 63 MB of runtime |
+| Unplugged after Run, a search still answers | ✅ both hosts stopped once the page had run: one step gave 2 precursors, a search 119 chemicals (0 routes, as with the hosts up), all 10 chunks read from origin storage; the frontend loaded and drew a structure through its worker; the link in the amnesic view reads back as what was approved |
+| A link to upstream's guest defaults opens to a working planner | ✅ the screen offered `reaxys` alone; approved, 319 MB of data; with both hosts stopped, 26 precursors and a search of 69 chemicals with `reaxys`, which is what a search starts from, at 30 iterations |
+| A second visit fetches nothing | ✅ the data's host stopped: straight through with no approval asked, the same answers, 229 MB from origin storage, no request to any other origin (120 requests against the first visit's 527) |
+| A chunk altered on the host is refused by name | ✅ other bytes for chunk 1 of `model/bkms_metabolic/model.onnx` refused naming the host that served them; taken from the honest host, and the search answered |
+| With no honest host, Run is not offered | ✅ the screen stopped at the file, the chunk and the host, and offered no Run |
 
 The same five visits passed on a laptop with Brave before the run, and the
 same flow was gone through by hand in Chrome: ticking `reaxys`, approving,
@@ -72,7 +83,26 @@ Three things are outside it:
 
 ## Regression
 
-REGRESSION
+Every browser experiment now passes the first screen before it does
+anything else, so the four that existed were run again at `bf0e436`, and
+each confirmed every claim it had confirmed before.
+
+| Run | Experiment | Result |
+|---|---|---|
+| 102 | `amnesic_view` | ✅ 5 of 5 |
+| 103 | `tree_builder_in_tab` | ✅ 4 of 4: One Step, 148 precursor sets; the Tree Builder, 200 trees over 3,932 chemicals |
+| 104 | `session_survives` | ✅ 2 of 2 |
+| 105 | `tab_search_matches` | ✅ 2 of 2: all 12 searches the same in the tab and under node |
+
+The first attempt at this (run 100) did not finish. Two of the drive
+scripts waited for the shell with a probe that returned the shell's `ready`
+promise; returned from an `async` function, a promise is waited for, and
+since this step `ready` waits for the approval the script was about to
+give. The page was sound: approved by hand over the debugging port, it went
+straight through. The driver then gave up after ten minutes, and its server
+and browser outlived it and held the run "running" for a night. The probe
+now returns a boolean, and the driver ends what it started whenever it
+exits.
 
 ## Why the checks can fail
 
