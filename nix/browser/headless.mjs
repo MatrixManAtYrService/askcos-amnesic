@@ -64,6 +64,9 @@ let spa = false;
 let pages = false;
 let facts = false;
 let unpluggable = false;
+// `--no-network`: no name resolves, the page's own host included, so what
+// opens is what the browser kept on an earlier visit to the same profile.
+let noNetwork = false;
 const positional = [];
 for (let at = 0; at < argv.length; at += 1) {
   const name = argv[at].startsWith("--") ? argv[at].slice(2) : null;
@@ -72,6 +75,7 @@ for (let at = 0; at < argv.length; at += 1) {
   else if (name === "pages") pages = true;
   else if (name === "facts") facts = true;
   else if (name === "unpluggable") unpluggable = true;
+  else if (name === "no-network") noNetwork = true;
   else if (name !== null && name in options) options[name] = argv[++at];
   else if (name !== null) {
     console.error(`headless: no such option as --${name}`);
@@ -154,7 +158,7 @@ const browser = spawn(
     // Somebody else's page: no name resolves, so only an address reaches
     // anything, and the one certificate named is the one trusted.
     ...(options.origin
-      ? [`--host-resolver-rules=${options.resolve ? `${options.resolve}, ` : ""}MAP * ~NOTFOUND, EXCLUDE ${new URL(options.origin).hostname}`]
+      ? [`--host-resolver-rules=${options.resolve ? `${options.resolve}, ` : ""}MAP * ~NOTFOUND${noNetwork ? "" : `, EXCLUDE ${new URL(options.origin).hostname}`}`]
       : []),
     ...(options["trust-spki"] ? [`--ignore-certificate-errors-spki-list=${options["trust-spki"]}`] : []),
     // A public page whose data host is answered from this machine is a

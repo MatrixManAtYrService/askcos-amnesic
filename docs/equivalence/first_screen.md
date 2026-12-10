@@ -5,8 +5,8 @@ and on what terms, before any of it is fetched. Approved, it is fetched,
 checked and kept; from then on the page asks no host for anything, and a
 search answers with both hosts stopped. A link carries a configuration in
 its fragment: one asking for `reaxys`, upstream's guest default, opens to a
-planner that answers with it. Checked on a stand-in for the two hosts, not
-yet on the real ones.**
+planner that answers with it. Checked on a stand-in for the two hosts, and
+then on the real ones.**
 
 Step 4 of the plan's order from 2026-12-07. Before it, the hosted page
 began fetching when a question first named a set, with nothing in front and
@@ -50,6 +50,33 @@ same flow was gone through by hand in Chrome: ticking `reaxys`, approving,
 stopping both servers, pressing Run, one step with `reaxys` (204
 precursors for ibuprofen); then a full reload of the page with both servers
 still stopped, which started from what was kept and answered again.
+
+## On the real hosts
+
+2026-12-09, headless Brave on a laptop against
+`https://matrixmanatyrservice.github.io/askcos-amnesic/` and the R2 bucket,
+the build of `54a857c`. Three visits, each passing.
+
+| Visit | Result |
+|---|---|
+| A bare visit, a fresh browser | offered `bkms_metabolic`; before approval 20 requests and 68 kB, all to the app's host, nothing kept. Approved and run: one step 2 precursors, a search 119 chemicals, the frontend loaded and a structure drawn, the link reads back as approved |
+| The same browser again, with no name resolving, the app's host included | straight through with no approval asked; the same answers; 117 requests, none to any other origin, all answered from what the browser kept |
+| The `reaxys` link, a fresh browser | offered `reaxys` alone; approved and run: 26 precursors, a search of 69 chemicals, with `reaxys` what a search starts from at 30 iterations |
+
+A real host cannot be stopped mid-visit as the stand-in's can, so the
+second visit takes the network away for the whole of it instead
+(`headless.mjs --no-network`), which is the harder case: the page has to
+open from what was kept, not only go on.
+
+That visit found one fault, since fixed: with no host, the shell could not
+read the list of what it holds, and the screen said of the runtime "not
+kept: it is asked of its host as it is used" while running from the kept
+copy. The list is now kept with the rest. Checked on a laptop against a
+served build, then with the server stopped; the live site has the fault
+until the next push.
+
+Not done on the real hosts: the altered chunk (step 3 did it there, through
+a stand-in for the bucket's name, and the code that refuses is the same).
 
 ## What "asks no host" means, and what it leaves out
 
@@ -120,8 +147,6 @@ exits.
 
 ## What is not covered
 
-- **The real hosts.** GitHub Pages and the R2 bucket serve the build from
-  before this step. The first screen has not been seen there.
 - **A manifest named by a link.** A profile can carry one, the worker
   fetches it and refuses it unless it hashes to what the link says, and the
   node check covers the profile's side. No browser has followed such a

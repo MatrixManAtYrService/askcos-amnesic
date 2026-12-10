@@ -304,6 +304,11 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
       }
     };
     await Promise.all(Array.from({ length: 4 }, worker));
+    // The list itself, which the shell's page reads before anything else:
+    // with no host, the service worker answers it from here, and the page
+    // knows what it holds.
+    const listed = new URL("amnesic-files.json", site).href;
+    await cache.put(listed, new Response(JSON.stringify(files), { headers: { "content-type": "application/json" } }));
     localStorage.setItem("amnesicCode", files.rev);
     one.note = "kept";
   }
