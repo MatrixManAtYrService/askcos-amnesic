@@ -72,8 +72,9 @@ That visit found one fault, since fixed: with no host, the shell could not
 read the list of what it holds, and the screen said of the runtime "not
 kept: it is asked of its host as it is used" while running from the kept
 copy. The list is now kept with the rest. Checked on a laptop against a
-served build, then with the server stopped; the live site has the fault
-until the next push.
+served build, then with the server stopped, and after the push on the live
+site: a fresh browser, then the same one with no network, which now says
+"kept".
 
 Not done on the real hosts: the altered chunk (step 3 did it there, through
 a stand-in for the bucket's name, and the code that refuses is the same).
