@@ -54,12 +54,12 @@ own surroundings), **chosen** (a difference meant to stay).
 | 1 | the planner starts on `reaxys` | starts on `bkms_metabolic` (`web/frontend/defaults.js`); `reaxys` answers since today but is not the default | default |
 | 2 | a search is bounded by `expansion_time: 30` and `max_iterations` is null | `max_iterations: 30` | default |
 | 3 | `return_reacting_atoms: true` on every one-step expansion | `false`; asked with `true`, the build answers 422 "not in this build" | module (`atom_map_rxnmapper`) |
-| 4 | prices: acetamide $0.2/g, 4-aminophenol $1/g | every price 0 and `/api/buyables/lookup` empty: with no catalogue argument the site serves its six-row fixture | data, and the cheapest to close |
-| 5 | so `precursor_score` is -0.0143 for the first precursor, and the order starts 4-methoxyacetanilide, acetamide + aminophenol | -730 for the same precursor, and the first two are the other way round | follows from 4 |
+| 4 | prices: acetamide $0.2/g, 4-aminophenol $1/g | every price 0 and `/api/buyables/lookup` empty: with no catalogue argument the site serves its six-row fixture | data, and the cheapest to close | **Closed 2026-12-09** on the hosted site: the vendors' catalogues are its buyables ([first_screen.md](first_screen.md)), and both prices are MIT's. A site run on a laptop with no catalogue argument still has the fixture |
+| 5 | so `precursor_score` is -0.0143 for the first precursor, and the order starts 4-methoxyacetanilide, acetamide + aminophenol | -730 for the same precursor, and the first two are the other way round | follows from 4 | Expected to follow from 4; the score and the order have not been looked at again beside MIT |
 | 6 | "9262 precedents as reactant, 2078 as product" on 4-aminophenol | 0 and 0 for everything | data (the historian) |
 | 7 | six template sets: also `pistachio_ringbreaker`, `reaxys_biocatalysis`, `uspto_higher_level` | three | data |
 | 8 | five of the six sets carry attributes `ring_delta`, `chiral_delta` | no set carries any | data; not looked into |
-| 9 | buyables sources CB, CS, EM, LN, MC, SA | CB, CS, LN, MC, SA, none | data; not looked into |
+| 9 | buyables sources CB, CS, EM, LN, MC, SA | CB, CS, LN, MC, SA, none | data; not looked into | **Closed 2026-12-09**: the six, on the hosted site. "none" was the fixture's; the real catalogue has no row without a source |
 | 10 | 35 modules ready | 6 | module |
 | 11 | Server Status shows workers, collections and models | its two requests, `status/celery/get` and `status/database/get`, are answered 501 | module |
 | 12 | the frontend's configuration has ten keys, turning on the name resolver and image-to-SMILES (an image button in the search bar) | an empty list, and no such button | default |

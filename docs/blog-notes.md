@@ -894,9 +894,29 @@ the same order over 75 molecules, model scores within 1.7e-5, and 2,603 of
   stayed "running" overnight: a timeout that does not end what it started
   is not a timeout. Found only because the regressions were run again.
 
+## 6f. The buyables were six rows (2026-12-09)
+
+- **The hosted site had been pricing everything at 0.** Step 1's list said
+  so (line 4) and called it the cheapest to close; it stayed open through
+  two deploys because every check of the hosted site asked whether a search
+  *answered*, and one does with no prices: 119 chemicals and no route. With
+  the real catalogue the same search finds 4 routes. A check that would
+  have caught it is one line: a price that is not 0.
+- **A catalogue divides by vendor exactly**, because upstream keys a row by
+  compound and vendor. So "which vendors" can be a choice on the first
+  screen with no approximation, and the six files together are the
+  collection. The "none" among the sources (line 9) was the fixture's.
+- **The conversion had one import too many.** `buyables.py` took a constant
+  from `pricer.py`, which imports the experiment framework; the site's
+  build could not run it. The constant moved. A module that a build needs
+  should not reach a module that a comparison needs.
+- **Upstream's seed files have no checksums and live on Dropbox.** The
+  build now pins the four as fetched on 2026-12-09. If upstream replaces
+  one, the build fails by hash, which is the wanted outcome and will look
+  like a breakage.
+
 ## 7. Open, as of this date
 
-- The first screen on the real hosts.
 - A link that names somebody else's manifest, followed in a browser.
 
 - **Fermenter timings before 2026-12-08 are about seven times too slow.**
@@ -910,7 +930,7 @@ the same order over 75 molecules, model scores within 1.7e-5, and 2,603 of
 - The real hosts: GitHub Pages and a bucket. Caching, compression, CORS
   and limits there are unobserved.
 - Which sets may sit in a public bucket: `reaxys` is CC BY-NC, `bkms`'s
-  terms are reported and not read, the real catalogue is a vendor's.
+  terms are reported and not read, the vendors' catalogues are mirrored as upstream's instance has them, by the user's decision of 2026-12-09.
 - Opening with the app's host gone too (the runtime's files are not in the
   service worker's cache).
 

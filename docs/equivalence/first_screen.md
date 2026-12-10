@@ -79,6 +79,51 @@ site: a fresh browser, then the same one with no network, which now says
 Not done on the real hosts: the altered chunk (step 3 did it there, through
 a stand-in for the bucket's name, and the code that refuses is the same).
 
+## The buyables, a checkbox each
+
+Added 2026-12-09. Until then the hosted site's buyables were a six-row
+fixture, so every price was 0 and every ranking in another order than
+MIT's (lines 4, 5 and 9 of [guest.md](guest.md)).
+
+The catalogue is built by the site's own build, from the four files
+upstream seeds its collection from, by the conversion that was checked
+against that collection row for row ([pricer.md](pricer.md)). It is then
+cut a vendor a file. That is exact and not an approximation: upstream's
+`_id` is a hash over the compound and the vendor, so no vendor's row
+replaces another's, and the collection is the vendors' rows put together.
+
+| On the screen | Shown in the application as | Rows | Download |
+|---|---|---|---|
+| `chemspace` | CS | 229,788 | 1.8 MB |
+| `mcule` | MC | 214,868 | 2.1 MB |
+| `labnetwork` | LN | 156,990 | 1.3 MB |
+| `emolecules` | EM | 103,189 | 0.8 MB |
+| `sigma_aldrich` | SA | 20,290 | 0.2 MB |
+| `chembridge` | CB | 14,594 | 0.1 MB |
+
+739,719 rows, the number MIT's status page reports. All six are ticked on
+a bare visit. A profile names the ones it wants (`catalogues`); one that
+names none means all of them, so the `reaxys` link of step 4 is unchanged.
+Unticked, a vendor's file is not fetched and its rows are not read; with
+none ticked the screen says a search will find no route, and allows it.
+
+BUYABLES
+
+What it does not do:
+
+- **Change the choice without the first screen.** Choose again, in the
+  amnesic view, is the way; there is no switch for a vendor in a running
+  page as there is for a template set.
+- **The site a run drives.** It keeps the fixture and is handed the run's
+  own catalogue as one file, as before, so the agreement experiments read
+  what they read.
+- **A lookup's order at a tie.** Two vendors at the same lowest price: which
+  is named is the order of the files, as it was the order of the rows. The
+  comparisons leave ties out on every arm ([pricer.md](pricer.md)).
+- **Terms.** The vendors published none. The screen says so on each row.
+  Mirroring what upstream's hosted instance answers from was the user's
+  decision, 2026-12-09.
+
 ## What "asks no host" means, and what it leaves out
 
 Both test hosts stop answering the moment the page has run

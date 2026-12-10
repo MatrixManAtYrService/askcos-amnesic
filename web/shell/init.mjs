@@ -43,7 +43,7 @@ const el = (tag, attributes = {}, ...children) => {
   return made;
 };
 const size = (bytes) =>
-  bytes === undefined || bytes === null ? "" : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e5 ? `${(bytes / 1e6).toFixed(0)} MB` : `${(bytes / 1e3).toFixed(1)} kB`;
+  bytes === undefined || bytes === null ? "" : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e7 ? `${(bytes / 1e6).toFixed(0)} MB` : bytes >= 1e5 ? `${(bytes / 1e6).toFixed(1)} MB` : `${(bytes / 1e3).toFixed(1)} kB`;
 const hostOf = (address) => {
   try {
     return new URL(address).host;
