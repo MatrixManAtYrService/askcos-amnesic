@@ -107,7 +107,16 @@ names none means all of them, so the `reaxys` link of step 4 is unchanged.
 Unticked, a vendor's file is not fetched and its rows are not read; with
 none ticked the screen says a search will find no route, and allows it.
 
-BUYABLES
+Run 107 on the fermenter, at `e4f9a25`: a seventh claim beside the six
+above, which were judged again and confirmed, as were the four earlier
+browser experiments (runs 108 to 111).
+
+| Claim | Result |
+|---|---|
+| The buyables are the vendors', and a visitor chooses among them | ✅ all six ticked: sources CB, CS, EM, LN, MC, SA; acetamide 0.2 and 4-aminophenol 1 a gram, which is what MIT shows a guest; the search that found no route over the fixture finds 4. By a link ticking Sigma-Aldrich alone: source SA only, acetamide 1 a gram, no other vendor's file fetched, a search with 2 routes |
+
+Seen on a stand-in for the two hosts only. The real bucket does not hold
+the six files until they are put there.
 
 What it does not do:
 
