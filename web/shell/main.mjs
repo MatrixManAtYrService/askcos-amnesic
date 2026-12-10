@@ -130,7 +130,7 @@ const init = startInit({
   base,
   files: window.amnesicFiles ?? null,
   defaults: window.amnesicDefaults ?? null,
-  boot: (profile) => bootTab({ base, enabled: profile.sets, manifest: profile.manifest ?? null }),
+  boot: (profile) => bootTab({ base, enabled: profile.sets, catalogues: profile.catalogues ?? null, manifest: profile.manifest ?? null }),
   onRun: () => {
     shell?.show("askcos");
     shell?.point("amnesic", "← what was fetched, a link to it, and your session");

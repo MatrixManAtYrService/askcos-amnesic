@@ -74,6 +74,12 @@ export async function openParquet(query, repository = null) {
   }
 }
 
+/// The catalogue as a table: one registered file, or several read as one.
+/// A page whose visitor chose among vendors registers a file a vendor
+/// (`web/runtime/worker.mjs`) and names them here; everything else has the
+/// one file, and `read_parquet` of a list of one is that file.
+export const tableOf = (files = [CATALOGUE]) => `read_parquet([${files.map(quoted).join(", ")}])`;
+
 /// A SQL string literal. SMILES have no quotes in them, and escaping is still
 /// cheaper than finding out that one does.
 const quoted = (text) => `'${String(text).replaceAll("'", "''")}'`;
@@ -98,7 +104,7 @@ export const CHUNK = 1000;
 ///
 /// A molecule nothing matched gets an empty list rather than no entry, because
 /// "nobody sells it" is an answer and a missing key is a question.
-export async function rowsFor(query, molecules, sources = null) {
+export async function rowsFor(query, molecules, sources = null, files = [CATALOGUE]) {
   const found = new Map(molecules.map((smiles) => [smiles, []]));
   if (molecules.length === 0) return found;
   // `source == []` short-circuits upstream before Mongo is touched, and the
@@ -106,6 +112,8 @@ export async function rowsFor(query, molecules, sources = null) {
   // caller that reaches this function first does not pay for a scan whose
   // every row is about to be discarded.
   if (sources !== null && sources.length === 0) return found;
+  // No catalogue chosen: nothing is sold, and there is no file to scan.
+  if (files.length === 0) return found;
 
   const filter =
     sources === null ? "" : ` AND source IN (${sources.map(quoted).join(", ")})`;
@@ -113,7 +121,7 @@ export async function rowsFor(query, molecules, sources = null) {
   for (let at = 0; at < molecules.length; at += CHUNK) {
     const chunk = molecules.slice(at, at + CHUNK);
     const sql =
-      `SELECT ${ANSWER_COLUMNS.join(", ")} FROM read_parquet(${quoted(CATALOGUE)}) ` +
+      `SELECT ${ANSWER_COLUMNS.join(", ")} FROM ${tableOf(files)} ` +
       `WHERE smiles IN (${chunk.map(quoted).join(", ")})${filter}`;
     for (const row of await query(sql)) {
       // A molecule asked about twice is one entry, and the duplicate does not
@@ -127,7 +135,7 @@ export async function rowsFor(query, molecules, sources = null) {
 }
 
 /// The cases a batch of molecules becomes, in the order they were asked.
-export async function casesFor(query, molecules, sources = null) {
-  const rows = await rowsFor(query, molecules, sources);
+export async function casesFor(query, molecules, sources = null, files = [CATALOGUE]) {
+  const rows = await rowsFor(query, molecules, sources, files);
   return molecules.map((smiles) => ({ smiles, rows: rows.get(smiles) ?? [] }));
 }

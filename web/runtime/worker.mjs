@@ -17,7 +17,7 @@
 // The worker says nothing until it is told to boot, because where the files
 // are is the page's to say:
 //
-//     call("boot", { base, models, sources, manifest })  ->  { timings, loaded, models, sets, data }
+//     call("boot", { base, models, sources, manifest, catalogues })  ->  { timings, loaded, models, sets, data }
 //     call("live")                             ->  the same, with versions and datasets
 //
 // `models` names the template sets to offer. Left out, the manifest says:
@@ -58,7 +58,9 @@ async function openData(base, sources, named) {
   return makeData({ manifest, sources, store: await originStore() });
 }
 
-function browserIo(base, data) {
+// `catalogues` names the buyables' datasets to read, or is null for every
+// one the manifest has.
+function browserIo(base, data, catalogues = null) {
   const where = {
     chem: "chem/",
     plannerChem: "planner-chem/",
@@ -110,14 +112,37 @@ function browserIo(base, data) {
       // The extension comes from this host, pinned as it is under node.
       await openParquet(query, new URL("duckdb-extensions", base).href);
       // Whole, and not by ranges of a remote file: what a host could learn
-      // from which ranges were read is what was looked up.
-      const bytes = await data.bytes("catalogue.parquet");
-      // `registerFileBuffer` hands the buffer to the engine's worker, so the
-      // hash is taken from a copy that stays here.
-      const kept = bytes.slice();
-      await db.registerFileBuffer(CATALOGUE, bytes);
+      // from which ranges were read is what was looked up. A file for each
+      // catalogue the visitor chose, in one order whatever order they were
+      // chosen in.
+      const paths = Object.entries(data.manifest.datasets)
+        .filter(([name, one]) => one.kind === "catalogue" && (!catalogues || catalogues.includes(name)))
+        .flatMap(([, one]) => one.files)
+        .sort();
+      const files = [];
+      const parts = [];
+      for (const path of paths) {
+        const bytes = await data.bytes(path);
+        // `registerFileBuffer` hands the buffer to the engine's worker, so
+        // what is hashed is a copy that stays here.
+        parts.push(bytes.slice());
+        // One file is the catalogue under its usual name; several are each
+        // under their own.
+        const name = paths.length === 1 ? CATALOGUE : path.replaceAll("/", "-");
+        await db.registerFileBuffer(name, bytes);
+        files.push(name);
+      }
+      // What a session records itself as made against: the files chosen,
+      // end to end.
+      const kept = new Uint8Array(parts.reduce((sum, one) => sum + one.length, 0));
+      let at = 0;
+      for (const one of parts) {
+        kept.set(one, at);
+        at += one.length;
+      }
       return {
         query,
+        files,
         bytes: kept,
         close() {
           conn.close();
@@ -169,9 +194,9 @@ function probe({ wasm, buffer }) {
 
 serve(self, {
   probe,
-  async boot({ base, models = null, sources = [], manifest = null }) {
+  async boot({ base, models = null, sources = [], manifest = null, catalogues = null }) {
     data = await openData(base, sources, manifest);
-    const io = browserIo(base, data);
+    const io = browserIo(base, data, catalogues);
     const listed = Object.entries(data.manifest.datasets)
       .filter(([, one]) => one.kind === "template_set")
       .map(([name, one]) => ({ name, download: one.download, memory: one.memory, licence: one.licence, tier: one.tier }));

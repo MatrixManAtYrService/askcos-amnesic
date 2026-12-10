@@ -95,11 +95,13 @@ export function assembleLazily(io, { models = ["bkms_metabolic"] } = {}) {
 
   const catalogue = once("catalogue", async () => {
     const { modules } = await replay();
-    const { CATALOGUE, casesFor, openParquet } = await io.module("pricer", "catalogue.mjs");
+    const { CATALOGUE, casesFor, openParquet, tableOf } = await io.module("pricer", "catalogue.mjs");
     const opened = await timed("duckdb", () => io.openCatalogue({ CATALOGUE, openParquet }));
+    // One file under CATALOGUE, unless the page registered a file a vendor.
+    const files = opened.files ?? [CATALOGUE];
     // Every source: `expand_one` prices a fragment with no source filter.
     const prices = async (molecules) => {
-      const cases = await casesFor(opened.query, molecules, null);
+      const cases = await casesFor(opened.query, molecules, null, files);
       return JSON.parse(modules.pricer.priced(JSON.stringify({ cases }))).answers;
     };
     return {
@@ -108,9 +110,8 @@ export function assembleLazily(io, { models = ["bkms_metabolic"] } = {}) {
       close: () => opened.close(),
       // `Pricer.list_sources`: every source named, and "none" if a row has none.
       async sources() {
-        const rows = await opened.query(
-          `SELECT DISTINCT '' AS smiles, 0 AS ppg, source FROM read_parquet('${CATALOGUE}')`
-        );
+        if (!files.length) return [];
+        const rows = await opened.query(`SELECT DISTINCT '' AS smiles, 0 AS ppg, source FROM ${tableOf(files)}`);
         const named = rows.map((row) => row.source).filter((source) => source).sort();
         return rows.some((row) => !row.source) ? [...named, "none"] : named;
       },

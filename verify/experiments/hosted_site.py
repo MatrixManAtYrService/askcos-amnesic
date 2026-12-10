@@ -7,8 +7,8 @@ first screen (`web/shell/init.mjs`) that says what would be fetched, from
 where and on what terms, and fetches it once approved; a link carries a
 configuration in its fragment (`amnesic/profile.mjs`). One headless
 Chromium, the app under `/askcos-amnesic/` answered as GitHub's Pages
-answers, the data on another port (`nix run .#browser-hosted`), five visits
-and six claims:
+answers, the data on another port (`nix run .#browser-hosted`), six visits
+and seven claims:
 
 - *Nothing is fetched until it is approved.* A bare visit is shown the
   template sets anybody may use; before approval the page has asked the
@@ -32,9 +32,18 @@ and six claims:
 - *With no honest host, Run is not offered.* The altered host alone: the
   first screen says which file, which chunk and which host, and stops.
 
+- *The buyables are the vendors', and a visitor chooses among them.* A bare
+  visit has all six of upstream's vendors ticked, names the six sources, and
+  prices acetamide at 0.2 and 4-aminophenol at 1 a gram, which is what
+  askcos.mit.edu shows a guest. A fresh browser by a link that ticks one
+  vendor is offered that one, fetches no other's file, and answers from it
+  alone.
+
 Upstream's stack is not asked anything, and nothing is seeded: the catalogue
-is the page's six-row fixture. That a search *agrees* with upstream is other
-experiments' claim; this one is about where the bytes come from and when.
+is built from upstream's four seed files by the conversion that was checked
+against the collection (`docs/equivalence/pricer.md`), cut a vendor a file.
+That a search *agrees* with upstream is other experiments' claim; this one
+is about where the bytes come from and when.
 """
 
 from __future__ import annotations
@@ -206,6 +215,42 @@ def hosted_site(x: FlowExperiment, p: Params) -> dict[str, object]:
                 f"with both hosts stopped, {steps['one step']['precursors']} precursor(s) and a search of "
                 f"{steps['a search']['chemicals']} chemical(s) with reaxys, which is what a search starts from "
                 f"at {guest['init']['starting']['iterations']} iterations",
+            )
+        )
+
+    # -- the buyables are the vendors', and a visitor chooses among them ---------------------
+    what = "the buyables are the vendors', and a visitor chooses among them"
+    vendors = ["chembridge", "chemspace", "emolecules", "labnetwork", "mcule", "sigma_aldrich"]
+    all_six = _steps(first).get("the buyables", {})
+    one = said["one_vendor"]
+    only = _steps(one).get("the buyables", {})
+    priced = all_six.get("priced") or {}
+    acetamide, aminophenol = (priced.get("CC(N)=O") or {}).get("ppg"), (priced.get("Nc1ccc(O)cc1") or {}).get("ppg")
+    asked = one["init"]["before"]
+    others = [path for path in (one.get("data") or {}).get("files", {}) if path.startswith("catalogue/") and path != "catalogue/SA.parquet"]
+    if first["init"]["before"]["profile"].get("catalogues") != vendors:
+        claims.append(("refuted", what, f"a bare visit was offered {first['init']['before']['profile'].get('catalogues')}"))
+    elif all_six.get("sources") != ["CB", "CS", "EM", "LN", "MC", "SA"]:
+        claims.append(("refuted", what, f"with every vendor ticked the sources are {all_six.get('sources')}: {all_six}"))
+    elif (acetamide, aminophenol) != (0.2, 1):
+        claims.append(("refuted", what, f"acetamide {acetamide} and 4-aminophenol {aminophenol} a gram, where upstream shows 0.2 and 1"))
+    elif asked["state"] != "choosing" or asked["profile"].get("catalogues") != ["sigma_aldrich"]:
+        claims.append(("refuted", what, f"the first screen did not offer what the link asked: {asked['state']}, {asked['profile']}"))
+    elif one["init"]["failed"] or _answered(one):
+        claims.append(("refuted", what, f"with one vendor: {one['init']['failed'] or _answered(one)}"))
+    elif only.get("sources") != ["SA"] or any((price or {}).get("source") not in (None, "SA") for price in (only.get("priced") or {}).values()):
+        claims.append(("refuted", what, f"with Sigma-Aldrich alone ticked: {only}"))
+    elif others:
+        claims.append(("refuted", what, f"with Sigma-Aldrich alone ticked the page fetched {others}"))
+    else:
+        claims.append(
+            (
+                "confirmed",
+                what,
+                f"all six ticked: sources {', '.join(all_six['sources'])}, acetamide {acetamide} and 4-aminophenol {aminophenol} a gram, "
+                f"a search with {_steps(first)['a search']['routes']} route(s); by a link ticking Sigma-Aldrich alone: source SA only, "
+                f"acetamide {(only['priced'].get('CC(N)=O') or {}).get('ppg')} a gram, no other vendor's file fetched, "
+                f"a search with {_steps(one)['a search']['routes']} route(s)",
             )
         )
 

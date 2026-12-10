@@ -73,6 +73,8 @@ from typing import Any
 from ferment.lab.lens import Entry, Lens
 from pydantic import BaseModel
 
+from askcos_verify.buyables import KEY
+
 #: What upstream answers when it cannot answer: not purchasable, no
 #: properties. The same value for a miss, a malformed row, a refused
 #: connection and a raised exception, which is why an arm cannot report "the
@@ -81,7 +83,6 @@ MISSING: float = 0.0
 
 #: The collection the lookup reads, and the field it matches on.
 COLLECTION = "askcos.buyables"
-KEY = "smiles"
 
 
 def buyable(ppg: float | None) -> bool:

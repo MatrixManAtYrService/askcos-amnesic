@@ -38,14 +38,15 @@ const HEAVY = 2e9;
 // approved (`web/shell/init.mjs`). The rest are known and refused, with
 // their terms and cost, until they are allowed. Left out, every set that
 // is not heavy may be asked. `manifest` names a manifest that is not the
-// page's own, as `{ url, sha256 }`.
-export async function bootTab({ base, models = null, sources = [], build = {}, eager = false, enabled = null, manifest = null }) {
+// page's own, as `{ url, sha256 }`. `catalogues` names the buyables to read;
+// left out, every catalogue the manifest has.
+export async function bootTab({ base, models = null, sources = [], build = {}, eager = false, enabled = null, catalogues = null, manifest = null }) {
   const worker = new Worker(new URL("web/runtime/worker.mjs", base), { type: "module" });
   const failed = new Promise((_, reject) => {
     worker.addEventListener("error", (event) => reject(new Error(`the runtime worker failed: ${event.message}`)));
   });
   const remote = client(worker);
-  const info = await Promise.race([remote.call("boot", { base, models, sources, manifest }), failed]);
+  const info = await Promise.race([remote.call("boot", { base, models, sources, manifest, catalogues }), failed]);
   Object.assign(info, { versions: null, datasets: null });
 
   // What a session records itself as made against is known once the live

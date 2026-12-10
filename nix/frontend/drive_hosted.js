@@ -192,6 +192,18 @@
 
     // The amnesic view's link to this configuration: read back, it is the
     // profile that was approved.
+    // What can be bought, and from whom: the catalogues approved on the
+    // first screen, and nothing of the ones left unticked.
+    await step("the buyables", async () => {
+      const molecules = ["CC(N)=O", "Nc1ccc(O)cc1", "CCO"];
+      const priced = await tab.runtime.priced(molecules);
+      return {
+        approved: window.amnesicShell.init.profile().catalogues ?? null,
+        sources: await tab.runtime.sources(),
+        priced: Object.fromEntries(molecules.map((smiles, at) => [smiles, priced[at]])),
+      };
+    });
+
     await step("the link", async () => {
       window.amnesicShell.show("amnesic");
       const shown = await until("the link", () => document.querySelector("#amnesic-link")?.value, 20_000);

@@ -116,12 +116,15 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
 
   const sets = () =>
     Object.entries(manifest.datasets).filter(([, one]) => one.kind === "template_set").map(([name, one]) => ({ name, ...one }));
+  const catalogues = () =>
+    Object.entries(manifest.datasets).filter(([, one]) => one.kind === "catalogue").map(([name, one]) => ({ name, ...one }));
   const needed = () =>
-    Object.entries(manifest.datasets).filter(([, one]) => one.kind !== "template_set").map(([name, one]) => ({ name, ...one }));
+    Object.entries(manifest.datasets).filter(([, one]) => one.kind !== "template_set" && one.kind !== "catalogue").map(([name, one]) => ({ name, ...one }));
   const codeBytes = () => (files?.files ?? []).reduce((sum, one) => sum + one.size, 0);
   const total = () =>
     (files?.frontend ?? 0) + codeBytes() +
     needed().reduce((sum, one) => sum + (one.download ?? 0), 0) +
+    catalogues().filter((one) => profile.catalogues.includes(one.name)).reduce((sum, one) => sum + (one.download ?? 0), 0) +
     sets().filter((one) => profile.sets.includes(one.name)).reduce((sum, one) => sum + (one.download ?? 0), 0);
 
   async function readManifestFor(wanted) {
@@ -173,6 +176,27 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
         hosts,
       ]);
     });
+    // A catalogue of buyables, a vendor each where the manifest has them
+    // so. A search stops at what can be bought, so with none ticked it
+    // finds no route; that is allowed, and said.
+    const catalogueRows = catalogues().map((one) => {
+      const box = el("input", {
+        type: "checkbox", id: `amnesic-catalogue-${one.name}`, checked: profile.catalogues.includes(one.name), disabled: !choosing,
+        onchange: () => {
+          const next = box.checked ? [...profile.catalogues, one.name] : profile.catalogues.filter((name) => name !== one.name);
+          profile = against({ ...profile, catalogues: next }, manifest).profile;
+          render();
+        },
+      });
+      return line(one.name, [
+        box,
+        el("label", { for: `amnesic-catalogue-${one.name}` }, el("strong", {}, one.name),
+          el("div", { class: "amnesic-note" }, one.source ? `buyables, shown as ${one.source}` : "buyables")),
+        size(one.download), "",
+        el("span", {}, one.licence ?? "", one.derived_from?.name ? el("div", { class: "amnesic-note" }, `from ${one.derived_from.name}`) : ""),
+        hosts,
+      ]);
+    });
     const neededRows = needed().map((one) =>
       line(one.name, [
         el("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `${one.name}, always fetched` }),
@@ -212,7 +236,8 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
             el("button", { type: "button", class: "amnesic-go", id: "amnesic-approve", disabled: !profile.sets.length, onclick: () => approve() },
               `Approve and fetch ${size(total())}`),
             el("span", { class: "amnesic-note" }, profile.sets.length
-              ? "Approving accepts the terms of everything ticked. What is already in this browser is not fetched again."
+              ? "Approving accepts the terms of everything ticked. What is already in this browser is not fetched again." +
+                (catalogues().length && !profile.catalogues.length ? " With no buyables ticked nothing can be bought, so a search will find no route." : "")
               : "Tick at least one template set."))
         : state === "fetching"
           ? el("p", { class: "amnesic-note", role: "status" }, "Fetching. Each piece is checked against its hash before it is kept.")
@@ -233,14 +258,14 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
         "Nothing has been fetched yet. Below is what would be, where from, and on what terms."),
       asked
         ? el("p", {}, "The link you followed asks for what is ticked. Change it before approving if you like.")
-        : el("p", {}, "With no link saying otherwise, what is ticked is what anybody may use."),
+        : el("p", {}, "With no link saying otherwise, what is ticked is the template set anybody may use, and the buyables ASKCOS's own hosted instance answers from."),
       problem ? el("p", { class: "amnesic-warn" }, problem) : "",
       dropped.length ? el("p", { class: "amnesic-warn" }, `Asked for and not available here: ${dropped.join(", ")}.`) : "",
       asked?.manifest ? el("p", { class: "amnesic-note" }, `The data is described by ${asked.manifest.url}, which this link names by its hash.`) : "",
       el("h2", {}, "What is fetched"),
       el("table", {},
         el("tr", {}, ...["", "", "download", "memory, page and all", "terms", "from", ""].map((head) => el("th", {}, head))),
-        ...setRows, ...neededRows, ...codeRows),
+        ...setRows, ...catalogueRows, ...neededRows, ...codeRows),
       el("h2", {}, "What a search starts from"),
       el("p", {},
         el("label", { for: "amnesic-init-set" }, "template set "), startSet,

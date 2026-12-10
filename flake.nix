@@ -114,7 +114,7 @@
             layCatalogueOf = data.layCatalogue;
             mirrorData = data.mirror;
             resourceData = data.resource;
-            inherit (data) allSets;
+            inherit (data) allSets allCatalogues;
             serveScript = ./nix/browser/serve.mjs;
             inherit (browser) driver runsBrowser;
           };

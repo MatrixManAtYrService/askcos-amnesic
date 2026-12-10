@@ -55,7 +55,12 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from askcos_verify import pricer, seed
+from askcos_verify import seed
+
+#: The column a lookup matches against, exactly; the pricer's `KEY` is this
+#: one. It is defined here so that building the catalogue needs nothing the
+#: pricer's comparison does: the site's build makes the catalogue (`nix/data`).
+KEY = "smiles"
 
 #: The schema's columns, in order. `_id`, `file` and `arrival` are not what
 #: the pricer reads; they are what makes a difference against Mongo
@@ -260,9 +265,9 @@ def write(
     unknown = [name for name in columns if name not in COLUMNS]
     if unknown:
         raise BuildError(f"no such column(s): {', '.join(unknown)}; have {', '.join(COLUMNS)}")
-    if pricer.KEY not in columns:
+    if KEY not in columns:
         raise BuildError(
-            f"a catalogue without {pricer.KEY!r} cannot be looked up in: the pricer matches an "
+            f"a catalogue without {KEY!r} cannot be looked up in: the pricer matches an "
             f"exact "
             f"string against that column and nothing else identifies a row to a caller."
         )

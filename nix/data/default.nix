@@ -71,14 +71,73 @@ let
     };
   };
 
-  always = [ "fast_filter" "scscore" "buyables" ];
+  # -- the buyables, a vendor at a time --------------------------------------------
+  # The four files upstream seeds its collection from
+  # (askcos2_core's scripts/download_data.sh, and deploy.sh for the order,
+  # which decides whose row is kept). Upstream publishes no checksums; these
+  # are of the files as fetched on 2026-12-09, which convert to the 739,719
+  # rows its hosted instance reports.
+  seedFile = name: url: sha256: pkgs.fetchurl { name = "${name}.json.gz"; inherit url sha256; };
+  seed = [
+    { name = "mcule_buyables_fd2.json.gz"; file = seedFile "mcule-buyables"
+        "https://www.dropbox.com/scl/fi/1ikitf6n1lylyq3eroqxp/mcule_buyables_fd2_prop_new.json.gz?rlkey=2rjslc4n7gvvplsznx05vom4i&dl=1"
+        "15dslkgia4r9174hvzz8vv18q1iwyqn406wxg7qajiy2cjzg73sr"; }
+    { name = "chembridge_buyables.json.gz"; file = seedFile "chembridge-buyables"
+        "https://www.dropbox.com/scl/fi/v5jayotulkdueiebck39g/chembridge_buyables_prop_new.json.gz?rlkey=zj3ncebc29ohzmhenj8fmeeo2&dl=1"
+        "11rg8vkm6x3v60aw6b5lkihsr4plw2p8dazk5xfss7d52zd7mk94"; }
+    { name = "chemspace_buyables_2026Oct.json.gz"; file = seedFile "chemspace-buyables"
+        "https://www.dropbox.com/scl/fi/s1b4xmfeuycbryphea4jr/chemspace_buyables_2026Oct.json.gz?rlkey=gtt55g5nh35oc9s3z85lm7iju&st=mo7avd9f&dl=1"
+        "1ksdmi1g6fnjpc49glf80h60av9fhaawnv9zcvay7yspil50ll6a"; }
+    { name = "buyables.json.gz"; file = seedFile "buyables-2017"
+        "https://www.dropbox.com/scl/fi/jaqo5r8jji7n19ijrohj1/buyables_ori_prop_new2.json.gz?rlkey=lnbcj7t1ygrjgqi3g7a7vshz2&st=krp61fnf&dl=1"
+        "135idcmffcb1yhgjyw7wy0n2cmv56dya2bi3w7w3cdzm6cz4qrpz"; }
+  ];
+  # The conversion is the verification flow's own, so that the file a page
+  # reads is made by the code that was checked against the collection.
+  converter = pkgs.runCommand "amnesic-buyables-converter" { } ''
+    mkdir -p $out/askcos_verify
+    cp ${../../verify/askcos_verify/__init__.py} $out/askcos_verify/__init__.py
+    cp ${../../verify/askcos_verify/buyables.py} $out/askcos_verify/buyables.py
+    cp ${../../verify/askcos_verify/seed.py} $out/askcos_verify/seed.py
+    cp ${./catalogue.py} $out/catalogue.py
+  '';
+  byVendor = pkgs.runCommand "amnesic-buyables-by-vendor"
+    { nativeBuildInputs = [ (pkgs.python312.withPackages (ps: [ ps.pyarrow ])) ]; } ''
+    mkdir -p $out
+    PYTHONPATH=${converter} python ${converter}/catalogue.py $out \
+      ${lib.concatMapStringsSep " " (one: "${one.name}=${one.file}") seed}
+  '';
+  # A vendor's rows, under the code upstream gives them as `source`.
+  vendors = {
+    chembridge = { source = "CB"; from = "ChemBridge"; };
+    chemspace = { source = "CS"; from = "ChemSpace"; };
+    emolecules = { source = "EM"; from = "eMolecules"; };
+    labnetwork = { source = "LN"; from = "LabNetwork"; };
+    mcule = { source = "MC"; from = "Mcule"; };
+    sigma_aldrich = { source = "SA"; from = "Sigma-Aldrich"; };
+  };
+  vendorPart = name: vendor: part {
+    inherit name;
+    inherit (vendor) source;
+    kind = "catalogue";
+    licence = "${vendor.from}'s catalogue as ASKCOS publishes it; the vendor's terms are not published";
+    tier = "vendor";
+    derived_from = { name = "upstream's buyables seed, the rows whose source is ${vendor.source}"; };
+    files = { "catalogue/${vendor.source}.parquet" = "${byVendor}/${vendor.source}.parquet"; };
+  };
+  vendorParts = lib.mapAttrs vendorPart vendors;
+
+  always = [ "fast_filter" "scscore" ];
 
   # `of { sets, sources }`: a manifest over the named template sets and
   # everything a search needs beside them. `sources` are addresses, relative
   # ones against the manifest's own.
-  of = { sets, sources ? [ "data/" ] }: pkgs.runCommand "amnesic-data" { } ''
+  #
+  # `catalogues` names the buyables: the six-row fixture unless said, which a
+  # run lays its own over; `allCatalogues` for the vendors'.
+  of = { sets, catalogues ? [ "buyables" ], sources ? [ "data/" ] }: pkgs.runCommand "amnesic-data" { } ''
     ${node} ${tool}/manifest.mjs join $out ${pkgs.writeText "sources.json" (builtins.toJSON sources)} \
-      ${lib.concatMapStringsSep " " (name: "${parts.${name}}") (sets ++ always)}
+      ${lib.concatMapStringsSep " " (name: "${(parts // vendorParts).${name}}") (sets ++ always ++ catalogues)}
   '';
 
   # A data directory as a host serves it, from `of`'s output: the chunks,
@@ -111,6 +170,8 @@ in
 {
   inherit tool parts of lay check mirror resource;
   allSets = lib.attrNames sets;
+  allCatalogues = lib.attrNames vendors;
+  inherit byVendor;
 
   # A run's own catalogue, handed to a page as data it names: a manifest
   # with that file replaced, and its chunks, laid over the served ones.

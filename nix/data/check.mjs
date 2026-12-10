@@ -149,6 +149,23 @@ check("a set the manifest lacks is dropped and named", heldAgainst.dropped.join(
 check("a profile's files are the required ones and its sets'",
   filesOf(bare, world).map((one) => one.dataset).join() === "free,filter" && filesOf(round, world).length === 3);
 
+// -- catalogues: chosen like sets, and all of them unless a profile says ------------
+const sold = {
+  datasets: { ...world.datasets, acme: { kind: "catalogue", files: ["a/b"] }, zenith: { kind: "catalogue", files: ["a/b"] } },
+  files: world.files,
+};
+check("a bare visit has every catalogue", defaultProfile(sold).catalogues.join() === "acme,zenith");
+check("a profile naming no catalogues means all of them, and says so once held against a manifest",
+  round.catalogues === undefined && against(round, sold).profile.catalogues.join() === "acme,zenith");
+const one = fromFragment(toFragment({ ...guest, catalogues: ["zenith", "gone"] }));
+const heldOne = against(one, sold);
+check("a catalogue the manifest lacks is dropped and named", heldOne.dropped.join() === "gone" && heldOne.profile.catalogues.join() === "zenith");
+check("a profile's files leave out the catalogues it did not choose",
+  filesOf(heldOne.profile, sold).map((file) => file.dataset).join() === "free,nc,filter,zenith" &&
+  filesOf(against({ ...guest, catalogues: [] }, sold).profile, sold).every((file) => file.dataset !== "acme" && file.dataset !== "zenith"));
+check("catalogues that are not a list of names are refused",
+  /catalogues are not/.test((await raised(async () => readProfile(JSON.stringify({ ...JSON.parse(canonical(guest)), catalogues: "all" })))) ?? ""));
+
 if (failures.length) {
   console.error(`${failures.length} failed`);
   process.exit(1);
