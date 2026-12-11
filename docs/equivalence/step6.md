@@ -2,7 +2,7 @@
 
 **Headline: a browser saves what it was built from, and what was made in
 it, to a folder; another browser is built from that folder with no host
-asked for data. RUN**
+asked for data. Run 124, all eleven of the hosted site's claims confirmed.**
 
 Step 6 of the plan's order from 2026-12-07, the last of it. The other half
 of the step, a link copied from the amnesic view, was done with the first
@@ -53,7 +53,30 @@ it. A folder holds data and not code, as a link names data and not code.
 
 ## What was measured
 
-RESULTS
+Run 124 of `hosted_site`, on the fermenter, at `c097fe3`, 2026-12-10. One
+claim of the eleven is this step's; the other ten are steps 3 to 5 and are
+confirmed still.
+
+| | |
+|---|---|
+| saved | 16 chunks, 236 MB, of 10 datasets (the open template set, six vendors' buyables, BKMS's counts, the filter, the scorer); the configuration; a session of 2 searches and 11 expansions |
+| the folder | a manifest, a profile, a session and the 16 chunks, and no other file |
+| what was saved is what was fetched | the same count of chunks and the same bytes as the first visit took from the data's host |
+| the second browser | fresh, and the data's host stopped. Given the folder's files, its first screen offered the configuration that was saved |
+| where its data came from | 236 MB from the folder, each chunk checked; nothing refused; no other origin asked |
+| the same world | the same hash for each of the three datasets a question loaded: the template set, the buyables, the counts |
+| the session | there before anything was asked: 2 searches and 11 expansions |
+| the same answers | one step and a search, as the saving browser answered them |
+| and not only by replay | 8 precursors for a molecule the session did not hold, worked out from the folder's data |
+
+On a laptop (Brave, the same pass): saving 236 MB took 0.6 to 2.3 s.
+
+The build's own check (`amnesic-data-check`) holds the rules with no
+browser: a world saved and read back; saved again, nothing rewritten; a
+chunk the browser does not keep named and not saved; bytes that are no
+longer what they are named not saved; an altered chunk in a folder refused
+by name with no host asked; a folder that lacks a chunk says which dataset
+is not whole; a folder with no manifest is not one.
 
 ## What is not covered
 

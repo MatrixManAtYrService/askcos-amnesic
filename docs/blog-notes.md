@@ -952,6 +952,30 @@ the same order over 75 molecules, model scores within 1.7e-5, and 2,603 of
   BKMS's counts made every tab search differ from its node twin (run 116,
   0 of 12), because the site a run drives had none. Both hold them now.
 
+## 6h. A world in a folder (2026-12-10)
+
+`docs/equivalence/step6.md` has the results. What is worth a paragraph:
+
+- **It was nearly free, because of two earlier choices.** A store was
+  already "a directory with the layout a source serves", so writing a
+  folder is the origin store's code pointed at another directory. And
+  everything fetched already went through one hash check, so a folder is
+  one more *source*: a fetch that answers `folder://` from files. No second
+  path for trusting bytes.
+- **Loading does not need the API that saving needs.** A chunk is named by
+  its hash, so a plain folder input, which gives files with no structure
+  worth trusting, is enough. Firefox and Safari can be built from a folder
+  they could not have written.
+- **A replayed answer proves nothing about the data.** The first version
+  of the test compared answers and dataset hashes, and the second browser
+  had no hashes at all: every question was in the folder's session and was
+  replayed without a model loaded. The test now asks something the session
+  does not hold.
+- **"Network error" was a full disk.** The laptop had 2.6 GB free, from
+  the test's own leftover work directories, and the browser refused
+  `Cache.put` with a message about the network. Worth a line for anyone
+  whose first screen fails that way.
+
 ## 7. Open, as of this date
 
 - Thirty seconds of search on a slow machine: how many iterations, and
