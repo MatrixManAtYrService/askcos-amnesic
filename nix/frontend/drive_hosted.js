@@ -171,12 +171,55 @@
       }
     });
 
+    // A search with no count of iterations, as a guest's at MIT: it runs for
+    // its `expansion_time`, is kept as the count it reached, and asked again
+    // is that search and not another run of the clock.
+    await step("by the clock", async () => {
+      const request = {
+        method: "POST",
+        url: "/api/tree-search/mcts/call-sync",
+        body: {
+          smiles: "CC(C)Cc1ccc(cc1)C(C)C(=O)O",
+          expand_one_options: expandOptions,
+          build_tree_options: {
+            max_depth: 5, max_branching: 25, max_trees: 500, return_first: false, custom_buyables: [],
+            expansion_time: 4, buyable_logic: "and", exploration_weight: 1.0,
+          },
+          enumerate_paths_options: {
+            sorting_metric: "plausibility", validate_paths: true, score_trees: false, cluster_trees: false,
+            path_format: "json", json_format: "nodelink", max_paths: 200,
+          },
+        },
+      };
+      const once = await tab.dispatch(request);
+      if (once.status !== 200) return { status: once.status, detail: once.body?.detail ?? null };
+      const rows = tab.store.keys("searches").map((key) => tab.store.get("searches", key)).filter((row) => row.clock);
+      const started = performance.now();
+      const again = await tab.dispatch(request);
+      return {
+        status: once.status,
+        iterations: once.body?.result?.stats?.total_iterations ?? null,
+        clock: rows[0]?.clock ?? null,
+        kept_as: rows[0]?.request?.options?.max_iterations ?? null,
+        rows: rows.length,
+        again_ms: Math.round(performance.now() - started),
+        again_same: JSON.stringify(again.body?.result?.stats ?? 0) === JSON.stringify(once.body?.result?.stats ?? 1),
+        rows_after: tab.store.keys("searches").map((key) => tab.store.get("searches", key)).filter((row) => row.clock).length,
+      };
+    });
+
     // The frontend itself, under the path: its router's place, its service
     // worker, and a structure drawn through that worker by URL.
     await step("the frontend", async () => {
       await until("the frontend", () => frame.contentWindow.document.querySelector("#app")?.__vue_app__, 180_000);
       const inside = frame.contentWindow;
       const registration = await inside.navigator.serviceWorker?.getRegistration();
+      // Paracetamol has eleven bonds; drawn as upstream draws it, with the
+      // amide condensed to NHAc, eight.
+      const abbreviated = await inside.fetch(`/api/draw/?smiles=${encodeURIComponent("CC(=O)Nc1ccc(O)cc1")}`).then(
+        async (response) => new Set(((await response.text()).match(/class='bond-\d+/g) ?? []).map((bond) => bond.split("-")[1])).size,
+        () => null
+      );
       const drawn = await inside.fetch("/api/draw/?smiles=CCO").then(
         async (response) => ({ status: response.status, type: response.headers.get("content-type"), bytes: (await response.text()).length }),
         (error) => ({ threw: String(error?.message ?? error) })
@@ -187,6 +230,7 @@
         worker_scope: registration ? new URL(registration.scope).pathname : null,
         controlled: Boolean(inside.navigator.serviceWorker?.controller),
         drawn,
+        abbreviated,
       };
     });
 
@@ -201,6 +245,29 @@
         approved: window.amnesicShell.init.profile().catalogues ?? null,
         sources: await tab.runtime.sources(),
         priced: Object.fromEntries(molecules.map((smiles, at) => [smiles, priced[at]])),
+      };
+    });
+
+    // How often a chemical is seen in a corpus's reactions: from the
+    // precedent counts approved on the first screen, by the route the
+    // frontend asks, and on the chemicals of a search.
+    await step("the precedents", async () => {
+      const ask = async (template_sets) =>
+        (await tab.dispatch({
+          method: "POST", url: "/api/historian/lookup-smiles-list/",
+          body: { smiles_list: ["Nc1ccc(O)cc1", "OCC"], ...(template_sets ? { template_sets } : {}) },
+        })).body;
+      const searched = tab.store.keys("searches").map((key) => tab.store.get("searches", key))[0];
+      const told = Object.values(searched?.request?.recording?.historian ?? {});
+      return {
+        approved: window.amnesicShell.init.profile().precedents ?? null,
+        every: await ask(null),
+        reaxys: await ask(["reaxys"]),
+        bkms: await ask(["bkms"]),
+        // The name the frontend sends for the BKMS set, which is not the
+        // name upstream's rows carry.
+        bkms_metabolic: await ask(["bkms_metabolic"]),
+        search: { chemicals: told.length, counted: told.filter((one) => one.as_reactant || one.as_product).length },
       };
     });
 

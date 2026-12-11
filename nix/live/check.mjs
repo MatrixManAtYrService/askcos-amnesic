@@ -94,12 +94,12 @@ let said = "";
 try {
   await runtime.expand("CCO", {
     ...options,
-    backends: [{ ...options.backends[0], retro_model_name: "reaxys" }],
+    backends: [{ ...options.backends[0], retro_model_name: "no_such_set" }],
   });
 } catch (error) {
   said = String(error.message);
 }
-check("a template set that is not loaded is named", said.includes("reaxys") && said.includes(model), said);
+check("a template set that is not loaded is named", said.includes("no_such_set") && said.includes(model), said);
 
 // -- a search, one level up -------------------------------------------------------
 // Three iterations of each planner. The answer's text is not compared: the

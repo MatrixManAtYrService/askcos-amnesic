@@ -447,14 +447,24 @@ export function frontendRoutes({
     },
 
     // `utils/historian.py` `lookup_smiles_list`: how often a molecule appears
-    // in the reactions the templates came from. That data is not in this
-    // build, and a search here is told the same zeroes (`search.mjs`).
+    // in the reactions the templates came from, in the corpora named or in
+    // all. Answered from the precedent counts this runtime holds; zero for
+    // every molecule where it holds none, and for a corpus it does not have.
     {
       method: "POST",
       path: "/api/historian/lookup-smiles-list",
-      handle: ({ body }) => {
+      handle: async ({ body }) => {
         if (!Array.isArray(body?.smiles_list)) throw new Refused(422, "smiles_list: a list is required");
-        return Object.fromEntries(body.smiles_list.map((smiles) => [smiles, { as_reactant: 0, as_product: 0 }]));
+        const isomeric = body.isomeric_smiles ?? true;
+        const asked = [];
+        for (const smiles of body.smiles_list) {
+          // `self.canonicalize(...) or smiles`
+          asked.push((body.canonicalize ?? true) ? (await runtime.chemistry("canonicalize", smiles, isomeric)) || smiles : smiles);
+        }
+        const counts = runtime.precedents
+          ? await runtime.precedents(asked, body.template_sets ?? null)
+          : asked.map(() => ({ as_reactant: 0, as_product: 0 }));
+        return Object.fromEntries(body.smiles_list.map((smiles, i) => [smiles, counts[i]]));
       },
     },
 

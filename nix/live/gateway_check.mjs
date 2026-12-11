@@ -121,16 +121,17 @@ const channel = new MessageChannel();
 let searches = 0;
 let expansions = 0;
 serve(channel.port1, {
-  async search(planner, target, options, expandOptions) {
+  async search(planner, target, options, expandOptions, seconds = null) {
     searches += 1;
-    const { text, request, expansions, expansionTexts, rounds, replayMs } = await runtime.search(
-      planner, target, options, expandOptions
+    const { text, request, expansions, expansionTexts, rounds, replayMs, clock = null } = await runtime.search(
+      planner, target, options, expandOptions, seconds
     );
-    return { text, request, expansions, expansionTexts, rounds, replayMs };
+    return { text, request, expansions, expansionTexts, rounds, replayMs, clock };
   },
   replay: (planner, requestText) => runtime.planners[planner].replay(requestText),
   chemistry: (op, ...args) => runtime.gateway.chemistry(op, ...args),
   sources: () => runtime.gateway.sources(),
+  precedents: (...args) => runtime.gateway.precedents(...args),
   scscores: (list) => runtime.gateway.scscores(list),
   priced: (list) => runtime.gateway.priced(list),
   async expand(smiles, options) {
@@ -153,6 +154,7 @@ const gateway = makeGateway({
     priced: (...args) => remote.call("priced", ...args),
     chemistry: (...args) => remote.call("chemistry", ...args),
     sources: () => remote.call("sources"),
+    precedents: (...args) => remote.call("precedents", ...args),
   },
   store,
   jobs,
@@ -241,14 +243,31 @@ check(
   starred.body.message
 );
 
+// By the clock: a search with no count runs until its `expansion_time` is
+// spent, and is kept as the count it reached, so it replays.
 const clocked = body(3);
 delete clocked.build_tree_options.max_iterations;
-const unbounded = await gateway.dispatch({ method: "POST", url: "/api/tree-search/mcts/call-async", body: clocked });
+clocked.build_tree_options.expansion_time = 0.05;
+const timed = await gateway.dispatch({ method: "POST", url: "/api/tree-search/mcts/call-sync", body: clocked });
+const timedRow = store.keys("searches").map((key) => store.get("searches", key)).find((row) => row.clock);
 check(
-  "a search bounded only by the clock is refused at the door",
-  unbounded.status === 422 && unbounded.body.detail.includes("max_iterations"),
-  unbounded.body.detail
+  "a search bounded only by the clock runs, and is kept as the count it reached",
+  timed.status === 200 && timed.body.status_code === 200 && timedRow?.clock.seconds === 0.05 &&
+    timedRow.clock.iterations >= 1 && timedRow.request.options.max_iterations >= timedRow.clock.iterations &&
+    timed.body.result.stats.total_iterations === timedRow.clock.iterations,
+  JSON.stringify(timedRow?.clock ?? timed.body)
 );
+const timedAgain = await gateway.dispatch({ method: "POST", url: "/api/tree-search/mcts/call-sync", body: clocked });
+check(
+  "asked again, it is that search replayed and not another run of the clock",
+  canonical(timedAgain.body.result?.uds?.graph) === canonical(timed.body.result?.uds?.graph) &&
+    store.keys("searches").map((key) => store.get("searches", key)).filter((row) => row.clock).length === 1
+);
+const never = body(3);
+delete never.build_tree_options.max_iterations;
+never.build_tree_options.expansion_time = 0;
+const unbounded = await gateway.dispatch({ method: "POST", url: "/api/tree-search/mcts/call-sync", body: never });
+check("a clock of nothing is refused by name", unbounded.status === 422 && unbounded.body.detail.includes("expansion_time"), unbounded.body.detail);
 const odd = body(3);
 odd.build_tree_options.max_ppg_logic = "and";
 const refused = await gateway.dispatch({ method: "POST", url: "/api/tree-search/mcts/call-async", body: odd });
@@ -415,10 +434,21 @@ check("an unported path says so", elsewhere.status === 501 && gateway.missing.le
   );
   const sourced = await post("/api/buyables/lookup", { smiles: ["CCO"], source: ["SA"] });
   check("a buyables lookup narrowed to a source is refused by name", sourced.status === 422, sourced.body.detail);
-  const history = await post("/api/historian/lookup-smiles-list/", { smiles_list: ["CCO"], template_sets: [model] });
+  // BKMS's counts are here. Upstream's rows name that corpus `bkms`, and
+  // the frontend asks by the template set's name, `bkms_metabolic`, which
+  // no row carries: asked so, upstream's historian counts nothing, and so
+  // does this.
+  const counted = async (extra) => (await post("/api/historian/lookup-smiles-list/", { smiles_list: ["OCC", "C(("], ...extra })).body;
+  const [every, named, asFrontend] = [await counted({}), await counted({ template_sets: ["bkms"] }), await counted({ template_sets: [model] })];
   check(
-    "the historian, which has no data here, counts nothing",
-    history.status === 200 && history.body.CCO.as_reactant === 0 && history.body.CCO.as_product === 0
+    "the historian counts a chemical in every corpus held, by its canonical name, and zero for what it cannot read",
+    every.OCC?.as_reactant === 7 && every.OCC?.as_product === 3 && every["C(("]?.as_reactant === 0,
+    JSON.stringify(every)
+  );
+  check(
+    "asked for a corpus it counts in that one, and by a name no row carries it counts nothing",
+    named.OCC?.as_reactant === 7 && asFrontend.OCC?.as_reactant === 0 && asFrontend.OCC?.as_product === 0,
+    JSON.stringify({ named, asFrontend })
   );
 
   const valid = await post("/api/rdkit/validate/", { smiles: "CCO" });

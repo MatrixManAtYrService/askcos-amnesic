@@ -59,8 +59,9 @@ async function openData(base, sources, named) {
 }
 
 // `catalogues` names the buyables' datasets to read, or is null for every
-// one the manifest has.
-function browserIo(base, data, catalogues = null) {
+// one the manifest has. `precedents` names the precedent counts to read, or
+// is null for the ones anybody may use.
+function browserIo(base, data, catalogues = null, precedents = null) {
   const where = {
     chem: "chem/",
     plannerChem: "planner-chem/",
@@ -140,9 +141,26 @@ function browserIo(base, data, catalogues = null) {
         kept.set(one, at);
         at += one.length;
       }
+      // The precedent counts the visitor chose, a file a corpus, beside the
+      // catalogue in the same engine. Each is known by the hash the manifest
+      // names it by: that is what was checked as it was fetched.
+      const corpora = [];
+      const counted = Object.entries(data.manifest.datasets)
+        .filter(([name, one]) => one.kind === "precedents" && (precedents ? precedents.includes(name) : one.tier === "open"))
+        .sort(([a], [b]) => (a < b ? -1 : 1));
+      for (const [, one] of counted) {
+        for (const path of one.files) {
+          const name = path.replaceAll("/", "-");
+          await db.registerFileBuffer(name, await data.bytes(path));
+          corpora.push({ named: one.named, file: name, sha256: data.manifest.files[path].sha256 });
+        }
+      }
+      const plain = async (sql) => [...(await conn.query(sql))].map((row) => row.toJSON());
       return {
         query,
+        plain,
         files,
+        precedents: corpora,
         bytes: kept,
         close() {
           conn.close();
@@ -194,9 +212,9 @@ function probe({ wasm, buffer }) {
 
 serve(self, {
   probe,
-  async boot({ base, models = null, sources = [], manifest = null, catalogues = null }) {
+  async boot({ base, models = null, sources = [], manifest = null, catalogues = null, precedents = null }) {
     data = await openData(base, sources, manifest);
-    const io = browserIo(base, data, catalogues);
+    const io = browserIo(base, data, catalogues, precedents);
     const listed = Object.entries(data.manifest.datasets)
       .filter(([, one]) => one.kind === "template_set")
       .map(([name, one]) => ({ name, download: one.download, memory: one.memory, licence: one.licence, tier: one.tier }));
@@ -219,11 +237,11 @@ serve(self, {
     for (const path of paths) told[path] = await data.keep(path);
     return told;
   },
-  async search(planner, target, options, expandOptions) {
-    const { text, request, expansions, expansionTexts, rounds, replayMs } = await (await need().live()).search(
-      planner, target, options, expandOptions
+  async search(planner, target, options, expandOptions, seconds = null) {
+    const { text, request, expansions, expansionTexts, rounds, replayMs, clock = null } = await (await need().live()).search(
+      planner, target, options, expandOptions, seconds
     );
-    return { text, request, expansions, expansionTexts, rounds, replayMs, datasets: await datasets() };
+    return { text, request, expansions, expansionTexts, rounds, replayMs, clock, datasets: await datasets() };
   },
   async replay(planner, requestText) {
     const found = (await need().replay()).planners[planner];
@@ -240,4 +258,5 @@ serve(self, {
   priced: async (list) => (await need().catalogue()).priced(list),
   chemistry: (op, ...args) => need().chemistry(op, ...args),
   sources: async () => (await need().catalogue()).sources(),
+  precedents: async (list, named = null) => (await need().catalogue()).counted(list, named),
 });

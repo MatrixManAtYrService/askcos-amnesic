@@ -25,8 +25,8 @@ fetch(new URL("amnesic-modules.json", site))
 const capabilities = () => [
   { name: "prices (the buyables catalogue)", state: "here", why: "" },
   { name: "saved results", state: "here", why: "in the session, not on a server" },
-  { name: "structure drawings", state: "partly", why: "RDKit's drawer; no abbreviations, highlighting, annotations or PNG" },
-  { name: "reaction precedents (historian)", state: "not here", why: "answers zero; the counts are not shipped" },
+  { name: "structure drawings", state: "partly", why: "a molecule is abbreviated as upstream abbreviates it; no highlighting, annotations, alignment or PNG" },
+  { name: "reaction precedents (historian)", state: "here", why: "counts from the corpora chosen on the first screen; zero for a corpus not chosen" },
   ...[...modules].sort((a, b) => (a.state === b.state ? 0 : a.state === "here" ? -1 : 1)),
 ];
 
@@ -43,14 +43,14 @@ const planner = ({ el, runtime, say, reloadApp }) => {
     ...runtime.info.models.map((name) =>
       el("option", { value: name, ...(name === now.model ? { selected: "" } : {}) }, name)));
   const iterations = el("input", {
-    id: "amnesic-start-iterations", type: "number", min: "1", max: "10000", value: String(now.iterations ?? defaults.ITERATIONS),
+    id: "amnesic-start-iterations", type: "number", min: "1", max: "10000", placeholder: "30 s", value: now.iterations === null ? "" : String(now.iterations),
   });
   const held = runtime.info.models.includes(now.model);
   return [
     el("section", {},
       el("h2", {}, "Planner settings"),
       el("p", { class: "amnesic-note" },
-        "What a search starts from. The frontend keeps these in this browser, not in a session file. " +
+        "What a search starts from. With no iterations given it runs for thirty seconds. The frontend keeps these in this browser, not in a session file. " +
         "Applying replaces everything saved by its Strategy Settings panel with this build's defaults for the two chosen here."),
       held ? "" : el("p", { class: "amnesic-warn" },
         `The saved settings name ${now.model ?? "no template set"}, which this build does not hold: a search would be refused.`),
@@ -60,11 +60,11 @@ const planner = ({ el, runtime, say, reloadApp }) => {
         el("button", {
           type: "button",
           onclick: () => {
-            const count = Number(iterations.value);
-            if (!Number.isInteger(count) || count < 1) return say("iterations has to be a whole number, 1 or more", true);
+            const count = iterations.value.trim() === "" ? null : Number(iterations.value);
+            if (count !== null && (!Number.isInteger(count) || count < 1)) return say("iterations has to be a whole number, 1 or more, or empty for thirty seconds", true);
             defaults.start(localStorage, { model: set.value, iterations: count });
             reloadApp();
-            say(`searches start from ${set.value} at ${count} iterations`);
+            say(`searches start from ${set.value} ${count === null ? "for thirty seconds" : `at ${count} iterations`}`);
           },
         }, "Apply"))),
   ];
@@ -83,7 +83,7 @@ const world = ({ el, runtime, say }) => {
   const current = {
     ...approved,
     sets,
-    start: { set: sets.includes(now.model) ? now.model : sets[0] ?? null, iterations: now.iterations ?? approved.start.iterations },
+    start: { set: sets.includes(now.model) ? now.model : sets[0] ?? null, iterations: now.model ? now.iterations : approved.start.iterations },
   };
   const address = init.link(current);
   const shown = el("input", { id: "amnesic-link", type: "text", readonly: "", value: address, size: "60", "aria-label": "a link to this configuration" });
@@ -130,7 +130,7 @@ const init = startInit({
   base,
   files: window.amnesicFiles ?? null,
   defaults: window.amnesicDefaults ?? null,
-  boot: (profile) => bootTab({ base, enabled: profile.sets, catalogues: profile.catalogues ?? null, manifest: profile.manifest ?? null }),
+  boot: (profile) => bootTab({ base, enabled: profile.sets, catalogues: profile.catalogues ?? null, precedents: profile.precedents ?? null, manifest: profile.manifest ?? null }),
   onRun: () => {
     shell?.show("askcos");
     shell?.point("amnesic", "← what was fetched, a link to it, and your session");

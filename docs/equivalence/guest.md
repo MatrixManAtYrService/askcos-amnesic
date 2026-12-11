@@ -49,24 +49,27 @@ Kinds: **default** (a setting the build starts from), **data** (a file not
 shipped or not loaded), **module** (not ported), **shell** (this project's
 own surroundings), **chosen** (a difference meant to stay).
 
-| | A guest at MIT | This build | Kind |
-|---|---|---|---|
-| 1 | the planner starts on `reaxys` | starts on `bkms_metabolic` (`web/frontend/defaults.js`); `reaxys` answers since today but is not the default | default |
-| 2 | a search is bounded by `expansion_time: 30` and `max_iterations` is null | `max_iterations: 30` | default |
-| 3 | `return_reacting_atoms: true` on every one-step expansion | `false`; asked with `true`, the build answers 422 "not in this build" | module (`atom_map_rxnmapper`) |
+The fifth column says where each stands now. What closed them is in
+[step5.md](step5.md) and [first_screen.md](first_screen.md).
+
+| | A guest at MIT | This build, 2026-12-07 | Kind | Since |
+|---|---|---|---|---|
+| 1 | the planner starts on `reaxys` | starts on `bkms_metabolic` (`web/frontend/defaults.js`); `reaxys` answers since today but is not the default | default | **Stands, chosen.** A bare visit is offered the sets anybody may use; `reaxys` is CC BY-NC and is a link or a tick away (step 4) |
+| 2 | a search is bounded by `expansion_time: 30` and `max_iterations` is null | `max_iterations: 30` | default | **Closed 2026-12-10**: the same two values. A search with no count runs by the clock and is kept as the count it reached |
+| 3 | `return_reacting_atoms: true` on every one-step expansion | `false`; asked with `true`, the build answers 422 "not in this build" | module (`atom_map_rxnmapper`) | **Stands, named.** Decided 2026-12-10 not to port the mapper before the demonstration: see step5.md |
 | 4 | prices: acetamide $0.2/g, 4-aminophenol $1/g | every price 0 and `/api/buyables/lookup` empty: with no catalogue argument the site serves its six-row fixture | data, and the cheapest to close | **Closed 2026-12-09** on the hosted site: the vendors' catalogues are its buyables ([first_screen.md](first_screen.md)), and both prices are MIT's. A site run on a laptop with no catalogue argument still has the fixture |
-| 5 | so `precursor_score` is -0.0143 for the first precursor, and the order starts 4-methoxyacetanilide, acetamide + aminophenol | -730 for the same precursor, and the first two are the other way round | follows from 4 | Expected to follow from 4; the score and the order have not been looked at again beside MIT |
-| 6 | "9262 precedents as reactant, 2078 as product" on 4-aminophenol | 0 and 0 for everything | data (the historian) |
-| 7 | six template sets: also `pistachio_ringbreaker`, `reaxys_biocatalysis`, `uspto_higher_level` | three | data |
-| 8 | five of the six sets carry attributes `ring_delta`, `chiral_delta` | no set carries any | data; not looked into |
+| 5 | so `precursor_score` is -0.0143 for the first precursor, and the order starts 4-methoxyacetanilide, acetamide + aminophenol | -730 for the same precursor, and the first two are the other way round | follows from 4 | **Closed 2026-12-10**: -0.0143 for the same precursor, and the first two in MIT's order |
+| 6 | "9262 precedents as reactant, 2078 as product" on 4-aminophenol | 0 and 0 for everything | data (the historian) | **Closed 2026-12-10** for a visitor who ticks Reaxys's counts: 9262 and 2078. Unticked, 0 |
+| 7 | six template sets: also `pistachio_ringbreaker`, `reaxys_biocatalysis`, `uspto_higher_level` | three | data | Stands; said on the first screen |
+| 8 | five of the six sets carry attributes `ring_delta`, `chiral_delta` | no set carries any | data; not looked into | Stands; not looked into |
 | 9 | buyables sources CB, CS, EM, LN, MC, SA | CB, CS, LN, MC, SA, none | data; not looked into | **Closed 2026-12-09**: the six, on the hosted site. "none" was the fixture's; the real catalogue has no row without a source |
-| 10 | 35 modules ready | 6 | module |
-| 11 | Server Status shows workers, collections and models | its two requests, `status/celery/get` and `status/database/get`, are answered 501 | module |
-| 12 | the frontend's configuration has ten keys, turning on the name resolver and image-to-SMILES (an image button in the search bar) | an empty list, and no such button | default |
-| 13 | structures drawn with abbreviations (NHAc, OMe) | atoms drawn out | module (drawing); seen on different molecules, not the same one |
-| 14 | the address is `/network?tab=IPP` | the same address moves to `/amnesic/#/network?tab=IPP` under a bar; `/` opened with no bar at all, where the README says it goes to `/amnesic/` (a browser that had visited earlier builds, so possibly an old service worker; not run down) | shell |
-| 15 | "Logged in as guest_" and an id | "guest" | chosen |
-| 16 | the page asks Google for fonts and for its tag manager | asks no other host | chosen |
+| 10 | 35 modules ready | 6 | module | Stands; the amnesic view lists them |
+| 11 | Server Status shows workers, collections and models | its two requests, `status/celery/get` and `status/database/get`, are answered 501 | module | Stands |
+| 12 | the frontend's configuration has ten keys, turning on the name resolver and image-to-SMILES (an image button in the search bar) | an empty list, and no such button | default | Stands: both need a module not ported |
+| 13 | structures drawn with abbreviations (NHAc, OMe) | atoms drawn out | module (drawing); seen on different molecules, not the same one | **Closed 2026-12-10** for a molecule: the same groups condensed as RDKit in Python condenses them. Highlighting, alignment and the rest of upstream's drawer stand |
+| 14 | the address is `/network?tab=IPP` | the same address moves to `/amnesic/#/network?tab=IPP` under a bar; `/` opened with no bar at all, where the README says it goes to `/amnesic/` (a browser that had visited earlier builds, so possibly an old service worker; not run down) | shell | **Not reproduced 2026-12-10**: a fresh browser opening the live site at its root reached the shell and ran. The bar is the shell's, and stays |
+| 15 | "Logged in as guest_" and an id | "guest" | chosen | Stands, chosen |
+| 16 | the page asks Google for fonts and for its tag manager | asks no other host | chosen | Stands, chosen |
 
 Also different and not understood: the footers' commits (`6748dc48` there,
 upstream `c768e56` here). They may name different repositories.

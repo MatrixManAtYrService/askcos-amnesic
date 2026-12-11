@@ -95,7 +95,7 @@ export function assembleLazily(io, { models = ["bkms_metabolic"] } = {}) {
 
   const catalogue = once("catalogue", async () => {
     const { modules } = await replay();
-    const { CATALOGUE, casesFor, openParquet, tableOf } = await io.module("pricer", "catalogue.mjs");
+    const { CATALOGUE, casesFor, countsFor, openParquet, tableOf } = await io.module("pricer", "catalogue.mjs");
     const opened = await timed("duckdb", () => io.openCatalogue({ CATALOGUE, openParquet }));
     // One file under CATALOGUE, unless the page registered a file a vendor.
     const files = opened.files ?? [CATALOGUE];
@@ -104,10 +104,25 @@ export function assembleLazily(io, { models = ["bkms_metabolic"] } = {}) {
       const cases = await casesFor(opened.query, molecules, null, files);
       return JSON.parse(modules.pricer.priced(JSON.stringify({ cases }))).answers;
     };
+    // The precedent counts registered beside the catalogue: a page's, where
+    // its visitor chose some. Nothing else registers any.
+    const corpora = opened.precedents ?? [];
     return {
       prices,
       bytes: opened.bytes,
       close: () => opened.close(),
+      // What the counts are of, for a session to say what it was made
+      // against: the files, by the hashes they were fetched under.
+      corpora: corpora.map(({ named, sha256 }) => ({ named, sha256 })),
+      // `MongoHistorian.lookup_smiles` for each of `list`, as written: how
+      // often it is a reactant and a product in the corpora `named`, or in
+      // all that are here. Upstream names a corpus `reaxys:something` for a
+      // subset of it, and reads the part before the colon.
+      async counted(list, named = null) {
+        const wanted = named && named.length ? new Set(named.map((one) => String(one).split(":")[0])) : null;
+        const files = corpora.filter((one) => !wanted || wanted.has(one.named)).map((one) => one.file);
+        return countsFor(opened.plain, list, files);
+      },
       // `Pricer.list_sources`: every source named, and "none" if a row has none.
       async sources() {
         if (!files.length) return [];
@@ -157,7 +172,12 @@ export function assembleLazily(io, { models = ["bkms_metabolic"] } = {}) {
     // this runtime actually holds, so it is about what answered and not
     // about what a build meant to ship. A template set is added when it
     // loads, which is before it answers anything.
-    const datasets = { buyables: { sha256: await sha256(held.bytes), schema: 1 } };
+    const datasets = {
+      buyables: { sha256: await sha256(held.bytes), schema: 1 },
+      // Always said, with none as with some, so that a session made with
+      // other counts is stale here and not unreadable.
+      precedents: { sha256: await sha256(new TextEncoder().encode(JSON.stringify(held.corpora))), schema: 1 },
+    };
 
     // -- the template models --------------------------------------------------
     const ort = await io.module("ort", "ort.wasm.min.mjs");
@@ -213,18 +233,24 @@ export function assembleLazily(io, { models = ["bkms_metabolic"] } = {}) {
       scorer,
       scorerMeta,
       prices: held.prices,
+      precedents: held.counted,
     });
 
     return {
       services,
       expand: (smiles, options) => expandLive(modules.expand_one, services, smiles, options),
-      search: (planner, target, options, expandOptions) => {
+      async search(planner, target, options, expandOptions, seconds = null) {
         if (!planners[planner]) throw new Error(`no planner called ${planner}`);
+        // A search by the clock is not charged for loading what it asks.
+        if (seconds !== null) {
+          for (const backend of expandOptions.backends ?? []) await templateSets[backend.retro_model_name]?.();
+        }
         return searchLive(
           { planner: planners[planner], expandOne: modules.expand_one, services },
           target,
           options,
-          expandOptions
+          expandOptions,
+          seconds
         );
       },
       planners,
@@ -239,6 +265,7 @@ export function assembleLazily(io, { models = ["bkms_metabolic"] } = {}) {
         scscores,
         priced: held.priced,
         sources: held.sources,
+        precedents: held.counted,
       },
       versions: {
         rdkit: chem.rdkitVersion(),

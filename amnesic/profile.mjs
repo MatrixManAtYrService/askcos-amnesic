@@ -4,7 +4,11 @@
 //     "format": "amnesic-profile", "version": 1,
 //     "sets": ["reaxys"],                         template sets enabled
 //     "catalogues": ["mcule", "chemspace"],       buyables enabled; left out, all there are
-//     "start": { "set": "reaxys", "iterations": 30 },   what a search starts from
+//     "precedents": ["precedents_reaxys"],        precedent counts enabled; left out, the
+//                                                 ones anybody may use
+//     "start": { "set": "reaxys", "iterations": 30 },   what a search starts from;
+//                                                 iterations null: by the clock, thirty
+//                                                 seconds, as a guest's at MIT; left out, 30
 //     "manifest": { "url": "https://…/manifest.json", "sha256": "…" }   optional
 //   }
 //
@@ -29,9 +33,10 @@ export function canonical(profile) {
     format: FORMAT,
     version: VERSION,
     sets: unique(profile.sets ?? []).sort(),
-    start: { set: profile.start?.set ?? null, iterations: profile.start?.iterations ?? ITERATIONS },
+    start: { set: profile.start?.set ?? null, iterations: profile.start?.iterations === undefined ? ITERATIONS : profile.start.iterations },
   };
   if (profile.catalogues) out.catalogues = unique(profile.catalogues).sort();
+  if (profile.precedents) out.precedents = unique(profile.precedents).sort();
   if (profile.manifest) out.manifest = { url: profile.manifest.url, sha256: profile.manifest.sha256 };
   return JSON.stringify(out);
 }
@@ -46,7 +51,7 @@ export function readProfile(text) {
   }
   if (read?.format !== FORMAT) throw new Error(`not a profile: its format is ${JSON.stringify(read?.format)}`);
   if (read.version !== VERSION) throw new Error(`a profile of version ${read.version}; this reads ${VERSION}`);
-  const known = { format: 1, version: 1, sets: 1, catalogues: 1, start: 1, manifest: 1 };
+  const known = { format: 1, version: 1, sets: 1, catalogues: 1, precedents: 1, start: 1, manifest: 1 };
   for (const key of Object.keys(read)) {
     if (!known[key]) throw new Error(`the profile has ${JSON.stringify(key)}, which a profile cannot say`);
   }
@@ -56,14 +61,17 @@ export function readProfile(text) {
   if (read.catalogues !== undefined && (!Array.isArray(read.catalogues) || read.catalogues.some((one) => typeof one !== "string"))) {
     throw new Error("the profile's catalogues are not a list of names");
   }
+  if (read.precedents !== undefined && (!Array.isArray(read.precedents) || read.precedents.some((one) => typeof one !== "string"))) {
+    throw new Error("the profile's precedents are not a list of names");
+  }
   const start = read.start ?? {};
   for (const key of Object.keys(start)) {
     if (key !== "set" && key !== "iterations") throw new Error(`the profile's start has ${JSON.stringify(key)}, which it cannot say`);
   }
   if (start.set !== undefined && start.set !== null && typeof start.set !== "string") throw new Error("the profile's starting set is not a name");
-  const iterations = start.iterations ?? ITERATIONS;
-  if (!Number.isInteger(iterations) || iterations < 1 || iterations > 10000) {
-    throw new Error("the profile's iterations are not a whole number from 1 to 10000");
+  const iterations = start.iterations === undefined ? ITERATIONS : start.iterations;
+  if (iterations !== null && (!Number.isInteger(iterations) || iterations < 1 || iterations > 10000)) {
+    throw new Error("the profile's iterations are not a whole number from 1 to 10000, nor null for the clock");
   }
   let manifest;
   if (read.manifest !== undefined) {
@@ -79,7 +87,7 @@ export function readProfile(text) {
     if (!/^[0-9a-f]{64}$/.test(sha256 ?? "")) throw new Error("the profile's manifest has no sha256");
     manifest = { url: parsed.href, sha256 };
   }
-  return JSON.parse(canonical({ sets: read.sets, catalogues: read.catalogues, start: { set: start.set ?? null, iterations }, manifest }));
+  return JSON.parse(canonical({ sets: read.sets, catalogues: read.catalogues, precedents: read.precedents, start: { set: start.set ?? null, iterations }, manifest }));
 }
 
 const toBase64Url = (text) => {
@@ -114,44 +122,56 @@ const ofKind = (kind) => (manifest) =>
   Object.entries(manifest.datasets ?? {}).filter(([, one]) => one.kind === kind).map(([name, one]) => ({ name, ...one }));
 const templateSets = ofKind("template_set");
 const catalogues = ofKind("catalogue");
+const precedents = ofKind("precedents");
+// The precedent counts a profile means when it names none: the ones anybody
+// may use. The others are large or of unstated terms, and are asked for.
+const openPrecedents = (manifest) => precedents(manifest).filter((one) => one.tier === "open").map((one) => one.name);
 
-// What a bare visit starts with: the template sets anybody may use, and
-// every catalogue of buyables the manifest has.
+// What a bare visit starts with: the template sets anybody may use, every
+// catalogue of buyables the manifest has, and the precedent counts anybody
+// may use.
 export function defaultProfile(manifest) {
   const open = templateSets(manifest).filter((one) => one.tier === "open").map((one) => one.name);
   return JSON.parse(canonical({
     sets: open,
     catalogues: catalogues(manifest).map((one) => one.name),
-    start: { set: open[0] ?? null, iterations: ITERATIONS },
+    precedents: openPrecedents(manifest),
+    start: { set: open[0] ?? null, iterations: null },
   }));
 }
 
 // A profile held against the manifest it will be built from: the sets and
 // catalogues the manifest does not have are dropped and named, and the
 // starting set is one of those left. A profile that names no catalogues
-// means all of them, and is given them here, so that what is approved
-// always says which. `{ profile, dropped }`.
+// means all of them, and one that names no precedent counts means the ones
+// anybody may use; each is given them here, so that what is approved always
+// says which. `{ profile, dropped }`.
 export function against(profile, manifest) {
   const have = new Set(templateSets(manifest).map((one) => one.name));
   const sets = profile.sets.filter((name) => have.has(name));
   const sold = catalogues(manifest).map((one) => one.name);
   const chosen = profile.catalogues ? profile.catalogues.filter((name) => sold.includes(name)) : sold;
+  const counted = precedents(manifest).map((one) => one.name);
+  const counts = profile.precedents ? profile.precedents.filter((name) => counted.includes(name)) : openPrecedents(manifest);
   const dropped = [
     ...profile.sets.filter((name) => !have.has(name)),
     ...(profile.catalogues ?? []).filter((name) => !sold.includes(name)),
+    ...(profile.precedents ?? []).filter((name) => !counted.includes(name)),
   ];
   const set = sets.includes(profile.start.set) ? profile.start.set : sets[0] ?? null;
-  return { profile: JSON.parse(canonical({ ...profile, sets, catalogues: chosen, start: { ...profile.start, set } })), dropped };
+  return { profile: JSON.parse(canonical({ ...profile, sets, catalogues: chosen, precedents: counts, start: { ...profile.start, set } })), dropped };
 }
 
-// The files a profile needs from a manifest: the template sets and the
-// catalogues it names, and every dataset of another kind.
+// The files a profile needs from a manifest: the template sets, the
+// catalogues and the precedent counts it names, and every dataset of
+// another kind.
 // `[{ dataset, path, size }]`.
 export function filesOf(profile, manifest) {
   const out = [];
   for (const [name, one] of Object.entries(manifest.datasets ?? {})) {
     if (one.kind === "template_set" && !profile.sets.includes(name)) continue;
     if (one.kind === "catalogue" && profile.catalogues && !profile.catalogues.includes(name)) continue;
+    if (one.kind === "precedents" && !(profile.precedents ?? openPrecedents(manifest)).includes(name)) continue;
     for (const path of one.files ?? []) out.push({ dataset: name, path, size: manifest.files[path].size });
   }
   return out;

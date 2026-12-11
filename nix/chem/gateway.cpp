@@ -16,7 +16,8 @@
 //
 // The first three are meant to answer as upstream answers. The two drawings
 // are not: upstream's are several hundred lines of abbreviation, splitting,
-// alignment and annotation over RDKit's drawer. These are RDKit's drawer
+// alignment and annotation over RDKit's drawer. A molecule's abbreviations
+// are upstream's; for the rest these are RDKit's drawer
 // with upstream's options and upstream's canvas size, and nothing else of
 // that. They are held to "the right structure", not to the same picture.
 #include <emscripten/bind.h>
@@ -26,11 +27,13 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <GraphMol/ChemReactions/Reaction.h>
 #include <GraphMol/Depictor/RDDepictor.h>
 #include <GraphMol/ChemReactions/ReactionParser.h>
 #include <GraphMol/Descriptors/MolDescriptors.h>
+#include <GraphMol/Abbreviations/Abbreviations.h>
 #include <GraphMol/GraphMol.h>
 #include <GraphMol/MolDraw2D/MolDraw2DSVG.h>
 #include <GraphMol/MolDraw2D/MolDraw2DUtils.h>
@@ -153,11 +156,33 @@ std::pair<int, int> canvasFor(RDKit::ROMol& mol) {
             static_cast<int>(scale * yrange * (1 + 2 * rdPadding))};
 }
 
+// `utils/draw_impl.py` `ABBREVIATIONS`: upstream's two of its own
+// (`utils/draw_abbreviations.py`), then RDKit's defaults, in that order.
+const std::vector<RDKit::Abbreviations::AbbreviationDefinition>& abbreviations() {
+    static const auto all = [] {
+        auto out = RDKit::Abbreviations::Utils::parseAbbreviations(
+            "NHCF3 *[NH]C(F)(F)F NHCF<sub>3</sub> F<sub>3</sub>CNH\n"
+            "NHMe *[NH]C NHMe MeNH");
+        const auto defaults = RDKit::Abbreviations::Utils::getDefaultAbbreviations();
+        out.insert(out.end(), defaults.begin(), defaults.end());
+        return out;
+    }();
+    return all;
+}
+
 // SVG text, or null when the SMILES is not a molecule.
+//
+// `mol_to_image` as `molecule_smiles_to_image` calls it for a molecule with
+// nothing highlighted: atom maps cleared, then functional groups condensed
+// to their abbreviations (NHAc, OMe) over at most 0.4 of the atoms, which is
+// `condense_abbreviations` with no abstract-group label in play. The canvas
+// is sized after, to the molecule as it will be drawn.
 val drawMolecule(const std::string& smiles, bool transparent) {
     try {
         auto mol = parse(smiles);
         if (!mol) return val::null();
+        for (auto atom : mol->atoms()) atom->setAtomMapNum(0);
+        RDKit::Abbreviations::condenseMolAbbreviations(*mol, abbreviations(), 0.4, true);
         const auto size = canvasFor(*mol);
         RDKit::MolDraw2DSVG drawer(size.first, size.second);
         dress(drawer, transparent);

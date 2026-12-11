@@ -95,6 +95,7 @@
           ort = import ./nix/ort { inherit pkgs; };
           liveRun = import ./nix/live {
             inherit pkgs lib chem weights duckdb ort;
+            inherit (data) precedentFiles;
             modulesWasm = modules.wasm;
             pricerFiles = pricerRun.runner;
             pricerFixture = pricerRun.fixture;
@@ -114,7 +115,7 @@
             layCatalogueOf = data.layCatalogue;
             mirrorData = data.mirror;
             resourceData = data.resource;
-            inherit (data) allSets allCatalogues;
+            inherit (data) allSets allCatalogues allPrecedents;
             serveScript = ./nix/browser/serve.mjs;
             inherit (browser) driver runsBrowser;
           };

@@ -42,9 +42,29 @@ if (typeof molecule !== "string" || !molecule.includes("<svg") || !molecule.incl
   failures += 1;
   console.log("FAIL drawMolecule gave no SVG");
 }
-// Thirteen heavy atoms, thirteen bonds.
-const bonds = (molecule.match(/class='bond-\d+/g) ?? []).map((b) => b.split("-")[1]);
-check("drawMolecule draws every bond", new Set(bonds).size, 13);
+// Functional groups are condensed to abbreviations as upstream's drawer
+// condenses them, so a drawing has the bonds that are left. The counts are
+// from RDKit in Python (2025.03.6), asked what upstream's `mol_to_image`
+// asks: `CondenseMolAbbreviations` over upstream's two abbreviations and
+// RDKit's defaults, at a coverage of 0.4. In comments, what was condensed.
+const bondsOf = (svg) => new Set((svg.match(/class='bond-\d+/g) ?? []).map((b) => b.split("-")[1])).size;
+const condensed = {
+  "CC(=O)Oc1ccccc1C(=O)O": 8, // OAc, CO2H
+  "CC(=O)Nc1ccc(O)cc1": 8, // NHAc
+  "COc1ccc(NC(C)=O)cc1": 8, // NHAc, OMe
+  "CC(C)Cc1ccc(cc1)C(C)C(=O)O": 11, // iPr, CO2H
+  "CNc1ccccc1": 7, // NHMe, upstream's own
+  "CCO": 2,
+  "FC(F)(F)c1ccccc1": 10,
+  "CC(=O)OC(C)=O": 6,
+  "O=C(O)c1ccccc1O": 8, // CO2H
+  "CC(C)(C)OC(=O)N1CCCC1": 9, // tBu
+};
+for (const [smiles, bonds] of Object.entries(condensed)) {
+  check(`drawMolecule condenses ${smiles} as upstream's drawer does`, bondsOf(chem.drawMolecule(smiles, true)), bonds);
+}
+// A molecule with atom maps is drawn without them, and condensed the same.
+check("drawMolecule clears atom maps", bondsOf(chem.drawMolecule("[CH3:1][C:2](=[O:3])[NH:4]c1ccc(O)cc1", true)), 8);
 if (molecule.includes("<rect")) {
   failures += 1;
   console.log("FAIL a transparent drawing has a background");

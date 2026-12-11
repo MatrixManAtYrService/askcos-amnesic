@@ -6,7 +6,7 @@
 # catalogue through DuckDB-WASM — by the loop in `amnesic/replay.mjs`. Under
 # node, because nothing in it needs a DOM; the page loads the same files into a
 # worker. PLAN.md phase 6, stage 1.
-{ pkgs, lib, chem, modulesWasm, weights, duckdb, ort, pricerFiles, pricerFixture }:
+{ pkgs, lib, chem, modulesWasm, weights, duckdb, ort, pricerFiles, pricerFixture, precedentFiles }:
 let
   # The template sets a runner can be asked for.
   models = { inherit (weights.templateRelevance) bkms_metabolic pistachio reaxys; };
@@ -42,6 +42,9 @@ let
     duckdbDir = "${duckdb.node}";
     ortDir = "${ort}";
     pricerDir = "${pricerFiles}";
+    # The precedent counts anybody may use: BKMS's, which is what upstream's
+    # stack on the fermenter is seeded with.
+    precedents = [ { named = "bkms"; path = "${precedentFiles.precedents_bkms}/bkms.parquet"; } ];
     runtimeDir = "${runner}";
   });
 

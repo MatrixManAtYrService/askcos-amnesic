@@ -155,11 +155,15 @@ export function translate(planner, body, models = null) {
     refuse("build_tree_options.use_value_network left to upstream's default, which is on; say false");
   }
   if (!absent(tree.buyables_source) && tree.buyables_source.length > 0) refuse("build_tree_options.buyables_source");
+  // Upstream's two bounds are `max_iterations` and `expansion_time`, a wall
+  // clock. With a count given, the clock is read and not obeyed: the search
+  // is then the same on every machine. With none, the clock bounds it, as it
+  // bounds a guest's at MIT, and the search is kept as the count it reached
+  // (`search.mjs`). Upstream's default for the clock is 30.
+  let seconds = null;
   if (absent(tree.max_iterations)) {
-    // Upstream's other bound is `expansion_time`, a wall clock: the same
-    // search on a faster machine builds a bigger tree, and a saved one could
-    // not be replayed. It is read and not obeyed.
-    refuse("a search bounded only by expansion_time; give build_tree_options.max_iterations");
+    seconds = absent(tree.expansion_time) ? 30 : tree.expansion_time;
+    if (typeof seconds !== "number" || !(seconds > 0)) refuse("build_tree_options.expansion_time that is not a positive number");
   }
   const buyable = tree.buyable_logic ?? "and";
   const termination = buyable === "and" ? { and: ["buyable"] } : buyable === "or" ? { or: ["buyable"] } : {};
@@ -173,7 +177,9 @@ export function translate(planner, body, models = null) {
   if (!absent(paths.json_format) && paths.json_format !== "nodelink") refuse("enumerate_paths_options.json_format but nodelink");
   if (paths.paths_only) refuse("enumerate_paths_options.paths_only");
 
-  const options = { max_iterations: tree.max_iterations, termination_logic: termination };
+  const options = seconds === null
+    ? { max_iterations: tree.max_iterations, termination_logic: termination }
+    : { termination_logic: termination };
   const carry = (from, names) => {
     for (const name of names) if (!absent(from[name])) options[name] = from[name];
   };
@@ -183,7 +189,7 @@ export function translate(planner, body, models = null) {
   // The planner refuses `score_trees` and `cluster_trees` itself.
   carry(paths, ["sorting_metric", "validate_paths", "score_trees", "cluster_trees", "max_paths"]);
 
-  return { target: body.smiles, options, expandOptions };
+  return { target: body.smiles, options, expandOptions, seconds };
 }
 
 // The planner's `Answer` as upstream's `MCTSResponse`.
@@ -247,22 +253,26 @@ export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"],
     return expandOptions;
   };
   const asked = async (planner, body) => {
-    const { target, options, expandOptions } = translate(planner, body, models);
-    const key = await contentHash({ planner, target, options, expandOptions });
+    const { target, options, expandOptions, seconds } = translate(planner, body, models);
+    // A search by the clock is kept under what was asked, the clock, and
+    // holds the count it reached: asked again, it is that search again.
+    const key = await contentHash(
+      seconds === null ? { planner, target, options, expandOptions } : { planner, target, options, expandOptions, seconds }
+    );
     const held = store.get("searches", key);
     if (!held) gate(expandOptions);
-    return { target, options, expandOptions, key, held };
+    return { target, options, expandOptions, seconds, key, held };
   };
 
   // One search: from the store if it is there, live if it is not.
   async function search(planner, body) {
-    const { target, options, expandOptions, key, held } = await asked(planner, body);
+    const { target, options, expandOptions, seconds, key, held } = await asked(planner, body);
     if (held) {
       const text = await runtime.replay(planner, JSON.stringify(held.request));
       return { key, live: false, response: responseOf(JSON.parse(text)) };
     }
     const started = Date.now();
-    const searched = await runtime.search(planner, target, options, expandOptions);
+    const searched = await runtime.search(planner, target, options, expandOptions, seconds);
     const answer = JSON.parse(searched.text);
     // A refusal has no recording worth keeping, and is cheap to refuse again.
     if (answer.outcome === "searched") {
@@ -283,6 +293,7 @@ export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"],
         rounds: searched.rounds,
         replay_ms: Math.round(searched.replayMs),
         ms: Date.now() - started,
+        ...(searched.clock ? { clock: searched.clock } : {}),
       });
     }
     return { key, live: true, response: responseOf(answer) };

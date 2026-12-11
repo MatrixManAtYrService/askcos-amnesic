@@ -33,14 +33,23 @@ const now = () =>
 // Returns the planner's own `Answer` and its text, the complete request, the
 // recording behind every expansion the search asked for, and what the loop
 // cost: `rounds` replays of the planner, `replayMs` spent inside them.
-export async function searchLive({ planner, expandOne, services }, target, options, expandOptions) {
-  // The historian's counts are not in this build. They are stored on every
-  // chemical and read by one termination criterion; zero is what upstream's
-  // own client answers when the service is down, so a search that does not
-  // stop on history is unaffected and one that does must be told.
+//
+// `seconds` is upstream's other bound, `expansion_time`: a wall clock. Left
+// null, `options` bounds the search and is what it says. Given, the search
+// runs an iteration more for as long as the clock has not run out, which is
+// upstream's `while elapsed < expansion_time and not done`, and the request
+// that comes back names the number of iterations it reached. So what was
+// bounded by a clock is kept as a search bounded by a count, and replays.
+// The clock starts here: the template sets asked for are loaded before this
+// is called (`assemble.mjs`), as upstream's are before a request arrives.
+export async function searchLive({ planner, expandOne, services }, target, options, expandOptions, seconds = null) {
+  // The historian's counts are stored on every chemical and read by one
+  // termination criterion. A runtime answers them from the precedent counts
+  // it holds, which may be none: zero is then what upstream's own client
+  // answers when the service is down. Stopping on them is not ported.
   const logic = JSON.stringify(options.termination_logic ?? {});
   if (options.min_history || /history/i.test(logic)) {
-    throw new Unavailable("stopping a search on a chemical's history needs the historian, which is not in this build");
+    throw new Unavailable("stopping a search on a chemical's history is not in this build");
   }
 
   const expansions = {};
@@ -77,13 +86,23 @@ export async function searchLive({ planner, expandOne, services }, target, optio
       services.charge("search.price", priced.length, now() - started);
     }
 
+    // `Historian.lookup_smiles` with no corpus named, which is every one,
+    // and canonicalising first, as its default is.
+    const seen = taken.filter((want) => want.what === "historian").map((want) => want.key);
+    if (seen.length > 0) {
+      const started = now();
+      const answers = await services.precedents(seen.map((smiles) => services.canonicalPlain(smiles) || smiles));
+      seen.forEach((smiles, i) => {
+        recording.historian[smiles] = answers[i];
+      });
+      services.charge("search.historian", seen.length, now() - started);
+    }
+
     for (const { what, key } of taken) {
       const started = now();
-      if (what === "price") continue;
+      if (what === "price" || what === "historian") continue;
       if (what === "canonicalize") {
         recording.canonical[key] = services.canonicalPlain(key);
-      } else if (what === "historian") {
-        recording.historian[key] = { as_reactant: 0, as_product: 0 };
       } else if (what === "scscore") {
         recording.scscore[key] = services.scscore(key);
       } else if (what === "rings") {
@@ -106,19 +125,45 @@ export async function searchLive({ planner, expandOne, services }, target, optio
     }
   }
 
-  const { value, recording, rounds } = await replayToFixpoint({
-    recording: emptySearchRecording(),
-    run(recording) {
-      const started = now();
-      const text = planner.replay(JSON.stringify({ target, options, recording }));
-      replayMs += now() - started;
-      const answered = JSON.parse(text);
-      return answered.outcome === "incomplete"
-        ? { done: false, missing: answered.missing }
-        : { done: true, value: { answer: answered, text } };
-    },
-    fill,
-    limit: 100000,
-  });
-  return { ...value, request: { target, options, recording }, expansions, expansionTexts, rounds, replayMs };
+  const recording = emptySearchRecording();
+  const bounded = (bound) =>
+    replayToFixpoint({
+      recording,
+      run(recording) {
+        const started = now();
+        const text = planner.replay(JSON.stringify({ target, options: bound, recording }));
+        replayMs += now() - started;
+        const answered = JSON.parse(text);
+        return answered.outcome === "incomplete"
+          ? { done: false, missing: answered.missing }
+          : { done: true, value: { answer: answered, text } };
+      },
+      fill,
+      limit: 100000,
+    });
+
+  if (seconds === null) {
+    const { value, rounds } = await bounded(options);
+    return { ...value, request: { target, options, recording }, expansions, expansionTexts, rounds, replayMs };
+  }
+
+  // By the clock. Each pass is the search of one iteration more over the
+  // same recording, so it asks only for what the new iteration needs. It
+  // ends when the clock has run out, or when an iteration more changed
+  // nothing: the tree is exhausted, or another bound was met first.
+  const started = now();
+  let rounds = 0;
+  for (let iterations = 1; ; iterations += 1) {
+    const bound = { ...options, max_iterations: iterations };
+    const pass = await bounded(bound);
+    rounds += pass.rounds + 1;
+    const reached = pass.value.answer.payload?.stats?.total_iterations;
+    const elapsed = (now() - started) / 1000;
+    if (pass.value.answer.outcome !== "searched" || reached < iterations || elapsed >= seconds) {
+      return {
+        ...pass.value, request: { target, options: bound, recording }, expansions, expansionTexts, rounds, replayMs,
+        clock: { seconds, elapsed, iterations: reached ?? null },
+      };
+    }
+  }
 }

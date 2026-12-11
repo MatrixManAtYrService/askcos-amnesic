@@ -79,8 +79,16 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
     out.append(_same("buyables lookup, as written", "POST", "/api/buyables/lookup",
                      {"smiles": ["OCC", "CCO"], "canonicalize": False}))
     out.append(_same("buyables sources", "GET", "/api/buyables/sources"))
-    out.append(_same("historian", "POST", "/api/historian/lookup-smiles-list", {"smiles_list": list(MOLECULES)},
-                     known={"*.as_reactant": "the counts are not shipped", "*.as_product": "the counts are not shipped"}))
+    # The counts are BKMS's on both sides: what the stack is seeded with, and
+    # what the port's node runtime is given. Upstream's rows name the corpus
+    # `bkms`; the frontend asks by the template set's name.
+    out.append(_same("historian", "POST", "/api/historian/lookup-smiles-list", {"smiles_list": list(MOLECULES)}))
+    out.append(_same("historian, by corpus", "POST", "/api/historian/lookup-smiles-list",
+                     {"smiles_list": list(MOLECULES), "template_sets": ["bkms"]}))
+    out.append(_same("historian, as the frontend asks", "POST", "/api/historian/lookup-smiles-list",
+                     {"smiles_list": list(MOLECULES), "template_sets": ["bkms_metabolic"]}))
+    out.append(_same("historian, as written", "POST", "/api/historian/lookup-smiles-list",
+                     {"smiles_list": ["OCC", "CCO"], "canonicalize": False}))
     out.append(_same("template sets", "GET", "/api/template/sets/",
                      known={"attributes.*": "attribute filters are refused, so none is named"}))
     out.append(_same("backend status", "GET", "/api/admin/get-backend-status", prepare="modules_the_port_lists",

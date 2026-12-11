@@ -118,13 +118,18 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
     Object.entries(manifest.datasets).filter(([, one]) => one.kind === "template_set").map(([name, one]) => ({ name, ...one }));
   const catalogues = () =>
     Object.entries(manifest.datasets).filter(([, one]) => one.kind === "catalogue").map(([name, one]) => ({ name, ...one }));
+  const precedents = () =>
+    Object.entries(manifest.datasets).filter(([, one]) => one.kind === "precedents").map(([name, one]) => ({ name, ...one }));
   const needed = () =>
-    Object.entries(manifest.datasets).filter(([, one]) => one.kind !== "template_set" && one.kind !== "catalogue").map(([name, one]) => ({ name, ...one }));
+    Object.entries(manifest.datasets)
+      .filter(([, one]) => one.kind !== "template_set" && one.kind !== "catalogue" && one.kind !== "precedents")
+      .map(([name, one]) => ({ name, ...one }));
   const codeBytes = () => (files?.files ?? []).reduce((sum, one) => sum + one.size, 0);
   const total = () =>
     (files?.frontend ?? 0) + codeBytes() +
     needed().reduce((sum, one) => sum + (one.download ?? 0), 0) +
     catalogues().filter((one) => profile.catalogues.includes(one.name)).reduce((sum, one) => sum + (one.download ?? 0), 0) +
+    precedents().filter((one) => profile.precedents.includes(one.name)).reduce((sum, one) => sum + (one.download ?? 0), 0) +
     sets().filter((one) => profile.sets.includes(one.name)).reduce((sum, one) => sum + (one.download ?? 0), 0);
 
   async function readManifestFor(wanted) {
@@ -197,6 +202,27 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
         hosts,
       ]);
     });
+    // Precedent counts, a corpus each: how often a chemical is seen in the
+    // reactions a template set came from. Shown beside a chemical, and kept
+    // on every chemical of a search. Unticked, the count is zero.
+    const precedentRows = precedents().map((one) => {
+      const box = el("input", {
+        type: "checkbox", id: `amnesic-precedents-${one.name}`, checked: profile.precedents.includes(one.name), disabled: !choosing,
+        onchange: () => {
+          const next = box.checked ? [...profile.precedents, one.name] : profile.precedents.filter((name) => name !== one.name);
+          profile = against({ ...profile, precedents: next }, manifest).profile;
+          render();
+        },
+      });
+      return line(one.name, [
+        box,
+        el("label", { for: `amnesic-precedents-${one.name}` }, el("strong", {}, one.name),
+          el("div", { class: "amnesic-note" }, `precedent counts, shown for ${one.named}; without them every count is 0`)),
+        size(one.download), "",
+        el("span", {}, one.licence ?? "", one.derived_from?.name ? el("div", { class: "amnesic-note" }, `from ${one.derived_from.name}`) : ""),
+        hosts,
+      ]);
+    });
     const neededRows = needed().map((one) =>
       line(one.name, [
         el("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `${one.name}, always fetched` }),
@@ -224,10 +250,10 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
       } },
       ...profile.sets.map((name) => el("option", { value: name, selected: name === profile.start.set }, name)));
     const iterations = el("input", { id: "amnesic-init-iterations", type: "number", min: "1", max: "10000", disabled: !choosing,
-      value: String(profile.start.iterations),
+      placeholder: "30 s", value: profile.start.iterations === null ? "" : String(profile.start.iterations),
       onchange: () => {
-        const count = Number(iterations.value);
-        if (Number.isInteger(count) && count >= 1 && count <= 10000) profile = { ...profile, start: { ...profile.start, iterations: count } };
+        const count = iterations.value.trim() === "" ? null : Number(iterations.value);
+        if (count === null || (Number.isInteger(count) && count >= 1 && count <= 10000)) profile = { ...profile, start: { ...profile.start, iterations: count } };
       } });
 
     const actions =
@@ -265,13 +291,13 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
       el("h2", {}, "What is fetched"),
       el("table", {},
         el("tr", {}, ...["", "", "download", "memory, page and all", "terms", "from", ""].map((head) => el("th", {}, head))),
-        ...setRows, ...catalogueRows, ...neededRows, ...codeRows),
+        ...setRows, ...catalogueRows, ...precedentRows, ...neededRows, ...codeRows),
       el("h2", {}, "What a search starts from"),
       el("p", {},
         el("label", { for: "amnesic-init-set" }, "template set "), startSet,
         el("label", { for: "amnesic-init-iterations" }, "iterations "), iterations),
       el("p", { class: "amnesic-note" },
-        "ASKCOS at MIT bounds a search by thirty seconds of a server's time; this page bounds it by iterations, so that a search can be repeated exactly."),
+        "Left empty, a search runs for thirty seconds, as it does at ASKCOS at MIT, and how far it gets depends on this machine. It is kept as the number of iterations it reached, so it can be replayed. Give a number to bound it by iterations instead, which is the same search on every machine."),
       actions,
       el("p", { class: "amnesic-note" },
         el("a", { href: "privacy.html", target: "_blank" }, "What each host learns, and what stays here.")));

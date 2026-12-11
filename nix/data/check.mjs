@@ -131,7 +131,10 @@ const world = {
   files: { "a/b": entry },
 };
 const bare = defaultProfile(world);
-check("a bare visit has the open template sets and starts from one", bare.sets.join() === "free" && bare.start.set === "free" && bare.start.iterations === 30);
+check("a bare visit has the open template sets and starts from one", bare.sets.join() === "free" && bare.start.set === "free" && bare.start.iterations === null);
+const clockLink = fromFragment(toFragment({ sets: ["free"], start: { set: "free", iterations: null } }));
+check("a profile that bounds a search by the clock survives its link, and one that does not say is 30",
+  clockLink.start.iterations === null && readProfile(JSON.stringify({ format: "amnesic-profile", version: 1, sets: ["free"], start: { set: "free" } })).start.iterations === 30);
 const guest = { sets: ["nc", "free", "nc"], start: { set: "nc", iterations: 12 } };
 const round = fromFragment(toFragment(guest));
 check("a profile survives its link", canonical(round) === canonical(guest) && round.sets.join() === "free,nc");
@@ -165,6 +168,28 @@ check("a profile's files leave out the catalogues it did not choose",
   filesOf(against({ ...guest, catalogues: [] }, sold).profile, sold).every((file) => file.dataset !== "acme" && file.dataset !== "zenith"));
 check("catalogues that are not a list of names are refused",
   /catalogues are not/.test((await raised(async () => readProfile(JSON.stringify({ ...JSON.parse(canonical(guest)), catalogues: "all" })))) ?? ""));
+
+// -- precedent counts: chosen like catalogues, and only the open ones unless asked -----
+const counted = {
+  ...sold,
+  datasets: {
+    ...sold.datasets,
+    free_counts: { kind: "precedents", tier: "open", files: ["a/b"] },
+    big_counts: { kind: "precedents", tier: "unverified", files: ["a/b"] },
+  },
+};
+check("a bare visit has the precedent counts anybody may use", defaultProfile(counted).precedents.join() === "free_counts");
+check("a profile naming no precedent counts means the open ones, and says so once held against a manifest",
+  round.precedents === undefined && against(round, counted).profile.precedents.join() === "free_counts");
+const asking = against(fromFragment(toFragment({ ...guest, precedents: ["big_counts", "gone"] })), counted);
+check("precedent counts that are asked for are had, and one the manifest lacks is dropped and named",
+  asking.profile.precedents.join() === "big_counts" && asking.dropped.join() === "gone");
+check("a profile's files leave out the precedent counts it did not choose",
+  filesOf(asking.profile, counted).some((file) => file.dataset === "big_counts") &&
+  filesOf(asking.profile, counted).every((file) => file.dataset !== "free_counts") &&
+  filesOf(round, counted).every((file) => file.dataset !== "big_counts"));
+check("precedents that are not a list of names are refused",
+  /precedents are not/.test((await raised(async () => readProfile(JSON.stringify({ ...JSON.parse(canonical(guest)), precedents: "all" })))) ?? ""));
 
 if (failures.length) {
   console.error(`${failures.length} failed`);

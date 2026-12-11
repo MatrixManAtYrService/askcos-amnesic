@@ -3,6 +3,7 @@
 // The assembly is `web/runtime/assemble.mjs`, which the page's worker runs
 // too. This file is node's `io`: bytes come off disk, modules are imported by
 // path, and DuckDB is the blocking build. Nothing else differs.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -13,7 +14,7 @@ const load = (path) => import(pathToFileURL(resolve(path)).href);
 // `model/<name>/` does; here each set is a directory of its own.
 export function nodeIo(dirs) {
   const { chemDir, plannerChemDir, gatewayChemDir, moduleDir, modelDirs, filterDir, scorerDir, duckdbDir, ortDir, pricerDir,
-    cataloguePath } = dirs;
+    cataloguePath, precedents = [] } = dirs;
   const where = {
     chem: chemDir,
     plannerChem: plannerChemDir,
@@ -67,8 +68,21 @@ export function nodeIo(dirs) {
         return rows;
       };
       await openParquet(query);
+      // The precedent counts this runtime was given, a file a corpus, as a
+      // page registers the ones its visitor chose (`web/runtime/worker.mjs`).
+      const corpora = [];
+      for (const one of precedents) {
+        const name = `precedents-${one.named}.parquet`;
+        const held = new Uint8Array(readFileSync(resolve(one.path)));
+        const sha256 = createHash("sha256").update(held).digest("hex");
+        db.registerFileBuffer(name, held);
+        corpora.push({ named: one.named, file: name, sha256 });
+      }
+      const plain = (sql) => [...conn.query(sql)].map((row) => row.toJSON());
       return {
         query,
+        plain,
+        precedents: corpora,
         bytes,
         close() {
           conn.close();

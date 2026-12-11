@@ -98,7 +98,7 @@
     await press("Planner settings", "Apply");
     await sleep(3000);
     out.settings.applied = window.amnesicDefaults.starting(document.querySelector("iframe").contentWindow.localStorage);
-    document.querySelector("#amnesic-start-iterations").value = String(out.settings.seeded.iterations);
+    document.querySelector("#amnesic-start-iterations").value = out.settings.seeded.iterations === null ? "" : String(out.settings.seeded.iterations);
     await press("Planner settings", "Apply");
     await sleep(3000);
     out.settings.restored = window.amnesicDefaults.starting(localStorage);

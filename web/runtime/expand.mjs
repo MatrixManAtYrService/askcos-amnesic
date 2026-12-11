@@ -56,6 +56,8 @@ const now = () =>
 //   prices(smiles[])  -> Promise<[{ ppg }]>, one per molecule, in order
 export function makeServices(deps) {
   const { chem, templateSets, filter, filterMeta, scorer, scorerMeta, prices } = deps;
+  // Precedent counts, for a search: zero where a runtime holds none.
+  const precedents = deps.precedents ?? (async (list) => list.map(() => ({ as_reactant: 0, as_product: 0 })));
   const plannerChem = deps.plannerChem ?? chem;
 
   const apply = (smarts, product) => {
@@ -228,6 +230,7 @@ export function makeServices(deps) {
     // The same services by name, for a caller one level up (`search.mjs`),
     // which asks some of the same questions with different spellings.
     prices,
+    precedents,
     scscore: (smiles) => scorer.scoreSmiles(smiles, scorerFp),
     // `Chem.MolToSmiles(Chem.MolFromSmiles(x), isomericSmiles=True)`: no
     // atom-map clearing, which is the search's canonical form and not

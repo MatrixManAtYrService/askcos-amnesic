@@ -16,8 +16,9 @@
 // A classic script and not a module: the frontend reads its settings as it
 // starts, so they have to be there before its module runs.
 //
-// `ITERATIONS` is this project's choice and not upstream's: there is no
-// number of iterations that is thirty seconds.
+// A search starts bounded by upstream's clock, thirty seconds, unless a count
+// of iterations is chosen. `ITERATIONS` is what this project offers as that
+// count; it is not upstream's, and no number of iterations is thirty seconds.
 (() => {
   const ITERATIONS = 30;
 
@@ -70,7 +71,7 @@
       max_chemicals: null,
       max_reactions: null,
       max_templates: null,
-      max_iterations: ITERATIONS,
+      max_iterations: null,
       max_ppg_logic: "none",
       max_ppg: null,
       max_scscore_logic: "none",
@@ -137,7 +138,8 @@
   // and an iteration bound. Whatever else the visitor had changed in the
   // frontend's own settings panel goes: this is the way back to settings a
   // search is known to run with.
-  function start(storage, { model, iterations = ITERATIONS }) {
+  // `iterations` null is the clock.
+  function start(storage, { model, iterations = null }) {
     const tree = treeBuilder(model);
     tree.build_tree_options.max_iterations = iterations;
     storage.setItem("interactive_path_planner_settings", encodeURIComponent(JSON.stringify(pathPlanner(model))));

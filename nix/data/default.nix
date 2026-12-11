@@ -127,6 +127,87 @@ let
   };
   vendorParts = lib.mapAttrs vendorPart vendors;
 
+  # -- the precedents: how often a chemical is seen in a set's reactions -------------
+  # Upstream's historian (`utils/historian.py`) is one collection seeded from
+  # a file a reaction corpus, each row a chemical, the corpus it was counted
+  # in and two counts. A lookup sums the rows of a chemical, over the corpora
+  # asked for or over all. Here each file is a dataset a visitor takes or
+  # leaves, as each vendor's catalogue is.
+  #
+  # Upstream's key is the chemical's SMILES or, in the Reaxys file, the md5
+  # of it as a decimal number, and a lookup asks for either. Here every row
+  # is keyed by the upper 64 bits of that md5: one schema for every file, no
+  # structure in any of them, and the largest file 148 MB where it would be
+  # 347 MB under upstream's key. The build fails if two chemicals of a file
+  # share a key. A chemical that is in no file answers as one that is with a
+  # chance of the file's rows over 2^64.
+  #
+  # `named` is the corpus as upstream's rows name it, which is what a lookup
+  # filters by. It is not always the template set's name: BKMS's rows say
+  # `bkms` and its template set is `bkms_metabolic`.
+  # `expect` are chemicals whose counts are known from elsewhere.
+  precedentSeed = {
+    precedents_bkms = {
+      named = "bkms"; hashed = false; tier = "open"; from = "BKMS";
+      file = seedFile "historian-bkms"
+        "https://www.dropbox.com/scl/fi/rdp6h7zbt4r10g2ks7qjc/historian.bkms_metabolic.json.gz?rlkey=yciksi7hosoqdon23o0zrkty6&dl=1"
+        "146b1efc37637628872dcc664d81687bc03a0400d0f06d2ff17a4c76b3e4ff26";
+      # What upstream's gateway answered on the fermenter (docs/equivalence/routes.md).
+      expect = [ { smiles = "CCO"; as_reactant = 7; as_product = 3; } ];
+    };
+    precedents_pistachio = {
+      named = "pistachio"; hashed = false; tier = "unverified"; from = "NextMove's Pistachio";
+      file = seedFile "historian-pistachio"
+        "https://www.dropbox.com/scl/fi/uf4kn1ltuyjrt78nrgkej/historian.pistachio.json.gz?rlkey=h6tmamfp5hdszon7npnqbn6bm&dl=1"
+        "472077b89958ed1316fd6f9a728268241e71e09b3d1a731d153bc5637e003ac0";
+      expect = [ ];
+    };
+    precedents_reaxys = {
+      named = "reaxys"; hashed = true; tier = "unverified"; from = "Reaxys";
+      file = seedFile "historian-reaxys"
+        "https://www.dropbox.com/scl/fi/q1895i8f3rnjywa1n6d35/chemicals.json.gz?rlkey=vm63mwm29h1oc63pzqmk9qm87&dl=1"
+        "4142698581940f93c49cc59129ace67df0eeaa280a4d4339c6aef498204ed92a";
+      # What a guest at askcos.mit.edu was shown for 4-aminophenol, 2026-12-07
+      # (docs/equivalence/guest.md).
+      expect = [ { smiles = "Nc1ccc(O)cc1"; as_reactant = 9262; as_product = 2078; } ];
+    };
+  };
+  precedentKey = text: "('0x' || substr(md5(${text}), 1, 16))::ubigint";
+  precedentFile = name: one: pkgs.runCommand "amnesic-${name}" { nativeBuildInputs = [ pkgs.duckdb ]; } ''
+    mkdir -p $out
+    export HOME=$TMPDIR
+    duckdb -bail -c "
+      set preserve_insertion_order = false;
+      create table seed as select smiles, as_reactant::integer as as_reactant, as_product::integer as as_product, template_set
+        from read_json('${one.file}', format = 'array',
+          columns = {smiles: 'VARCHAR', as_reactant: 'BIGINT', as_product: 'BIGINT', template_set: 'VARCHAR'});
+      select error('a row of another corpus than ${one.named}') from seed where template_set is distinct from '${one.named}' limit 1;
+      select error('a row keyed otherwise than this file is said to be: ' || smiles) from seed
+        where regexp_full_match(smiles, '[0-9]{1,39}') is distinct from ${lib.boolToString one.hashed} limit 1;
+      create table keyed as select
+        ${if one.hashed then "(smiles::uhugeint >> 64)::ubigint" else precedentKey "smiles"} as k, smiles, as_reactant, as_product from seed;
+      select error('two chemicals share a 64-bit key')
+        where (select count(distinct smiles) from keyed) <> (select count(distinct k) from keyed);
+      ${lib.concatMapStrings (e: ''
+        select error('${e.smiles} is not ${toString e.as_reactant} and ${toString e.as_product}')
+          where (select (sum(as_reactant), sum(as_product)) from keyed where k = ${precedentKey "'${e.smiles}'"})
+            is distinct from (${toString e.as_reactant}, ${toString e.as_product});
+      '') one.expect}
+      copy (select k, as_reactant, as_product from keyed order by k) to '$out/${one.named}.parquet' (format parquet, compression zstd);
+      copy (select count(*) as \"rows\", count(distinct k) as chemicals from keyed) to '$out/census.json' (format json);
+    "
+  '';
+  precedentFiles = lib.mapAttrs precedentFile precedentSeed;
+  precedentPart = name: one: part {
+    inherit name;
+    inherit (one) tier named;
+    kind = "precedents";
+    licence = "counts from ${one.from}'s reactions, as ASKCOS publishes them, by a hash of the chemical; the terms are not stated";
+    derived_from = { name = baseNameOf one.file.url; url = one.file.url; sha256 = one.file.outputHash; };
+    files = { "precedents/${one.named}.parquet" = "${precedentFiles.${name}}/${one.named}.parquet"; };
+  };
+  precedentParts = lib.mapAttrs precedentPart precedentSeed;
+
   always = [ "fast_filter" "scscore" ];
 
   # `of { sets, sources }`: a manifest over the named template sets and
@@ -135,9 +216,10 @@ let
   #
   # `catalogues` names the buyables: the six-row fixture unless said, which a
   # run lays its own over; `allCatalogues` for the vendors'.
-  of = { sets, catalogues ? [ "buyables" ], sources ? [ "data/" ] }: pkgs.runCommand "amnesic-data" { } ''
+  # `precedents` names the precedent counts: none unless said.
+  of = { sets, catalogues ? [ "buyables" ], precedents ? [ ], sources ? [ "data/" ] }: pkgs.runCommand "amnesic-data" { } ''
     ${node} ${tool}/manifest.mjs join $out ${pkgs.writeText "sources.json" (builtins.toJSON sources)} \
-      ${lib.concatMapStringsSep " " (name: "${(parts // vendorParts).${name}}") (sets ++ always ++ catalogues)}
+      ${lib.concatMapStringsSep " " (name: "${(parts // vendorParts // precedentParts).${name}}") (sets ++ always ++ catalogues ++ precedents)}
   '';
 
   # A data directory as a host serves it, from `of`'s output: the chunks,
@@ -171,7 +253,8 @@ in
   inherit tool parts of lay check mirror resource;
   allSets = lib.attrNames sets;
   allCatalogues = lib.attrNames vendors;
-  inherit byVendor;
+  allPrecedents = lib.attrNames precedentSeed;
+  inherit byVendor precedentFiles;
 
   # A run's own catalogue, handed to a page as data it names: a manifest
   # with that file replaced, and its chunks, laid over the served ones.

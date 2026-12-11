@@ -213,8 +213,9 @@ def hosted_site(x: FlowExperiment, p: Params) -> dict[str, object]:
                 what,
                 f"the screen offered reaxys alone; approved, {sum(guest['data']['byHost'].values()) / 1e6:.0f} MB of data; "
                 f"with both hosts stopped, {steps['one step']['precursors']} precursor(s) and a search of "
-                f"{steps['a search']['chemicals']} chemical(s) with reaxys, which is what a search starts from "
-                f"at {guest['init']['starting']['iterations']} iterations",
+                f"{steps['a search']['chemicals']} chemical(s) with reaxys, which is what a search starts from, "
+                + ("for thirty seconds" if guest["init"]["starting"]["iterations"] is None
+                   else f"at {guest['init']['starting']['iterations']} iterations"),
             )
         )
 
@@ -251,6 +252,70 @@ def hosted_site(x: FlowExperiment, p: Params) -> dict[str, object]:
                 f"a search with {_steps(first)['a search']['routes']} route(s); by a link ticking Sigma-Aldrich alone: source SA only, "
                 f"acetamide {(only['priced'].get('CC(N)=O') or {}).get('ppg')} a gram, no other vendor's file fetched, "
                 f"a search with {_steps(one)['a search']['routes']} route(s)",
+            )
+        )
+
+    # -- a search with no count runs by the clock, and is kept as a count -------------------
+    what = "a search with no count of iterations runs by the clock, and is kept as the count it reached"
+    clocked = _steps(first).get("by the clock", {})
+    clock = clocked.get("clock") or {}
+    if clocked.get("status") != 200 or not clock:
+        claims.append(("refuted", what, f"the search bounded by its expansion_time: {clocked}"))
+    elif clock["seconds"] != 4 or clock["elapsed"] < 4 or not clock["iterations"] or clocked["iterations"] != clock["iterations"]:
+        claims.append(("refuted", what, f"asked for 4 s: {clocked}"))
+    elif clocked["kept_as"] is None or clocked["kept_as"] < clock["iterations"]:
+        claims.append(("refuted", what, f"it reached {clock['iterations']} iteration(s) and was kept as {clocked['kept_as']}"))
+    elif not clocked["again_same"] or clocked["rows_after"] != 1 or clocked["again_ms"] >= 4000:
+        claims.append(("refuted", what, f"asked again it was not that search replayed: {clocked}"))
+    elif (first["init"]["starting"] or {}).get("iterations") is not None:
+        claims.append(("refuted", what, f"a bare visit's search would start from {first['init']['starting']}, not from the clock"))
+    else:
+        claims.append(
+            (
+                "confirmed",
+                what,
+                f"asked for 4 s it ran {clock['elapsed']:.1f} s and {clock['iterations']} iteration(s), and is kept as a search of "
+                f"{clocked['kept_as']}; asked again, the same answer in {clocked['again_ms']} ms with no second run; "
+                f"a bare visit's searches start from the clock",
+            )
+        )
+
+    # -- a molecule is drawn with upstream's abbreviations ------------------------------------
+    what = "a molecule is drawn with upstream's abbreviations"
+    bonds = _steps(first).get("the frontend", {}).get("abbreviated")
+    if bonds != 8:
+        claims.append(("refuted", what, f"paracetamol drawn with {bonds} bond(s), where the amide condensed to NHAc leaves 8 of 11"))
+    else:
+        claims.append(("confirmed", what, "paracetamol drawn through the frontend's worker has 8 bonds of its 11: the amide is NHAc"))
+
+    # -- precedent counts are upstream's, and a visitor chooses among them -------------------
+    what = "a chemical's precedent counts are upstream's, from the corpora a visitor chose"
+    bare = _steps(first).get("the precedents", {})
+    asked = _steps(guest).get("the precedents", {})
+    aminophenol, ethanol, none = "Nc1ccc(O)cc1", "OCC", {"as_reactant": 0, "as_product": 0}
+    seen = {"as_reactant": 9262, "as_product": 2078}  # what askcos.mit.edu showed a guest, 2026-12-07
+    if bare.get("approved") != ["precedents_bkms"]:
+        claims.append(("refuted", what, f"a bare visit was offered {bare.get('approved')}"))
+    elif bare["every"].get(ethanol) != {"as_reactant": 7, "as_product": 3} or bare["bkms"] != bare["every"]:
+        claims.append(("refuted", what, f"with BKMS's counts, ethanol where upstream's stack answers 7 and 3: {bare}"))
+    elif bare["reaxys"].get(aminophenol) != none or bare["bkms_metabolic"].get(ethanol) != none:
+        claims.append(("refuted", what, f"a corpus not held, or a name no row carries, counted something: {bare}"))
+    elif asked.get("approved") != ["precedents_reaxys"]:
+        claims.append(("refuted", what, f"the guest link was offered {asked.get('approved')}"))
+    elif asked["reaxys"].get(aminophenol) != seen or asked["every"].get(aminophenol) != seen:
+        claims.append(("refuted", what, f"with Reaxys's counts, 4-aminophenol where MIT shows 9262 and 2078: {asked}"))
+    elif asked["bkms"].get(ethanol) != none:
+        claims.append(("refuted", what, f"BKMS's counts were not ticked and counted something: {asked}"))
+    elif not asked["search"]["counted"]:
+        claims.append(("refuted", what, f"no chemical of the guest's search carries a count: {asked['search']}"))
+    else:
+        claims.append(
+            (
+                "confirmed",
+                what,
+                f"a bare visit holds BKMS's: ethanol 7 as reactant and 3 as product, nothing for Reaxys, and nothing asked by the "
+                f"template set's name, as upstream; by the guest link, Reaxys's: 4-aminophenol 9262 and 2078, which is what MIT "
+                f"shows, and {asked['search']['counted']} of a search's {asked['search']['chemicals']} chemical(s) carry a count",
             )
         )
 

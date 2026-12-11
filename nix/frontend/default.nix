@@ -26,7 +26,7 @@
   # `nix/data`: `dataOf { sets }` is a manifest and its chunks, `layData` the
   # tool that replaces a file in one (`layCatalogueOf` is that for a run's
   # catalogue, as shell), `allSets` every template set there is.
-, dataOf, layData, layCatalogueOf, mirrorData, resourceData, allSets, allCatalogues
+, dataOf, layData, layCatalogueOf, mirrorData, resourceData, allSets, allCatalogues, allPrecedents
   # What the footer names: upstream's release label and pins, and this
   # repository's revision. Written into the site, not the frontend build, so
   # that a new commit here does not rebuild the frontend.
@@ -143,8 +143,8 @@ let
       )
     }
   '';
-  siteOf = { sets, catalogues ? [ "buyables" ] }:
-    let data = dataOf { inherit sets catalogues; }; in
+  siteOf = { sets, catalogues ? [ "buyables" ], precedents ? [ ] }:
+    let data = dataOf { inherit sets catalogues precedents; }; in
     pkgs.runCommand "askcos-amnesic-site" { nativeBuildInputs = [ pkgs.jq pkgs.bc ]; } ''
       ${listFiles}
       mkdir -p $out
@@ -188,7 +188,12 @@ let
   # Its buyables are the vendors' catalogues upstream's hosted instance
   # answers from, one a vendor, where the site a run drives has six rows and
   # is handed the run's own.
-  hostedSite = siteOf { sets = lib.filter (name: name != "pistachio") allSets; catalogues = allCatalogues; };
+  # Its precedent counts are the corpora of the sets it offers.
+  hostedSite = siteOf {
+    sets = lib.filter (name: name != "pistachio") allSets;
+    catalogues = allCatalogues;
+    precedents = lib.filter (name: name != "precedents_pistachio") allPrecedents;
+  };
 
   layCatalogue = layCatalogueOf { manifest = "${site}/amnesic-runtime/manifest.json"; under = "amnesic-runtime/"; };
 
@@ -527,7 +532,7 @@ let
       # A link that asks for what a guest at askcos.mit.edu starts with.
       guest=$(node --input-type=module -e '
         const { toFragment } = await import(process.argv[1]);
-        console.log(toFragment({ sets: ["reaxys"], start: { set: "reaxys", iterations: 30 } }));
+        console.log(toFragment({ sets: ["reaxys"], precedents: ["precedents_reaxys"], start: { set: "reaxys", iterations: null } }));
       ' ${../../amnesic/profile.mjs})
 
       # A bare visit; once it has run, neither host answers again.

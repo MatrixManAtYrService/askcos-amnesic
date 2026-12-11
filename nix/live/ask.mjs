@@ -45,6 +45,7 @@ const gateway = makeGateway({
     priced: (list) => runtime.gateway.priced(list),
     chemistry: (op, ...args) => runtime.gateway.chemistry(op, ...args),
     sources: () => runtime.gateway.sources(),
+    precedents: (...args) => runtime.gateway.precedents(...args),
   },
   store: makeStore({ build: { versions: runtime.versions }, datasets: runtime.datasets }),
   jobs,

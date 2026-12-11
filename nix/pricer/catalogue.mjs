@@ -139,3 +139,41 @@ export async function casesFor(query, molecules, sources = null, files = [CATALO
   const rows = await rowsFor(query, molecules, sources, files);
   return molecules.map((smiles) => ({ smiles, rows: rows.get(smiles) ?? [] }));
 }
+
+// -- precedents -----------------------------------------------------------------
+// Upstream's historian (`utils/historian.py`, `MongoHistorian.lookup_smiles`):
+// how often a chemical is seen as a reactant and as a product, summed over
+// its rows in the corpora asked. It is here because it is read by the same
+// engine from files registered beside the catalogue's; it has nothing to do
+// with a price.
+//
+// A file's rows are `(k, as_reactant, as_product)`, sorted by `k`, the upper
+// 64 bits of the md5 of the chemical's SMILES (`nix/data/default.nix` says
+// why). The keys are made by the engine, which has an md5 and a browser does
+// not, and then asked for as literals, so that the engine reads only the
+// row groups that can hold them.
+//
+// `plain(sql)` returns rows as plain objects. `molecules` are asked as they
+// are written: canonicalising is the caller's. One `{ as_reactant,
+// as_product }` a molecule, in order, zero for one no file holds.
+export async function countsFor(plain, molecules, files) {
+  const zero = () => ({ as_reactant: 0, as_product: 0 });
+  if (!files.length || !molecules.length) return molecules.map(zero);
+  const unique = [...new Set(molecules)];
+  const keyOf = new Map();
+  const totals = new Map();
+  for (let at = 0; at < unique.length; at += CHUNK) {
+    const chunk = unique.slice(at, at + CHUNK);
+    const keys = await plain(
+      "SELECT i::INTEGER AS i, (('0x' || substr(md5(s), 1, 16))::UBIGINT)::VARCHAR AS k " +
+        `FROM (VALUES ${chunk.map((smiles, i) => `(${i}, ${quoted(smiles)})`).join(", ")}) AS q(i, s)`
+    );
+    for (const row of keys) keyOf.set(chunk[Number(row.i)], String(row.k));
+    const rows = await plain(
+      "SELECT k::VARCHAR AS k, SUM(as_reactant)::DOUBLE AS as_reactant, SUM(as_product)::DOUBLE AS as_product " +
+        `FROM ${tableOf(files)} WHERE k IN (${[...new Set(keys.map((row) => String(row.k)))].join(", ")}) GROUP BY k`
+    );
+    for (const row of rows) totals.set(String(row.k), { as_reactant: Number(row.as_reactant), as_product: Number(row.as_product) });
+  }
+  return molecules.map((smiles) => ({ ...(totals.get(keyOf.get(smiles)) ?? zero()) }));
+}
