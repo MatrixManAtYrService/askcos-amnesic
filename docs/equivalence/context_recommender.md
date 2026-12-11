@@ -1,6 +1,12 @@
 # `context_recommender`, the v1 model
 
-**Headline: RESULT_HEADLINE**
+**Headline: over 310 reactions, upstream's own service and the port name
+the same eighteen conditions in the same order: solvents, reagents,
+catalyst, the solvents' score and which is best. Every temperature is
+within 1.5e-4 of a degree and every score within 3.3e-5 of upstream's. The
+four requests upstream fails, the port fails.** The first claim is the one
+that matters: each name is a decision between floats, and a chemist reads
+the names.
 
 This is the model behind upstream's `/api/context-recommender/v1/` routes,
 and the first of those is what its frontend's Condition Recommendation tab
@@ -56,9 +62,9 @@ Each is reproduced, and marked `UPSTREAM QUIRK` in the crate.
   the same requests and says why.
 - **The count asked for is a Python slice.** `n_conditions: -1` is all but
   the last of the eighteen.
-- **The solvent scores are read by splitting lines on commas.** One
-  solvent's name has a comma in it, so it is kept under half its name and
-  never matched. A solvent the file lists with no score is scored 7; one
+- **The solvent scores are read by splitting lines on commas.** One row's
+  name has a comma in it (`"Reaxys Name DMF (N,N-dimethylformamide)"`), so
+  it is kept under the half before the comma and never matched. A solvent the file lists with no score is scored 7; one
   the file does not list has no score. A mixture is the mean of the parts
   that have one.
 - **"Nothing" is a label.** Each head's first output is the empty string,
@@ -84,7 +90,45 @@ Each is reproduced, and marked `UPSTREAM QUIRK` in the crate.
 
 ## The bound, and why it is that size
 
-RESULT_BOUND
+Run 126, on x86_64 at `28fa82b`, over the 314 requests of
+`corpus/context_recommender.txt` and `corpus/fast_filter.txt`, all eighteen
+combinations asked of each:
+
+| Compared | answered | conditions named, in order | worst score (relative) | worst temperature |
+|---|---|---|---|---|
+| the port's arithmetic against the numpy transcription (60 probes, native) | | 1080 of 1080 | 2.5e-5 | 1.2e-4 degrees |
+| the same under wasm, x86_64 | | 1080 of 1080 | 3.1e-5 | 1.2e-4 degrees |
+| **upstream's service against the port** | 310 by both, 4 failed by both | **5580 of 5580**, and the cleaned route's the same | **3.3e-5** | **1.5e-4 degrees** |
+
+The tolerances the check enforces are 2e-4 on a score and 1e-2 of a degree.
+
+**Why not exact.** The network is f32. TensorFlow 2.7 sums a dense layer
+through Eigen, which blocks and vectorises as it sees fit; the port adds
+the terms in the order of their inputs. A score is the product of five
+softmax outputs, each of which has an `exp` in it, and Eigen's `exp` is its
+own polynomial. So the last digits differ and nothing can be done about it
+from either side.
+
+**How much room the order had.** A difference of 3.3e-5 could put two
+conditions the other way round only where their scores are closer than
+that. The nearest two adjacent scores in any of upstream's 310 answers are
+**1.47e-4** apart, relatively: four times the worst difference. So the
+order agreed with room, and not much of it. A corpus of thousands would
+meet a pair close enough to swap, and that swap would be upstream's own
+rounding as much as the port's.
+
+**The four that fail** are the four written to: `CCO` (no reaction), a
+string with two `>>`, unreadable reactants, an unreadable product.
+Upstream's service answers each 500. Two more that look as if they should
+fail do not, on either side: a reaction with no reactants and one with no
+product are each a molecule of no atoms, and the network answers them
+(209 and 251 degrees, with hydrogen).
+
+**The fingerprints** are not compared directly, because upstream's service
+never returns one. They are compared by what follows from them: a bit that
+differed would move a 16384-wide input and the names with it. The models'
+RDKit here is 2021.03.5 and upstream's on the fermenter is 2020.09.5, as
+for fast_filter and template relevance ([chemistry.md](chemistry.md)).
 
 ## Why the check can fail
 
@@ -111,13 +155,41 @@ RESULT_BOUND
 | unloading | the amnesic view ends the worker. The next request starts it again from what the browser kept, with no host asked |
 | what is not kept | answers. A condition asked for is worked out again when asked again; a session file does not hold it |
 
-RESULT_PAGE
+In a laptop's Brave, 2026-12-11, the site served as a public host serves it
+(`nix run .#browser-hosted`):
+
+| | |
+|---|---|
+| a bare visit, asked for conditions | 422: "the module context_recommender was not chosen for this session (a 155 MB download; its terms: MIT ...); allow it in the amnesic view before asking it anything" |
+| by a link whose profile names the module | fetched on the first screen with the rest, 390 MB in all where a bare visit is 236 MB |
+| a Suzuki coupling, asked as the frontend's tab asks (a task, polled), both hosts stopped | 10 conditions in **104 ms**, the worker's start and 155 MB read from the browser's store included; 52 ms asked again. The first: potassium carbonate in ethanol and water at 54 degrees |
+| the worker ended, and asked again | the same answer in 103 ms, no host asked |
+| a request that is not a reaction | a failed task, and the bar says why |
+| the frontend's own tab, looked at in Chrome | the reaction arrives by the Tree Builder's own link (`/forward?tab=context&rxnsmiles=...`), and the tab fills: ten rows, structures drawn, the solvent scores marked |
+
+FERMENTER_PAGE
 
 ## What a second worker costs
 
 PLAN.md left this to be measured on the first port.
 
-RESULT_COST
+| | |
+|---|---|
+| the worker's WASM memory with the model loaded | **156.3 MB** (156,303,360 bytes, as the worker reports it), for 154.7 MB of weights. The floats are handed over once and kept as that one block; a copy a layer would have doubled it |
+| its code | 232 KB of WASM and 13 KB of JavaScript |
+| a second RDKit | none. The worker holds no chemistry. A reaction's two fingerprints are made by the runtime's worker and handed over as lists of bits, about a hundred numbers each |
+| starting it | 104 ms from the request to the answer on a laptop, of which reading the weights from the browser's store is 55 ms |
+| ending it | the memory goes back to the browser; the next request pays the 104 ms again |
+
+So the answer to the plan's question, for this module: a worker of its own
+costs its model and almost nothing else, provided it asks the worker that
+already has the chemistry for what needs chemistry. That is the shape to
+repeat. A module whose own code needs RDKit throughout (the atom mappers,
+the selectivity models) cannot be split this way, and the question stays
+open for those.
+
+The worker's JavaScript heap is not in the figure, and the hosted page
+cannot ask the browser for it (see "What is not covered").
 
 ## What is not covered
 

@@ -135,11 +135,13 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
                      {"smiles": CONDITIONS[0], "reagents": [], "n_conditions": 5}, tolerance=1e-4))
     out.append(_same("conditions, cleaned, reagents given and not read", "POST", cleaned,
                      {"smiles": CONDITIONS[0], "reagents": ["CCO"], "n_conditions": 5}, tolerance=1e-4))
-    refused = {"detail": "upstream's is pydantic's list of errors, the port's a sentence"}
-    out.append(_same("conditions, cleaned, with no reagents said", "POST", cleaned, {"smiles": CONDITIONS[0]}, ignore=refused))
+    # Refused by the gateway's own validation, 422 on both sides. Upstream's
+    # body is pydantic's list of errors and the request back; the port's is
+    # a sentence. That it was refused, and as what, is what is compared.
+    out.append(_same("conditions, cleaned, with no reagents said", "POST", cleaned, {"smiles": CONDITIONS[0]}, lens="status"))
     out.append(_same("conditions, with a field nobody reads", "POST", uncleaned,
-                     {"smiles": CONDITIONS[0], "reagents": []}, ignore=refused))
-    out.append(_same("conditions, with no reaction", "POST", uncleaned, {"n_conditions": 3}, ignore=refused))
+                     {"smiles": CONDITIONS[0], "reagents": []}, lens="status"))
+    out.append(_same("conditions, with no reaction", "POST", uncleaned, {"n_conditions": 3}, lens="status"))
     # What the module's route raises on, which its gateway answers 500 for.
     for index, smiles in enumerate(("CCO", "C((.OCC>>CCOC(C)=O", "CC(=O)O.OCC>>c1ccccc")):
         out.append(_same(f"conditions, not a reaction {index}", "POST", uncleaned, {"smiles": smiles}, lens="status"))

@@ -976,6 +976,52 @@ the same order over 75 molecules, model scores within 1.7e-5, and 2,603 of
   `Cache.put` with a message about the network. Worth a line for anyone
   whose first screen fails that way.
 
+## 6i. The first model after the search (2026-12-11)
+
+A person clicked the frontend's Condition Recommendation tab and the bar
+said `refused: not in this build`. `docs/equivalence/context_recommender.md`
+has what followed. What is worth a paragraph:
+
+- **The model was the small part.** Twenty-four dense layers, 155 MB,
+  ported in an afternoon and equal to upstream's TensorFlow service on the
+  first run that got past the type checker (run 126: 5580 conditions named
+  alike, in order). The decisions around it were the port: upstream cuts
+  the network into seven pieces and calls them 51 times a reaction, and
+  every one of those calls ends in "take the best k", which is a
+  comparison of floats.
+- **Upstream ranks by asking for ranks, and fails on a tie.** It calls
+  `scipy.stats.rankdata` and then looks for the integers 1 to 18 in the
+  result. Two equal scores share the rank 3.5, the lookup raises, a bare
+  `except` turns that into `[[]]`, the route unpacks two values from one,
+  and the caller gets a 500 with no reason. Not met in 310 reactions, and
+  not unreachable: the nearest two scores were 1.5e-4 apart. A candidate
+  for an upstream issue; not filed.
+- **Every failure upstream has here is a 500 with no words.** Not a
+  reaction, a molecule that cannot be read: one `except Exception` and a
+  log line nobody asking sees. The port fails the same requests and says
+  which and why, on the bar. Same answers, more said. Also a candidate.
+- **The solvent scores are a CSV split on commas**, so the one row whose
+  name has a comma in it (`"Reaxys Name DMF (N,N-dimethylformamide)"`, a
+  quoted field) is filed under the half before the comma and never
+  matched: a condition in the solvent so named gets no score where the
+  file means "unscored, 7". Small, and reproduced, since the port is held
+  to upstream. A third candidate.
+- **A second worker cost nothing but the model**, because it was given no
+  chemistry. The plan had worried that every module in its own worker
+  meant an RDKit each. This one asks the worker that already has RDKit for
+  two lists of bits and holds 156 MB of floats. That will not work for a
+  module that is chemistry all the way through.
+- **Fixing the tab showed the next refusal.** The bar holds one refusal at
+  a time, and behind the conditions request was a tooltip the same tab
+  asks for. Upstream serves three paragraphs of text from Python files;
+  they are now served here, and the build fails if they stop being
+  upstream's. The lesson is about the bar: a list would have shown both.
+- **The transcription could not have caught a shared misreading.** The
+  TensorFlow in nixpkgs no longer reads a Keras 2.0.2 model, so the
+  build-time probes are upstream's arithmetic rewritten in numpy by the
+  same reader who wrote the Rust. They agreed at once, which said little.
+  The fermenter's upstream is what made it evidence.
+
 ## 7. Open, as of this date
 
 - Thirty seconds of search on a slow machine: how many iterations, and

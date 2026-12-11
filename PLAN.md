@@ -433,7 +433,7 @@ greyed-out checkbox so the gap is visible.
 | `retro_augmented_transformer`, `retro_graph2smiles`, and the three forward predictors | they decode a sequence, so they need beam search (below). Hardest to port, and template relevance already covers one-step retro |
 | `retro_retrosim` | similarity retrieval over the whole reaction corpus: the largest data dependency for the least marginal benefit here |
 | the `reactions.*.json.gz` corpora | only needed to show literature precedents beside a predicted step. A good UI touch, and among the biggest files |
-| `context_recommender` / `context_quarc` | predicts reaction conditions, which is what makes a route actionable. The most tempting omission; treat as the first thing after parity of the search |
+| `context_recommender`'s v2 models / `context_quarc` | predict reaction conditions. The v1 model, which is what the frontend asks by default, is ported (2026-12-11, `docs/equivalence/context_recommender.md`); these are other networks with other weights, one a graph network |
 | `solubility`, `fastsolv`, `site_selectivity`, `general_selectivity`, `impurity_predictor`, `descriptors`, `qm_descriptors` | independent tools that share the suite. None feeds the retro search |
 | `ocsr_molscribe` | image-to-structure; wanted for parity, not for a route |
 
@@ -1764,7 +1764,9 @@ and each gets its comparison before it gets its checkbox.
 2. **Small fingerprint networks**: `context_recommender` / `context_quarc`,
    `solubility` / `fastsolv`, `descriptors`. `context_recommender` is the
    first of these worth doing: it predicts reaction conditions, which is what
-   turns a route into something a chemist can run.
+   turns a route into something a chemist can run. **Its v1 model is done,
+   2026-12-11** (run 126): the frontend's Condition Recommendation tab
+   answers. Its v2 models and QUARC are not.
 3. **Graph networks**: `atom_map_wln`, `forward_wldn5`, `site_selectivity`,
    `general_selectivity`, `qm_descriptors`, and the chemprop-based modules.
    `atom_map_rxnmapper` joins them here, handed over by phase 4's read: it is
@@ -1808,12 +1810,27 @@ every port so that it can later, without a redesign:
    is the page's; what was approved is in the browser's store, so starting a
    worker again reads a disk and asks no host.
 
-Not decided, and to be measured on the first port before the rule is held
-to: what a second worker costs. Each holds its own copy of whatever
-chemistry it needs (RDKit under Emscripten is the large one), in download
-kept once but in memory once per worker. If that is more than an idle
-module would give back, small modules share a worker by group and the
-group is what unloads.
+**Measured on the first port, 2026-12-11** (`context_recommender`'s v1
+model, `docs/equivalence/context_recommender.md`): a second worker cost
+its model and almost nothing else, 156.3 MB of WASM memory for 154.7 MB of
+weights and 232 KB of code, because it holds no chemistry. A reaction's
+fingerprints are made by the runtime's worker, which has RDKit, and handed
+over as lists of bits. Started by the first request that needs it (104 ms
+on a laptop, the weights read from the browser's store), ended from the
+amnesic view, started again by the next request with no host asked. So the
+rule holds for a module shaped like this one, and the shape to repeat is:
+the model in its own worker, the chemistry asked of the worker that has it.
+
+Still not decided: a module whose own code needs RDKit throughout (the
+atom mappers, the selectivity models) cannot be split that way. Whether
+those share a worker by group is to be measured on the first of them.
+
+What this port added to the rule's vocabulary: a dataset of kind `module`
+in the manifest, a profile's `modules`, a first-screen row and a row under
+Datasets in the amnesic view with Allow and Unload. A module not chosen is
+refused by name with its size and terms. Its answers are not kept in a
+session: a recording of a model's answer does not replay without the
+model, and nothing asked for it.
 
 Not started: unloading when idle, and moving the template sets out of the
 runtime worker. The second is the one that would free the most.
