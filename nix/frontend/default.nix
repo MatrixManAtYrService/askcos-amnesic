@@ -182,7 +182,10 @@ let
       cp ${modulesList} $out/amnesic-modules.json
       list_files $out
     '';
-  site = siteOf { sets = allSets; };
+  # BKMS's precedent counts with it, as the node runtime has them
+  # (`nix/live`) and upstream's stack on the fermenter is seeded: a search
+  # in a tab and one under node are then told the same counts.
+  site = siteOf { sets = allSets; precedents = [ "precedents_bkms" ]; };
   # What goes to a public host first: `pistachio` is a gigabyte whose terms
   # are unconfirmed, and stays out until somebody asks for it by a link.
   # Its buyables are the vendors' catalogues upstream's hosted instance
