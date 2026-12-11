@@ -39,6 +39,8 @@ let
     modelDirs = lib.mapAttrs (_: set: "${set.onnx}") models;
     filterDir = "${weights.fastFilter.weights}";
     scorerDir = "${weights.scscore.weights}";
+    # The condition recommender's weights: read when a step first asks it.
+    contextDir = "${weights.contextRecommender.weights}";
     duckdbDir = "${duckdb.node}";
     ortDir = "${ort}";
     pricerDir = "${pricerFiles}";

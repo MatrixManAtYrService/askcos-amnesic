@@ -7,7 +7,7 @@ first screen (`web/shell/init.mjs`) that says what would be fetched, from
 where and on what terms, and fetches it once approved; a link carries a
 configuration in its fragment (`amnesic/profile.mjs`). One headless
 Chromium, the app under `/askcos-amnesic/` answered as GitHub's Pages
-answers, the data on another port (`nix run .#browser-hosted`), eight visits
+answers, the data on another port (`nix run .#browser-hosted`), nine visits
 and these claims:
 
 - *Nothing is fetched until it is approved.* A bare visit is shown the
@@ -47,6 +47,16 @@ and these claims:
   askcos.mit.edu shows a guest. A fresh browser by a link that ticks one
   vendor is offered that one, fetches no other's file, and answers from it
   alone.
+
+- *Conditions are refused by name where the module was not chosen, and
+  answered by a worker of its own where it was.* The condition recommender
+  is 155 MB that no search needs. A bare visit asked for conditions is told
+  which module, what it costs and where to allow it. A fresh browser by a
+  link that names the module fetches it with the rest, and with both hosts
+  gone a Suzuki coupling asked as the frontend's tab asks is answered; the
+  module's worker is ended and the next request starts it again from what
+  the browser kept. That the conditions *are upstream's* is
+  `context_recommender_matches`'s claim.
 
 Upstream's stack is not asked anything, and nothing is seeded: the catalogue
 is built from upstream's four seed files by the conversion that was checked
@@ -408,6 +418,53 @@ def hosted_site(x: FlowExperiment, p: Params) -> dict[str, object]:
                 f"the folder and checked, no other origin asked, the same {len(moved['hashes'])} dataset hash(es), the session there before "
                 f"anything was asked, the same answers, and {new['precursors']} precursor(s) for a molecule the session did not hold. "
                 "The browser's own folder dialog is not driven",
+            )
+        )
+
+    # -- reaction conditions, where the module was chosen ----------------------------------
+    what = "conditions are refused by name where the module was not chosen, and answered by a worker of its own where it was"
+    module = "context_recommender"
+    chose = said["with_conditions"]
+    bare = _steps(first).get("conditions", {})
+    got = _steps(chose).get("conditions", {})
+    fetched = (chose.get("data") or {}).get("byHost", {})
+    told, again_told = got.get("told") or {}, got.get("reloaded_told") or {}
+    refusal = (bare.get("first") or {}).get("detail") or ""
+    if bare.get("threw") or got.get("threw"):
+        claims.append(("refuted", what, f"the step threw: {bare.get('threw') or got.get('threw')}"))
+    elif bare.get("chosen") or not bare.get("offered") or bare["first"].get("status") != 422 \
+            or module not in refusal or "MB" not in refusal or "amnesic view" not in refusal:
+        claims.append(("refuted", what, f"a bare visit, asked for conditions: {bare}"))
+    elif module not in chose["init"]["before"]["profile"].get("modules", []) \
+            or "kept" not in chose["init"]["after"]["notes"].get(module, ""):
+        claims.append(("refuted", what, f"the link's first screen: {chose['init']['before']['profile']}, {chose['init']['after']['notes']}"))
+    elif chose["init"]["failed"] or len(chose["init"]["unplugged"]) != 2:
+        claims.append(("undecided", what, f"it did not run with both hosts stopped: {chose['init']['failed']}, {chose['init']['unplugged']}"))
+    elif (got.get("first") or {}).get("state") != "SUCCESS" or len(got["first"]["conditions"]) != 10 or not got.get("shape"):
+        claims.append(("refuted", what, f"asked as the frontend asks, with the module chosen: {got.get('first')}"))
+    elif got["first"]["conditions"][0][1:4] != ["CCO.O", "O=C([O-])[O-].[K+]", ""]:
+        claims.append(("refuted", what, f"a Suzuki coupling's first condition: {got['first']['conditions'][0]}"))
+    elif not got.get("same") or not got.get("unloaded") or not got.get("reloaded_same"):
+        claims.append(("refuted", what, f"asked again {got.get('same')}, unloaded {got.get('unloaded')}, loaded again {got.get('reloaded_same')}"))
+    elif told.get("data", {}).get("requests") or again_told.get("data", {}).get("requests") \
+            or not again_told.get("data", {}).get("fromStoreBytes"):
+        claims.append(("refuted", what, f"the worker's data: {told.get('data')}, and started again {again_told.get('data')}"))
+    elif (got.get("not_a_reaction") or {}).get("state") != "FAILURE" or "not reactants>agents>product" not in (got.get("bar") or ""):
+        claims.append(("refuted", what, f"a request that is not a reaction: {got.get('not_a_reaction')}, and the bar said {got.get('bar')!r}"))
+    elif (got.get("cleaned") or {}).get("status") != 200 or len(got["cleaned"]["result"]) != 3 or (got.get("v2") or {}).get("status") != 501:
+        claims.append(("refuted", what, f"the cleaned route {got.get('cleaned')}, a v2 route {got.get('v2')}"))
+    else:
+        claims.append(
+            (
+                "confirmed",
+                what,
+                f"a bare visit: 422, {refusal!r}. By a link that names the module: fetched with the rest "
+                f"({sum(fetched.values()) / 1e6:.0f} MB in all), and with both hosts gone a Suzuki coupling asked as the frontend's tab asks "
+                f"answered {len(got['first']['conditions'])} conditions in {got['first']['ms']} ms, the worker's start and "
+                f"{told['data']['fromStoreBytes'] / 1e6:.0f} MB read from the browser included, and {got['again']['ms']} ms again; the first is "
+                f"{got['first']['conditions'][0]}. The worker's WASM memory is {told['memory'] / 1e6:.0f} MB. Ended and asked again: the same "
+                f"answer in {got['reloaded']['ms']} ms, no host asked. Not a reaction: a failed task, and the bar says why. "
+                "The cleaned route answers; a v2 route is a 501 by name",
             )
         )
 

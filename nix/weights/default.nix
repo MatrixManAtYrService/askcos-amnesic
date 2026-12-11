@@ -16,6 +16,9 @@ let
   # `tf2onnx` is deliberately absent: it segfaults on import on darwin, which
   # is what turned this model from a conversion into a port.
   tensorflowPython = pkgs.python3.withPackages (ps: [ ps.tensorflow ps.numpy ps.rdkit ]);
+  # The condition recommender's weights are HDF5, which h5py reads; RDKit is
+  # for the probes' fingerprints, as it is for fast_filter's.
+  h5Python = pkgs.python3.withPackages (ps: [ ps.h5py ps.numpy ps.rdkit ]);
 
   # .mar -> { model.onnx, templates.jsonl, meta.json }
   convert = name: file: pkgs.runCommand "template-relevance-${name}-onnx"
@@ -64,6 +67,31 @@ in
         ${inputs.fast-filter}/data/models/fast_filter/1 \
         ${../../corpus/fast_filter.txt} \
         $out
+    '';
+  };
+
+  # The v1 condition recommender (`context_recommender`'s `/api/v1` routes,
+  # which is what upstream's frontend asks). Its weights are not in the
+  # module's repository: `scripts/download_trained_models.sh` fetches this
+  # archive. The module's README: "Models are released under the same license
+  # as the source code (MIT license)."
+  contextRecommender = rec {
+    name = "context_recommender";
+    licence = "MIT (the module's README: its models are under the source's licence)";
+    bundle = true;
+    tier = "open";
+    file = pkgs.fetchurl {
+      name = "context_recommender_v1.tar.gz";
+      url = "https://www.dropbox.com/scl/fi/97g21iqzxz4gw4l83xjye/v1.tar.gz?rlkey=orny64sno8kd3cbspgbs53qd0&dl=1";
+      hash = "sha256-QJ2L5KlbrHAQIeeZ08SvG2X89+mTsJ0AQCsRT9WUJs4=";
+    };
+    # As upstream's script unpacks it: a directory `v1`.
+    v1 = pkgs.runCommand "context-recommender-v1" { } ''
+      mkdir -p $out
+      tar xzf ${file} -C $out --strip-components=1
+    '';
+    weights = pkgs.runCommand "context-recommender-weights" { nativeBuildInputs = [ h5Python ]; } ''
+      python ${./convert_context.py} ${v1} ${../../corpus/fast_filter.txt} $out
     '';
   };
 

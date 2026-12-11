@@ -63,6 +63,10 @@ check("canonSmiles", chem.canonSmiles("OC(=O)c1ccccc1OC(C)=O", true), "CC(=O)Oc1
 check("canonSmiles strips maps", chem.canonSmiles("[CH3:1][OH:2]", true), "CO");
 check("canonSmiles keeps maps", chem.canonSmiles("[CH3:1][OH:2]", false), "[CH3:1][OH:2]");
 check("canonSmiles rejects junk", chem.canonSmiles("not a smiles", true), "");
+check("unmappedSmiles strips maps", chem.unmappedSmiles("[CH3:1][OH:2]"), "CO");
+check("unmappedSmiles keeps every fragment", chem.unmappedSmiles("OCC.[CH3:1]C(=O)O"), "CC(=O)O.CCO");
+check("unmappedSmiles of nothing is nothing", chem.unmappedSmiles(""), "");
+check("unmappedSmiles rejects junk", chem.unmappedSmiles("not a smiles"), null);
 check("morganBits rejects junk", chem.morganBits("not a smiles", 2, 2048, true), null);
 const bits = chem.morganBits("CC(=O)Oc1ccccc1C(=O)O", 2, 2048, true);
 check("morganBits is sorted and in range",

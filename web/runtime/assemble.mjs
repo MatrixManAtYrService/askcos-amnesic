@@ -18,6 +18,7 @@
 //
 // The inference backend is ONNX Runtime Web's CPU-WASM build in both places,
 // not onnxruntime-node, so the logits under node are the tab's logits.
+import { reactionBits } from "./context.mjs";
 import { makeServices, expandLive } from "./expand.mjs";
 import { searchLive } from "./search.mjs";
 import { sha256 } from "../../amnesic/digest.mjs";
@@ -266,6 +267,9 @@ export function assembleLazily(io, { models = ["bkms_metabolic"] } = {}) {
         priced: held.priced,
         sources: held.sources,
         precedents: held.counted,
+        // A reaction's fingerprints as the condition recommender takes
+        // them, by the models' chemistry.
+        reactionBits: (smiles, params) => reactionBits(chem, params, smiles),
       },
       versions: {
         rdkit: chem.rdkitVersion(),

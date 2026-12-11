@@ -12,6 +12,10 @@ let
   # these from the manifest.
   measuredMemory = { bkms_metabolic = 1150000000; pistachio = 4410000000; reaxys = 1450000000; };
   sets = { inherit (weights.templateRelevance) bkms_metabolic pistachio reaxys; };
+  # The condition recommender's WASM memory with the model loaded, as its
+  # worker reported it in a browser (docs/equivalence/context_recommender.md):
+  # the weights once, and little else. The worker's own heap is not in it.
+  contextMemory = 156303360;
 
   # manifest.mjs beside the two files it imports.
   tool = pkgs.runCommand "amnesic-manifest-tool" { } ''
@@ -56,6 +60,25 @@ let
       files = {
         "scorer/meta.json" = "${weights.scscore.weights}/meta.json";
         "scorer/weights.bin" = "${weights.scscore.weights}/weights.bin";
+      };
+    };
+    # A module of upstream's that came with data of its own. It is no
+    # search's, so a page fetches it only where a visitor asked for it.
+    # `memory` is its own worker's with it loaded, and not the page's.
+    context_recommender = part {
+      name = "context_recommender";
+      kind = "module";
+      does = "reaction conditions for a reaction (the v1 model)";
+      inherit (weights.contextRecommender) licence tier;
+      derived_from = {
+        name = "askcos2 context_recommender, v1.tar.gz";
+        url = weights.contextRecommender.file.url;
+        sha256 = weights.contextRecommender.file.outputHash;
+      };
+      memory = contextMemory;
+      files = {
+        "context/meta.json" = "${weights.contextRecommender.weights}/meta.json";
+        "context/weights.bin" = "${weights.contextRecommender.weights}/weights.bin";
       };
     };
     # Six rows, so that a page with nothing else answers. The real catalogue
@@ -217,9 +240,10 @@ let
   # `catalogues` names the buyables: the six-row fixture unless said, which a
   # run lays its own over; `allCatalogues` for the vendors'.
   # `precedents` names the precedent counts: none unless said.
-  of = { sets, catalogues ? [ "buyables" ], precedents ? [ ], sources ? [ "data/" ] }: pkgs.runCommand "amnesic-data" { } ''
+  # `modules` names the modules with data of their own: none unless said.
+  of = { sets, catalogues ? [ "buyables" ], precedents ? [ ], modules ? [ ], sources ? [ "data/" ] }: pkgs.runCommand "amnesic-data" { } ''
     ${node} ${tool}/manifest.mjs join $out ${pkgs.writeText "sources.json" (builtins.toJSON sources)} \
-      ${lib.concatMapStringsSep " " (name: "${(parts // vendorParts // precedentParts).${name}}") (sets ++ always ++ catalogues ++ precedents)}
+      ${lib.concatMapStringsSep " " (name: "${(parts // vendorParts // precedentParts).${name}}") (sets ++ always ++ catalogues ++ precedents ++ modules)}
   '';
 
   # A data directory as a host serves it, from `of`'s output: the chunks,
@@ -255,6 +279,7 @@ in
   allSets = lib.attrNames sets;
   allCatalogues = lib.attrNames vendors;
   allPrecedents = lib.attrNames precedentSeed;
+  allModules = [ "context_recommender" ];
   inherit byVendor precedentFiles;
 
   # A run's own catalogue, handed to a page as data it names: a manifest

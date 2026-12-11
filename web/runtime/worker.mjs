@@ -26,47 +26,9 @@
 // chunks, after the manifest's own. `manifest` names one that is not the
 // page's own, as `{ url, sha256 }`.
 import { serve } from "../../amnesic/rpc.mjs";
-import { directoryStore, makeData, readManifest } from "../../amnesic/data.mjs";
-import { sha256 } from "../../amnesic/digest.mjs";
-import { folderFetch, folderManifest } from "../../amnesic/folder.mjs";
 import { assembleLazily } from "./assemble.mjs";
-
-// The origin's private directory, where the browser has one to give. A
-// private window may refuse, and then nothing is kept and everything works.
-async function originStore() {
-  try {
-    return directoryStore(await navigator.storage.getDirectory(), "origin storage");
-  } catch {
-    return null;
-  }
-}
-
-// The manifest is the page's own, beside the runtime, unless another is
-// named: by its address and the hash of its text, and then it is used only
-// if it hashes to that.
-//
-// Or it is a folder's (`amnesic/folder.mjs`), `{ text, chunks }`: its
-// manifest's text and its chunks as files. Then the folder is the one
-// source, read and checked as a host is, and no host is asked for data.
-async function openData(base, sources, named, folder = null) {
-  if (folder) {
-    return makeData({
-      manifest: await folderManifest(folder.text), sources, store: await originStore(), fetch: folderFetch(folder.chunks),
-    });
-  }
-  const at = named?.url ?? new URL("manifest.json", base).href;
-  const response = await fetch(at, { cache: "no-cache" });
-  if (!response.ok) throw new Error(`${at}: ${response.status}`);
-  const text = await response.text();
-  if (named) {
-    const got = await sha256(text);
-    if (got !== named.sha256) {
-      throw new Error(`${new URL(at).host} served another manifest (hashing to ${got.slice(0, 12)}…, not ${named.sha256.slice(0, 12)}…)`);
-    }
-  }
-  const manifest = await readManifest(text, at);
-  return makeData({ manifest, sources, store: await originStore() });
-}
+import { reactionBits } from "./context.mjs";
+import { openData } from "./open.mjs";
 
 // `catalogues` names the buyables' datasets to read, or is null for every
 // one the manifest has. `precedents` names the precedent counts to read, or
@@ -190,12 +152,17 @@ const need = () => {
   return lazy;
 };
 let sets = [];
+// The modules with data of their own that the manifest has: each is a
+// worker of its own, started by the page (`tab.mjs`), and is only listed
+// here.
+let parts = [];
 let data = null;
 const state = () => ({
   timings: { ...need().timings },
   loaded: need().loaded(),
   models: sets.map((one) => one.name),
   sets,
+  parts,
   data: data.report(),
 });
 // The datasets as they stand: a template set is among them once it has loaded.
@@ -229,6 +196,9 @@ serve(self, {
       .filter(([, one]) => one.kind === "template_set")
       .map(([name, one]) => ({ name, download: one.download, memory: one.memory, licence: one.licence, tier: one.tier }));
     sets = models ? models.map((name) => listed.find((one) => one.name === name) ?? { name }) : listed;
+    parts = Object.entries(data.manifest.datasets)
+      .filter(([, one]) => one.kind === "module")
+      .map(([name, one]) => ({ name, download: one.download, memory: one.memory, licence: one.licence, tier: one.tier }));
     lazy = assembleLazily(io, { models: sets.map((one) => one.name) });
     await lazy.replay();
     return state();
@@ -269,4 +239,7 @@ serve(self, {
   chemistry: (op, ...args) => need().chemistry(op, ...args),
   sources: async () => (await need().catalogue()).sources(),
   precedents: async (list, named = null) => (await need().catalogue()).counted(list, named),
+  // A reaction's two fingerprints for the condition recommender, whose
+  // model is in a worker of its own and whose chemistry is this one's.
+  reactionBits: async (smiles, params) => reactionBits((await need().scoring()).chem, params, smiles),
 });

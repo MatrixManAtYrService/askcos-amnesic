@@ -301,6 +301,72 @@
       return { address: shown, same: canonical(read) === canonical(window.amnesicShell.init.profile()), sets: read.sets, start: read.start };
     });
 
+    // Reaction conditions, as the frontend's Condition Recommendation tab
+    // asks for them: a task through the frontend's own fetch, polled. The
+    // module is a download no search needs, so a visit that did not choose
+    // it is refused by name; one that did is answered, by a worker of the
+    // module's own, which is then ended and asked again.
+    await step("conditions", async () => {
+      const name = "context_recommender";
+      const inside = frame.contentWindow;
+      await until("the frontend's fetch", () => inside.amnesicFetch, 180_000);
+      const post = (path, body) =>
+        inside.amnesicFetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const ask = async (smiles) => {
+        const started = performance.now();
+        const submitted = await post("/api/context-recommender/v1/condition-uncleaned/call-async",
+          { smiles, n_conditions: 10, with_smiles: false, return_scores: true });
+        const said = await submitted.json();
+        if (!submitted.ok) return { status: submitted.status, detail: said?.detail ?? null };
+        for (;;) {
+          const polled = await (await inside.amnesicFetch(`/api/legacy/celery/task/${said}/`)).json();
+          if (polled.complete || polled.failed) {
+            return {
+              status: 200,
+              state: polled.state,
+              ms: Math.round(performance.now() - started),
+              conditions: polled.output?.result?.conditions ?? null,
+              scores: polled.output?.result?.scores ?? null,
+              detail: polled.failed ? String(polled.output).slice(0, 300) : null,
+            };
+          }
+          await sleep(50);
+        }
+      };
+      const listed = () => tab.parts.list().find((one) => one.name === name) ?? null;
+      const suzuki = "OB(O)c1ccccc1.Brc1ccc(C)cc1>>Cc1ccc(-c2ccccc2)cc1";
+      const out = {
+        chosen: (window.amnesicShell.init.profile().modules ?? []).includes(name),
+        offered: Boolean(listed()),
+        before: listed(),
+        first: await ask(suzuki),
+      };
+      if (out.first.state !== "SUCCESS") return out;
+      out.loaded = listed().loaded;
+      out.told = await tab.parts.told(name);
+      out.again = await ask(suzuki);
+      out.same = JSON.stringify(out.again.conditions) === JSON.stringify(out.first.conditions);
+      // What the frontend reads off a condition: six fields, in this order.
+      out.shape = out.first.conditions.every((one) => one.length === 6 && typeof one[0] === "number" && typeof one[5] === "boolean");
+      // A reaction that is not one fails as a task, and the bar says why.
+      out.not_a_reaction = await ask("CCO");
+      out.bar = tab.calls.filter((call) => call.detail).slice(-1)[0]?.detail ?? null;
+      // Ended, its memory is given back; asked again, it starts again from
+      // what this browser kept, with no host there to ask.
+      await tab.parts.stop(name);
+      out.unloaded = !listed().loaded;
+      out.reloaded = await ask(suzuki);
+      out.reloaded_same = JSON.stringify(out.reloaded.conditions) === JSON.stringify(out.first.conditions);
+      out.reloaded_told = await tab.parts.told(name);
+      // The other route of the same model.
+      const cleaned = await post("/api/context-recommender/v1/condition-cleaned/call-sync", { smiles: suzuki, reagents: [], n_conditions: 3 });
+      out.cleaned = { status: cleaned.status, result: (await cleaned.json())?.result ?? null };
+      // A v2 route is another model, and is not here.
+      const v2 = await post("/api/context-recommender/v2/condition/FP/call-sync", { smiles: suzuki, reagents: [], n_conditions: 3 });
+      out.v2 = { status: v2.status, detail: (await v2.json())?.detail ?? null };
+      return out;
+    });
+
     // Built from a folder, everything above is in the folder's session and
     // was replayed. Something the session does not hold has to be worked
     // out, from the folder's data.

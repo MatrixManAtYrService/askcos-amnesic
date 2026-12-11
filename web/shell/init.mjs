@@ -126,9 +126,12 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
     Object.entries(manifest.datasets).filter(([, one]) => one.kind === "catalogue").map(([name, one]) => ({ name, ...one }));
   const precedents = () =>
     Object.entries(manifest.datasets).filter(([, one]) => one.kind === "precedents").map(([name, one]) => ({ name, ...one }));
+  const modules = () =>
+    Object.entries(manifest.datasets).filter(([, one]) => one.kind === "module").map(([name, one]) => ({ name, ...one }));
+  const chosenModules = () => profile.modules ?? [];
   const needed = () =>
     Object.entries(manifest.datasets)
-      .filter(([, one]) => one.kind !== "template_set" && one.kind !== "catalogue" && one.kind !== "precedents")
+      .filter(([, one]) => !["template_set", "catalogue", "precedents", "module"].includes(one.kind))
       .map(([name, one]) => ({ name, ...one }));
   const codeBytes = () => (files?.files ?? []).reduce((sum, one) => sum + one.size, 0);
   const total = () =>
@@ -136,6 +139,7 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
     needed().reduce((sum, one) => sum + (one.download ?? 0), 0) +
     catalogues().filter((one) => profile.catalogues.includes(one.name)).reduce((sum, one) => sum + (one.download ?? 0), 0) +
     precedents().filter((one) => profile.precedents.includes(one.name)).reduce((sum, one) => sum + (one.download ?? 0), 0) +
+    modules().filter((one) => chosenModules().includes(one.name)).reduce((sum, one) => sum + (one.download ?? 0), 0) +
     sets().filter((one) => profile.sets.includes(one.name)).reduce((sum, one) => sum + (one.download ?? 0), 0);
 
   async function readManifestFor(wanted) {
@@ -229,6 +233,29 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
         hosts,
       ]);
     });
+    // A module of upstream's that came with data of its own: what it adds,
+    // in upstream's name for it. A search needs none of them, so none is
+    // ticked unless a link asks; one left unticked is refused by name until
+    // it is allowed in the amnesic view.
+    const moduleRows = modules().map((one) => {
+      const box = el("input", {
+        type: "checkbox", id: `amnesic-module-${one.name}`, checked: chosenModules().includes(one.name), disabled: !choosing,
+        onchange: () => {
+          const next = box.checked ? [...chosenModules(), one.name] : chosenModules().filter((name) => name !== one.name);
+          profile = against({ ...profile, modules: next }, manifest).profile;
+          render();
+        },
+      });
+      return line(one.name, [
+        box,
+        el("label", { for: `amnesic-module-${one.name}` }, el("strong", {}, one.name),
+          el("div", { class: "amnesic-note" }, `${one.does ?? "a module"}; no search needs it, and without it what asks it is refused`)),
+        size(one.download),
+        el("span", {}, size(one.memory), one.memory ? el("div", { class: "amnesic-note" }, "its own, while loaded") : ""),
+        el("span", {}, one.licence ?? "", one.derived_from?.name ? el("div", { class: "amnesic-note" }, `from ${one.derived_from.name}`) : ""),
+        hosts,
+      ]);
+    });
     const neededRows = needed().map((one) =>
       line(one.name, [
         el("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `${one.name}, always fetched` }),
@@ -304,7 +331,7 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
       el("h2", {}, "What is fetched"),
       el("table", {},
         el("tr", {}, ...["", "", "download", "memory, page and all", "terms", "from", ""].map((head) => el("th", {}, head))),
-        ...setRows, ...catalogueRows, ...precedentRows, ...neededRows, ...codeRows),
+        ...setRows, ...catalogueRows, ...precedentRows, ...moduleRows, ...neededRows, ...codeRows),
       el("h2", {}, "What a search starts from"),
       el("p", {},
         el("label", { for: "amnesic-init-set" }, "template set "), startSet,

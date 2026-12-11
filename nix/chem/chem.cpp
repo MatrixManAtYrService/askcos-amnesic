@@ -4,6 +4,7 @@
 // module rewritten in Rust or JS can make the same calls the Python made:
 //   canonSmiles      template_relevance/utils.py canonicalize_smiles
 //   morganBits       AllChem.GetMorganFingerprintAsBitVect
+//   unmappedSmiles   context_recommender/app/v1/services/predictor.py smiles_to_fp
 //   Template/Product rdchiralReaction / rdchiralReactants
 //   Template.run     rdchiralRun(rxn, prod, return_mapped=False)
 //   Template.runMapped  rdchiralRun(..., return_mapped=True)
@@ -91,6 +92,21 @@ std::string canonSmiles(const std::string& input, bool removeAtomMaps) {
         auto again = parse(out);
         if (again) out = RDKit::MolToSmiles(*again, true);
         return out;
+    });
+}
+
+// One side of a reaction as the condition recommender spells it before it
+// fingerprints it: parsed, its atom maps cleared, written once. Not
+// `canonSmiles`, which strips whitespace first and writes twice; a molecule
+// whose stereo changes on the second writing would be fingerprinted as
+// another. null when the SMILES does not parse, where upstream's Python
+// raises on `None.GetAtoms()`.
+val unmappedSmiles(const std::string& smiles) {
+    return guarded("unmappedSmiles", [&] {
+        auto mol = parse(smiles);
+        if (!mol) return val::null();
+        for (auto atom : mol->atoms()) atom->setAtomMapNum(0);
+        return val(RDKit::MolToSmiles(*mol, true));
     });
 }
 
@@ -280,6 +296,7 @@ EMSCRIPTEN_BINDINGS(askcos_chem) {
     function("rdkitVersion", &rdkitVersion);
     function("canonSmiles", &canonSmiles);
     function("morganBits", &morganBits);
+    function("unmappedSmiles", &unmappedSmiles);
     function("rmsMolwt", &rmsMolwt);
     function("numRings", &numRings);
     function("shape", &shape);

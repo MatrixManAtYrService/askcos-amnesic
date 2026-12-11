@@ -20,6 +20,8 @@
 import { client } from "../../amnesic/rpc.mjs";
 import { makeJobs } from "../../amnesic/jobs.mjs";
 import { loadStore, makeStore } from "../../amnesic/state.mjs";
+import { Refused } from "../../amnesic/dispatch.mjs";
+import { NAME as CONDITIONS, makeConditions } from "./context.mjs";
 import { makeGateway } from "./gateway.mjs";
 
 // The memory of a page with a set loaded, at or above which the set waits
@@ -42,8 +44,10 @@ const HEAVY = 2e9;
 // left out, every catalogue the manifest has. `precedents` names the
 // precedent counts to read; left out, the ones anybody may use. `folder`
 // is a folder to read the data from in place of any host, as
-// `{ text, chunks }` (`amnesic/folder.mjs`).
-export async function bootTab({ base, models = null, sources = [], build = {}, eager = false, enabled = null, catalogues = null, precedents = null, manifest = null, folder = null }) {
+// `{ text, chunks }` (`amnesic/folder.mjs`). `parts` names the modules with
+// data of their own that may be asked (upstream's names for them, as
+// `context_recommender`); left out, none.
+export async function bootTab({ base, models = null, sources = [], build = {}, eager = false, enabled = null, catalogues = null, precedents = null, manifest = null, folder = null, parts = null }) {
   const worker = new Worker(new URL("web/runtime/worker.mjs", base), { type: "module" });
   const failed = new Promise((_, reject) => {
     worker.addEventListener("error", (event) => reject(new Error(`the runtime worker failed: ${event.message}`)));
@@ -138,6 +142,7 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
     priced: (...args) => remote.call("priced", ...args),
     sources: () => remote.call("sources"),
     precedents: (...args) => remote.call("precedents", ...args),
+    reactionBits: (...args) => remote.call("reactionBits", ...args),
   };
   const runtime = Object.fromEntries(
     Object.entries(modules).map(([name, call]) => [name, whileRecording("module", name, call)])
@@ -192,7 +197,77 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
       "; allow it in the amnesic view before asking it anything"
     );
   };
-  const gateway = makeGateway({ runtime, store, jobs, models: info.models, withheld });
+
+  // -- the modules with a worker of their own -------------------------------------
+  // A module that came with data of its own is a worker of its own
+  // (`context_worker.mjs`), started when a request first needs it and not
+  // before. One that was not chosen is known and refused, with its cost
+  // and its terms, until it is allowed; as with a template set, the page
+  // forgets the permission when it is reloaded. Stopping one ends its
+  // worker, which is the only way its memory comes back, and the next
+  // request starts it again from what this browser kept.
+  const WORKERS = { [CONDITIONS]: "web/runtime/context_worker.mjs" };
+  const chosen = new Set(parts ?? []);
+  const running = {};
+  const start = (name) =>
+    (running[name] ??= (async () => {
+      const one = { worker: new Worker(new URL(WORKERS[name], base), { type: "module" }) };
+      const died = new Promise((_, reject) => {
+        one.worker.addEventListener("error", (event) => reject(new Error(`the ${name} worker failed: ${event.message}`)));
+      });
+      one.remote = client(one.worker);
+      try {
+        one.told = await Promise.race([one.remote.call("boot", { base, sources, manifest, folder }), died]);
+      } catch (error) {
+        one.worker.terminate();
+        throw error;
+      }
+      one.ready = true;
+      return one;
+    })().catch((error) => {
+      delete running[name];
+      throw error;
+    }));
+  const megabytes = (bytes) => `${(bytes / 1e6).toFixed(0)} MB`;
+  const own = {
+    list: () =>
+      (info.parts ?? []).map((one) => ({ ...one, allowed: chosen.has(one.name), loaded: Boolean(running[one.name]) })),
+    allow(name) {
+      if (!(info.parts ?? []).some((one) => one.name === name)) throw new Error(`no module ${name}`);
+      chosen.add(name);
+    },
+    // What a loaded module said of itself as it started: its hash, what
+    // loading took, and where its data came from. Null for one not loaded.
+    async told(name) {
+      return running[name] ? (await running[name]).told : null;
+    },
+    async stop(name) {
+      const one = running[name];
+      delete running[name];
+      if (one) (await one.catch(() => null))?.worker.terminate();
+    },
+  };
+  const conditions = makeConditions({
+    async model({ load = true } = {}) {
+      const one = (info.parts ?? []).find((part) => part.name === CONDITIONS);
+      if (!one) throw new Refused(422, `not in this build: the data this page was built from has no ${CONDITIONS}`);
+      if (!chosen.has(CONDITIONS)) {
+        throw new Refused(422,
+          `the module ${CONDITIONS} was not chosen for this session (a ${megabytes(one.download ?? 0)} download` +
+          (one.licence ? `; its terms: ${one.licence}` : "") +
+          "); allow it in the amnesic view before asking it anything");
+      }
+      if (!load) return null;
+      const { remote: there, told } = await start(CONDITIONS);
+      return {
+        params: told.params,
+        uncleaned: (...args) => there.call("uncleaned", ...args),
+        cleaned: (...args) => there.call("cleaned", ...args),
+      };
+    },
+    bitsOf: (smiles, params) => runtime.reactionBits(smiles, params),
+  });
+  const gateway = makeGateway({ runtime, store, jobs, models: info.models, withheld, conditions });
 
   // -- the session file ---------------------------------------------------------
   // Saving is the store as it stands. Loading reads a file's operations into
@@ -267,5 +342,5 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
   // Fetch files into the browser's store ahead of any question, so that
   // answering one asks no host.
   const keep = (paths) => remote.call("keep", paths);
-  return { ...gateway, dispatch, store, jobs, runtime, info, worker, live, refresh, session, sets, debug, keep };
+  return { ...gateway, dispatch, store, jobs, runtime, info, worker, live, refresh, session, sets, parts: own, debug, keep };
 }

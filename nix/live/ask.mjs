@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { loadRuntime } from "./load.mjs";
+import { loadRuntime, nodeIo } from "./load.mjs";
 
 const [dirsPath, cataloguePath, stepsPath, outPath, modelArg] = process.argv.slice(2);
 if (!dirsPath || !cataloguePath || !stepsPath || !outPath) {
@@ -31,10 +31,26 @@ const { makeJobs } = await at("amnesic/jobs.mjs");
 const { makeStore } = await at("amnesic/state.mjs");
 const { makeGateway } = await at("web/runtime/gateway.mjs");
 const { standardize } = await at("web/runtime/frontend.mjs");
+const { loadRecommender, makeConditions } = await at("web/runtime/context.mjs");
 
 const runtime = await loadRuntime(dirs, { model });
 console.error(`ask: loaded ${JSON.stringify(runtime.versions)}`);
 const jobs = makeJobs();
+// The condition recommender, in the process where a page has it in a worker
+// of its own: loaded when a step first asks it.
+let recommender = null;
+const conditions = makeConditions({
+  async model({ load = true } = {}) {
+    if (!load) return null;
+    const held = await (recommender ??= loadRecommender(nodeIo(dirs)));
+    return {
+      params: held.params,
+      uncleaned: (...args) => held.recommender.uncleaned(...args),
+      cleaned: (...args) => held.recommender.cleaned(...args),
+    };
+  },
+  bitsOf: async (smiles, params) => runtime.gateway.reactionBits(smiles, params),
+});
 const gateway = makeGateway({
   runtime: {
     search: (...args) => runtime.search(...args),
@@ -52,6 +68,7 @@ const gateway = makeGateway({
   // Every set this runtime holds, the one asked for first: upstream's stack
   // lists every set it was started with, whichever a request names.
   models: [model, ...Object.keys(dirs.modelDirs).filter((name) => name !== model).sort()],
+  conditions,
 });
 
 const steps = readFileSync(resolve(stepsPath), "utf8")

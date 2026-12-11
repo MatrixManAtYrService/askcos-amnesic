@@ -77,13 +77,17 @@ export function makeDispatcher(routes, { missing = () => {}, now = () => Date.no
       }
     }
     // A call that was not answered keeps its reason: the application asking
-    // may show its user something else, or nothing.
+    // may show its user something else, or nothing. A task that failed says
+    // why in `output`, as a task queue's does, and has no `detail`.
+    const why = answer.status >= 400
+      ? answer.body?.detail ?? (typeof answer.body?.output === "string" ? answer.body.output : null)
+      : null;
     calls.push({
       method: verb,
       path: parsed.pathname,
       status: answer.status,
       ms: now() - started,
-      ...(answer.status >= 400 && answer.body?.detail ? { detail: String(answer.body.detail) } : {}),
+      ...(why ? { detail: String(why) } : {}),
     });
     return answer;
   }

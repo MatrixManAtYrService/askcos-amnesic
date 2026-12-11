@@ -188,6 +188,23 @@ check("a profile's files leave out the precedent counts it did not choose",
   filesOf(asking.profile, counted).some((file) => file.dataset === "big_counts") &&
   filesOf(asking.profile, counted).every((file) => file.dataset !== "free_counts") &&
   filesOf(round, counted).every((file) => file.dataset !== "big_counts"));
+// -- modules: chosen by name, and none unless asked ---------------------------------
+const moduled = {
+  ...counted,
+  datasets: { ...counted.datasets, conditions: { kind: "module", tier: "open", files: ["a/b"] } },
+};
+check("a bare visit has no module with data of its own", defaultProfile(moduled).modules === undefined);
+check("a profile naming no modules means none, and is the text it was before there were any",
+  against(round, moduled).profile.modules === undefined && canonical({ ...guest, modules: [] }) === canonical(guest));
+const wanting = against(fromFragment(toFragment({ ...guest, modules: ["conditions", "gone"] })), moduled);
+check("a module that is asked for is had, and one the manifest lacks is dropped and named",
+  wanting.profile.modules.join() === "conditions" && wanting.dropped.join() === "gone");
+check("a profile's files hold a module's only where it is chosen",
+  filesOf(wanting.profile, moduled).some((file) => file.dataset === "conditions") &&
+  filesOf(against(round, moduled).profile, moduled).every((file) => file.dataset !== "conditions"));
+check("modules that are not a list of names are refused",
+  /modules are not/.test((await raised(async () => readProfile(JSON.stringify({ ...JSON.parse(canonical(guest)), modules: "all" })))) ?? ""));
+
 check("precedents that are not a list of names are refused",
   /precedents are not/.test((await raised(async () => readProfile(JSON.stringify({ ...JSON.parse(canonical(guest)), precedents: "all" })))) ?? ""));
 

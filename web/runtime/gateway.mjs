@@ -17,7 +17,8 @@
 //
 // The tree search is here. What a frontend asks around one (the controller,
 // saved results, the lists a settings panel shows, drawings) is in
-// `frontend.mjs`. Every other path is the dispatcher's 501, by name.
+// `frontend.mjs`, and reaction conditions in `context.mjs`. Every other path
+// is the dispatcher's 501, by name.
 //
 // # What a search leaves behind
 //
@@ -32,6 +33,7 @@
 import { Refused, makeDispatcher } from "../../amnesic/dispatch.mjs";
 import { FAILURE, PENDING, STARTED, SUCCESS } from "../../amnesic/jobs.mjs";
 import { canonical, contentHash, sha256 } from "../../amnesic/digest.mjs";
+import { conditionRoutes } from "./context.mjs";
 import { upstreamResults } from "./expand.mjs";
 import { frontendRoutes } from "./frontend.mjs";
 
@@ -244,7 +246,11 @@ export const answerHash = (text) => contentHash(JSON.parse(text));
 // yet, or null: a set that costs gigabytes of memory waits for the user to
 // allow it (`web/runtime/tab.mjs`). It guards what would load the set, so a
 // search already in the store still replays.
-export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"], withheld = () => null }) {
+//
+// `conditions` is the condition recommender's routes' other half
+// (`context.mjs`'s `makeConditions`), where a runtime has that module; with
+// none, its paths are the dispatcher's 501 like any other not here.
+export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"], withheld = () => null, conditions = null }) {
   const gate = (expandOptions) => {
     for (const backend of expandOptions.backends) {
       const why = withheld(backend.retro_model_name);
@@ -336,6 +342,8 @@ export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"],
       only, answerHash,
     }));
   }
+
+  if (conditions) routes.push(...conditionRoutes({ conditions, jobs }));
 
   const missing = [];
   const dispatcher = makeDispatcher(routes, { missing: (call) => missing.push(call) });

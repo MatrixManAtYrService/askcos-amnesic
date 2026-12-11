@@ -24,6 +24,7 @@ let
 
   workingSet = [
     "atom_map_rxnmapper"
+    "context_recommender"
     "fast_filter"
     "retro_template_relevance"
     "scscore"
@@ -238,6 +239,38 @@ in
       ]
     ];
     start = "python scscore_server.py";
+  };
+
+  # The condition recommender, from its Dockerfile: the environment is
+  # scscore's, package for package. Its weights are not in its repository;
+  # `scripts/download_trained_models.sh` unpacks them where `preStart` links
+  # them. Only the v1 model is here: the v2 routes load their own weights
+  # when first asked, which nothing here does.
+  context_recommender = {
+    src = inputs.context-recommender;
+    port = 9901;
+    conda = [ (forge ([ "python=3.8.17" (sub "pip=20.0.2" "pip=23.2.1") (sub "rdkit=2020.09.5" "rdkit=2021.03.5") ] ++ oldLibcxx)) ];
+    pip = [
+      [
+        "fastapi==0.95.1"
+        "pillow==10.1.0"
+        "protobuf==3.19.0"
+        "pydantic==1.10.12"
+        "rdchiral==1.1.0"
+        "requests==2.31.0"
+        "scikit-learn==1.0.2"
+        "scipy==1.7.3"
+        (sub "tensorflow-cpu==2.7.4" "tensorflow-macos==2.7.0")
+        "urllib3==1.26.16"
+        "uvicorn==0.21.1"
+        "zipp==3.20.2"
+      ]
+    ];
+    preStart = ''
+      mkdir -p app/resources/models/context
+      ln -sfn ${weights.contextRecommender.v1} app/resources/models/context/v1
+    '';
+    start = "uvicorn app.main:app --host 127.0.0.1 --port 9901";
   };
 
   expand_one = {

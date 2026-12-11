@@ -52,6 +52,15 @@ MOLECULES = (
 )
 NOT_MOLECULES = ("C((", "", "c1ccccc")
 REACTION = "CC(=O)O.OCC>>CCOC(C)=O"
+#: Reactions conditions are asked for: a Suzuki coupling, an amide from an
+#: acid chloride, an esterification with its atoms mapped and an agent
+#: written in, and a reduction that makes a stereocentre.
+CONDITIONS = (
+    "OB(O)c1ccccc1.Brc1ccc(C)cc1>>Cc1ccc(-c2ccccc2)cc1",
+    "CC(=O)Cl.Nc1ccc(O)cc1>>CC(=O)Nc1ccc(O)cc1",
+    "[CH3:1][C:2](=[O:3])[OH:4].[OH:5][CH2:6][CH3:7]>OS(=O)(=O)O>[CH3:7][CH2:6][O:5][C:2]([CH3:1])=[O:3]",
+    "CC(=O)C(=O)O>>C[C@H](O)C(=O)O",
+)
 
 Step = dict[str, Any]
 
@@ -102,6 +111,36 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
                      known={"": "the port answers an empty list, so every optional feature is off"}))
     for index, smiles in enumerate((MOLECULES[2], REACTION, "[C:1][OH:2]>>[C:1][O:2]C", "C((")):
         out.append(_same(f"draw {index}", "GET", f"/api/draw/?smiles={_quote(smiles)}", lens="answered"))
+
+    # The condition recommender's v1 routes, the first of which is what the
+    # frontend's Condition Recommendation tab asks (asynchronously there).
+    # Probabilities and temperatures are f32 sums taken in another order, so
+    # they are held to a tolerance; the conditions named are not.
+    uncleaned = "/api/context-recommender/v1/condition-uncleaned/call-sync"
+    cleaned = "/api/context-recommender/v1/condition-cleaned/call-sync"
+    for index, reaction in enumerate(CONDITIONS):
+        out.append(_same(f"conditions {index}", "POST", uncleaned,
+                         {"smiles": reaction, "n_conditions": 10, "with_smiles": False, "return_scores": True},
+                         tolerance=1e-4))
+    out.append(_same("conditions, by default", "POST", uncleaned, {"smiles": CONDITIONS[0]}, tolerance=1e-4))
+    out.append(_same("conditions, in camelCase, structures only, no scores", "POST", uncleaned,
+                     {"smiles": CONDITIONS[1], "nConditions": 3, "withSmiles": True, "returnScores": False},
+                     tolerance=1e-4))
+    out.append(_same("conditions, all but the last", "POST", uncleaned,
+                     {"smiles": CONDITIONS[0], "n_conditions": -1}, tolerance=1e-4))
+    out.append(_same("conditions, none", "POST", uncleaned, {"smiles": CONDITIONS[0], "n_conditions": 0}))
+    out.append(_same("conditions, cleaned", "POST", cleaned,
+                     {"smiles": CONDITIONS[0], "reagents": [], "n_conditions": 5}, tolerance=1e-4))
+    out.append(_same("conditions, cleaned, reagents given and not read", "POST", cleaned,
+                     {"smiles": CONDITIONS[0], "reagents": ["CCO"], "n_conditions": 5}, tolerance=1e-4))
+    refused = {"detail": "upstream's is pydantic's list of errors, the port's a sentence"}
+    out.append(_same("conditions, cleaned, with no reagents said", "POST", cleaned, {"smiles": CONDITIONS[0]}, ignore=refused))
+    out.append(_same("conditions, with a field nobody reads", "POST", uncleaned,
+                     {"smiles": CONDITIONS[0], "reagents": []}, ignore=refused))
+    out.append(_same("conditions, with no reaction", "POST", uncleaned, {"n_conditions": 3}, ignore=refused))
+    # What the module's route raises on, which its gateway answers 500 for.
+    for index, smiles in enumerate(("CCO", "C((.OCC>>CCOC(C)=O", "CC(=O)O.OCC>>c1ccccc")):
+        out.append(_same(f"conditions, not a reaction {index}", "POST", uncleaned, {"smiles": smiles}, lens="status"))
 
     one_step = {
         "smiles": target,
@@ -371,6 +410,10 @@ def compare(step: Step, up: dict[str, Any], port: dict[str, Any]) -> dict[str, A
     if step.get("lens") == "answered":
         # Whether it answered and as what; the body is not compared.
         found = differences({"status": up["status"], "type": up["type"]}, {"status": port["status"], "type": port["type"]})
+    elif step.get("lens") == "status":
+        # Whether it failed, and as which kind of failure: upstream's words
+        # for one are a server's, and are not the port's.
+        found = differences({"status": up["status"]}, {"status": port["status"]})
     else:
         a, b = _prepared(step, up["body"], port["body"])
         found = differences({"status": up["status"]}, {"status": port["status"]})

@@ -1,0 +1,43 @@
+# Corpus for the condition recommender, beside corpus/fast_filter.txt (which
+# is biochemistry: reactions upstream's bkms_metabolic model proposed).
+# `reactants>agents>product`. Written by hand: the reactions a chemist would
+# ask conditions for, upstream's own examples, and the ways a request can be
+# something else.
+#
+# upstream's examples (the module's README, its `__main__`, its tests)
+CC(=O)O.Fc1ccccc1Nc1cccc2ccccc12>>Cc1c2cccc(F)c2nc2c1ccc1ccccc12
+CC1(C)OBOC1(C)C.Cc1ccc(Br)cc1>>Cc1cccc(B2OC(C)(C)C(C)(C)O2)c1
+# an esterification, an amide coupling, a Suzuki coupling, a Boc protection
+CC(=O)O.OCC>>CCOC(C)=O
+CC(=O)Cl.Nc1ccc(O)cc1>>CC(=O)Nc1ccc(O)cc1
+OB(O)c1ccccc1.Brc1ccc(C)cc1>>Cc1ccc(-c2ccccc2)cc1
+CC(C)(C)OC(=O)OC(=O)OC(C)(C)C.NCc1ccccc1>>CC(C)(C)OC(=O)NCc1ccccc1
+# a reduction, an oxidation, a Grignard addition, a Wittig, a Diels-Alder
+CC(=O)c1ccccc1>>CC(O)c1ccccc1
+OCc1ccccc1>>O=Cc1ccccc1
+C[Mg]Br.O=Cc1ccccc1>>CC(O)c1ccccc1
+O=Cc1ccccc1.C=P(c1ccccc1)(c1ccccc1)c1ccccc1>>C=Cc1ccccc1
+C=CC=C.C=CC(=O)OC>>COC(=O)C1CCC=CC1
+# an SNAr, a reductive amination, a nitration, a hydrogenation, a deprotection
+Fc1ccc([N+](=O)[O-])cc1.C1COCCN1>>O=[N+]([O-])c1ccc(N2CCOCC2)cc1
+O=Cc1ccccc1.NCCc1ccccc1>>c1ccc(CNCCc2ccccc2)cc1
+c1ccccc1>>O=[N+]([O-])c1ccccc1
+O=[N+]([O-])c1ccccc1>>Nc1ccccc1
+CC(C)(C)OC(=O)NCc1ccccc1>>NCc1ccccc1
+# stereo on both sides, and on one
+C[C@H](N)C(=O)O.OCc1ccccc1>>C[C@H](N)C(=O)OCc1ccccc1
+CC(=O)C(=O)O>>C[C@H](O)C(=O)O
+# atom maps, which are cleared before the fingerprint
+[CH3:1][C:2](=[O:3])[OH:4].[OH:5][CH2:6][CH3:7]>>[CH3:7][CH2:6][O:5][C:2]([CH3:1])=[O:3]
+# agents in the middle, which are not read
+CC(=O)O.OCC>OS(=O)(=O)O>CCOC(C)=O
+# spelled another way, which is the same molecules
+OC(C)=O.CCO>>O=C(C)OCC
+# no reactants, and no product: each side is still a molecule, of no atoms
+>>CCO
+CCO>>
+# the ways a request is not a reaction
+CCO
+CC(=O)O.OCC>>CCOC(C)=O>>CCO
+C((.OCC>>CCOC(C)=O
+CC(=O)O.OCC>>c1ccccc

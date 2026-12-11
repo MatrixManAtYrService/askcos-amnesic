@@ -527,6 +527,98 @@ check(
   );
 }
 
+// -- reaction conditions --------------------------------------------------------------
+// The condition recommender's two routes, over the real model: in the
+// process here, where a page has it in a worker of its own.
+{
+  const { conditionRoutes, loadRecommender, makeConditions } = await at("web/runtime/context.mjs");
+  const { taskView } = await at("web/runtime/gateway.mjs");
+  let loads = 0;
+  let allowed = false;
+  let held = null;
+  const conditions = makeConditions({
+    async model({ load = true } = {}) {
+      if (!allowed) throw new (await at("amnesic/dispatch.mjs")).Refused(422, "the module was not chosen");
+      if (!load) return null;
+      held ??= await (loads++, loadRecommender(nodeIo(dirs)));
+      return {
+        params: held.params,
+        uncleaned: (...args) => held.recommender.uncleaned(...args),
+        cleaned: (...args) => held.recommender.cleaned(...args),
+      };
+    },
+    bitsOf: async (smiles, params) => runtime.gateway.reactionBits(smiles, params),
+  });
+  const jobs = makeJobs();
+  const gate = makeDispatcher(conditionRoutes({ conditions, jobs }));
+  const post = (path, body) => gate.dispatch({ method: "POST", url: `/api/context-recommender/v1/${path}`, body });
+  const suzuki = "OB(O)c1ccccc1.Brc1ccc(C)cc1>>Cc1ccc(-c2ccccc2)cc1";
+
+  const shut = await post("condition-uncleaned/call-async", { smiles: suzuki });
+  check("a module that was not chosen is refused at the door, and is not loaded",
+    shut.status === 422 && /not chosen/.test(shut.body.detail) && loads === 0 && jobs.list().length === 0);
+  allowed = true;
+
+  const asked = await post("condition-uncleaned/call-sync", { smiles: suzuki });
+  const result = asked.body?.result;
+  check("conditions are answered as upstream's wrapper answers: ten, each of six, and a score each",
+    asked.status === 200 && asked.body.status_code === 200 && asked.body.message === "" &&
+      result.conditions.length === 10 && result.scores.length === 10 &&
+      result.conditions.every((one) => one.length === 6 && typeof one[0] === "number" && typeof one[5] === "boolean"),
+    JSON.stringify(result?.conditions?.[0]));
+  check("the scores fall, and are probabilities",
+    result.scores.every((score, i) => score > 0 && score < 1 && (i === 0 || score < result.scores[i - 1])));
+  check("a Suzuki coupling's first condition is a carbonate in water and an alcohol",
+    result.conditions[0][1] === "CCO.O" && result.conditions[0][2] === "O=C([O-])[O-].[K+]",
+    JSON.stringify(result.conditions[0]));
+
+  const mapped = await post("condition-uncleaned/call-sync",
+    { smiles: "O[B:9](O)[c:1]1ccccc1.Br[c:2]1ccc(C)cc1>CCO>Cc1cc[c:2](-[c:1]2ccccc2)cc1" });
+  check("atom maps and agents change nothing",
+    canonical(mapped.body?.result) === canonical(result));
+
+  const spelled = await post("condition-uncleaned/call-sync", { smiles: suzuki, nConditions: 3, withSmiles: true, returnScores: false });
+  check("the fields may be spelled in camelCase; without scores, scores is null",
+    spelled.status === 200 && spelled.body.result.conditions.length === 3 && spelled.body.result.scores === null);
+  const but = await post("condition-uncleaned/call-sync", { smiles: suzuki, n_conditions: -1 });
+  check("the count is a slice: -1 is all but the last of eighteen", but.body?.result?.conditions?.length === 17);
+
+  const cleaned = await post("condition-cleaned/call-sync", { smiles: suzuki, reagents: [], n_conditions: 4 });
+  check("the cleaned route answers the same conditions as lists of four",
+    cleaned.status === 200 && cleaned.body.result.length === 4 &&
+      cleaned.body.result.every((one, i) => one.length === 4 && canonical(one) === canonical(result.conditions[i].slice(0, 4))));
+  const bare = await post("condition-cleaned/call-sync", { smiles: suzuki });
+  check("the cleaned route requires reagents, which it does not read", bare.status === 422 && /reagents/.test(bare.body.detail));
+  const extra = await post("condition-uncleaned/call-sync", { smiles: suzuki, reagents: [] });
+  check("a field the route does not have is refused", extra.status === 422 && /reagents/.test(extra.body.detail));
+
+  for (const [what, smiles] of [["no reaction", "CCO"], ["unreadable reactants", "C((.OCC>>CCOC(C)=O"], ["an unreadable product", "CC(=O)O.OCC>>c1ccccc"]]) {
+    const failed = await post("condition-uncleaned/call-sync", { smiles });
+    check(`${what} fails as upstream's route does, and says why`, failed.status === 500 && /upstream's route fails/.test(failed.body.detail), failed.body.detail);
+  }
+
+  const submitted = await post("condition-uncleaned/call-async", { smiles: suzuki, n_conditions: 2 });
+  await jobs.idle();
+  const task = taskView(submitted.body, jobs.get(submitted.body));
+  check("asked as a task, the answer is the task's output",
+    typeof submitted.body === "string" && task.status === 200 && task.body.complete &&
+      task.body.output.status_code === 200 && task.body.output.result.conditions.length === 2);
+  const doomed = await post("condition-uncleaned/call-async", { smiles: "CCO" });
+  await jobs.idle();
+  const view = taskView(doomed.body, jobs.get(doomed.body));
+  check("a reaction that is not one is a task that failed", doomed.status === 200 && view.status === 500 && view.body.failed);
+  check("the model was loaded once", loads === 1);
+}
+
+// A task that failed says why where a refusal does, for whoever lists them.
+{
+  const { dispatch, calls } = makeDispatcher([
+    { method: "GET", path: "/api/task", handle: () => ({ status: 500, body: { failed: true, output: "Error: it broke" } }) },
+  ]);
+  await dispatch({ url: "/api/task" });
+  check("a failed task's reason is kept with the call", calls[0].detail === "Error: it broke");
+}
+
 runtime.close();
 channel.port1.close();
 channel.port2.close();

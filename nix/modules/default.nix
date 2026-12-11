@@ -1,5 +1,5 @@
 # Rust module crates: native tests, and wasm-bindgen builds for the browser.
-{ pkgs, lib, scscoreWeights, fastFilterWeights }:
+{ pkgs, lib, scscoreWeights, fastFilterWeights, contextWeights }:
 let
   src = ../../modules;
   cargoLock.lockFile = ../../modules/Cargo.lock;
@@ -17,6 +17,10 @@ let
     # And `the_real_weights_score_the_probes`, which compares the fast_filter
     # port with TensorFlow's own scores for 291 real reactions' fingerprints.
     FAST_FILTER_WEIGHTS = fastFilterWeights;
+    # And `the_real_weights_answer_the_probes`, which holds the condition
+    # recommender's port to a transcription of upstream's arithmetic over 60
+    # real reactions' fingerprints: every choice the same, in order.
+    CONTEXT_RECOMMENDER_WEIGHTS = contextWeights;
     # Only the library crates matter here; there is nothing to install.
     postInstall = "mkdir -p $out";
   };

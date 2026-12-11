@@ -60,7 +60,7 @@ class Params:
     target: str = "CCOC(=O)CC(C)=O"
     #: Iterations of the one search each side makes.
     budget: int = 10
-    modules: str = "mongo,gateway,template_relevance,fast_filter,scscore,expand_one,mcts"
+    modules: str = "mongo,gateway,template_relevance,fast_filter,scscore,expand_one,mcts,context_recommender"
     model: str = "bkms_metabolic"
     profile: str = "bkms"
 

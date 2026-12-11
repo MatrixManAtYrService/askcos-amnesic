@@ -32,6 +32,22 @@
         "url": "https://gitlab.com/mlpds_mit/askcosv2/askcos2_core.git"
       }
     },
+    "context-recommender": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793831144,
+        "narHash": "sha256-EwiuMV1WM1hjn5KMd+gqNC08EdekBpResyCmZVYEomw=",
+        "ref": "refs/heads/main",
+        "rev": "d3422bf7681d6dd62abec214ac2ddbb319d6031f",
+        "revCount": 40,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/context_recommender.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/context_recommender.git"
+      }
+    },
     "expand-one": {
       "flake": false,
       "locked": {
@@ -132,6 +148,7 @@
       "inputs": {
         "askcos-vue-nginx": "askcos-vue-nginx",
         "askcos2-core": "askcos2-core",
+        "context-recommender": "context-recommender",
         "expand-one": "expand-one",
         "fast-filter": "fast-filter",
         "mcts": "mcts",

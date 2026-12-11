@@ -51,7 +51,8 @@ export const STYLE = `
   @keyframes amnesic-point { 50% { outline-offset: 3px; background: #5a4a2a; } }
   .amnesic-bar .amnesic-status { margin-left: auto; font-size: 12px; opacity: 0.8;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .amnesic-bar .amnesic-status.amnesic-refused { opacity: 1; color: #ffcf8a; cursor: pointer; }
+  .amnesic-bar .amnesic-status.amnesic-refused { opacity: 1; color: #ffcf8a; cursor: copy; user-select: all; }
+  .amnesic-bar .amnesic-status.amnesic-refused:focus-visible { outline: 2px solid #8ab4ff; }
   .amnesic-view { flex: 1; min-height: 0; border: 0; width: 100%; }
   .amnesic-panel { overflow: auto; padding: 16px 24px; background: #f6f7f9; }
   .amnesic-panel section { background: #fff; border: 1px solid #dde1e7; border-radius: 6px;
@@ -125,19 +126,62 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
   // a later request of the same path is answered.
   let seen = 0;
   let refusal = null;
+  // A task is asked about by its id, so no later request is "of the same
+  // path" as one that failed: every task's path is taken as one.
+  const subject = (path) => path.replace(/^(\/api\/legacy\/celery\/task)\/.*$/, "$1");
+  // What a click on the bar's words copies: the request and why it was not
+  // answered, or why the runtime did not start. Null when there is nothing
+  // to report.
+  let report = null;
+  let copied = 0;
+  const complain = (words, whole) => {
+    report = whole;
+    if (Date.now() - copied > 1500) status.textContent = words;
+    status.title = whole ? `${whole}\n(click to copy)` : "";
+    status.classList.toggle("amnesic-refused", Boolean(whole));
+    if (whole) {
+      status.setAttribute("role", "button");
+      status.setAttribute("tabindex", "0");
+    } else {
+      status.removeAttribute("role");
+      status.removeAttribute("tabindex");
+    }
+  };
+  let failed = null;
   setInterval(() => {
+    if (failed) return complain(failed, failed);
     if (!runtime?.calls) return;
     for (const call of runtime.calls.slice(seen)) {
       if (call.detail) refusal = call;
-      else if (refusal && call.path === refusal.path && call.status < 400) refusal = null;
+      else if (refusal && subject(call.path) === subject(refusal.path) && call.status < 400) refusal = null;
     }
     seen = runtime.calls.length;
-    status.textContent = refusal ? `refused: ${refusal.detail}` : "ready";
-    status.title = refusal ? `${refusal.method} ${refusal.path}: ${refusal.detail}` : "";
-    status.classList.toggle("amnesic-refused", Boolean(refusal));
+    if (refusal) complain(`refused: ${refusal.detail}`, `${refusal.method} ${refusal.path}: ${refusal.detail}`);
+    else complain("ready", null);
   }, 500);
-  status.addEventListener("click", () => {
-    if (refusal) show("amnesic");
+  // The words are an error somebody will want to send on, so a click copies
+  // them whole (the bar cuts them short). Where the browser does not let a
+  // page write the clipboard they are selected, to be copied by hand.
+  const copy = async () => {
+    if (!report) return;
+    try {
+      await navigator.clipboard.writeText(report);
+      copied = Date.now();
+      status.textContent = "copied";
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(status);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+  };
+  status.addEventListener("click", copy);
+  status.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      copy();
+    }
   });
 
   // -- the amnesic view -------------------------------------------------------------
@@ -332,6 +376,35 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
                     }
                   },
                 }, small ? `Allow ${one.name} anyway` : `Allow ${one.name}`)))),
+          runtime.parts?.list().length
+            ? el("table", {},
+                el("tr", {}, el("th", {}, "module"), el("th", {}, "terms"), el("th", {}, "download"), el("th", {}, "memory, its own"), el("th", {}, "")),
+                ...runtime.parts.list().map((one) =>
+                  row(one.name, one.licence ?? "", cost(one.download), cost(one.memory),
+                    one.loaded
+                      ? el("button", {
+                          type: "button",
+                          onclick: async () => {
+                            await runtime.parts.stop(one.name);
+                            say(`${one.name} is unloaded: its worker is ended and its memory given back; it loads again when next asked`);
+                          },
+                        }, `Unload ${one.name}`)
+                      : one.allowed ? "allowed; loads when first asked" : el("button", {
+                          type: "button",
+                          onclick: () => {
+                            try {
+                              runtime.parts.allow(one.name);
+                              say(`${one.name} is allowed`);
+                            } catch (error) {
+                              say(`not allowed: ${error.message}`, true);
+                            }
+                          },
+                        }, `Allow ${one.name}`))))
+            : "",
+          runtime.parts?.list().length
+            ? el("p", { class: "amnesic-note" },
+                "A module has a worker of its own, started when it is first asked. Unloading ends that worker, which is the only way a page gets its memory back.")
+            : "",
           ...fetched(info.data),
           runtime.sets.list().some((one) => one.heavy && !one.allowed) && small
             ? el("p", { class: "amnesic-warn" },
@@ -411,7 +484,8 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
     return made;
   });
   ready.catch((error) => {
-    status.textContent = `the runtime did not start: ${error.message}`;
+    failed = `the runtime did not start: ${error.message}`;
+    complain(failed, failed);
   });
   show(app.name);
 

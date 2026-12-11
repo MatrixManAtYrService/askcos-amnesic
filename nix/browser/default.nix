@@ -20,7 +20,7 @@ let
   # them by path.
   # BKMS's precedent counts with them, as the node runtime holds
   # (`nix/live`): a search stores them on every chemical.
-  pageData = data.of { sets = lib.attrNames models; precedents = [ "precedents_bkms" ]; };
+  pageData = data.of { sets = lib.attrNames models; precedents = [ "precedents_bkms" ]; modules = data.allModules; };
   layCatalogue = data.layCatalogue { manifest = "${pageData}/manifest.json"; };
 
   # Pinned in `nix/ort`, which the live node runner shares.
@@ -90,7 +90,7 @@ let
     cp ${chem.planner}/chem.mjs ${chem.planner}/chem.wasm $out/planner-chem/
     mkdir -p $out/gateway-chem
     cp ${chem.gateway}/chem.mjs ${chem.gateway}/chem.wasm $out/gateway-chem/
-    for module in expand_one fast_filter scscore mcts retro_star; do
+    for module in expand_one fast_filter scscore mcts retro_star context_recommender; do
       cp -r ${modulesWasm}/$module $out/module/
     done
     cp ${weights.fastFilter.weights}/meta.json ${weights.fastFilter.weights}/weights.bin $out/filter/

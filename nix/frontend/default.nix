@@ -26,7 +26,7 @@
   # `nix/data`: `dataOf { sets }` is a manifest and its chunks, `layData` the
   # tool that replaces a file in one (`layCatalogueOf` is that for a run's
   # catalogue, as shell), `allSets` every template set there is.
-, dataOf, layData, layCatalogueOf, mirrorData, resourceData, allSets, allCatalogues, allPrecedents
+, dataOf, layData, layCatalogueOf, mirrorData, resourceData, allSets, allCatalogues, allPrecedents, allModules
   # What the footer names: upstream's release label and pins, and this
   # repository's revision. Written into the site, not the frontend build, so
   # that a new commit here does not rebuild the frontend.
@@ -143,8 +143,8 @@ let
       )
     }
   '';
-  siteOf = { sets, catalogues ? [ "buyables" ], precedents ? [ ] }:
-    let data = dataOf { inherit sets catalogues precedents; }; in
+  siteOf = { sets, catalogues ? [ "buyables" ], precedents ? [ ], modules ? allModules }:
+    let data = dataOf { inherit sets catalogues precedents modules; }; in
     pkgs.runCommand "askcos-amnesic-site" { nativeBuildInputs = [ pkgs.jq pkgs.bc ]; } ''
       ${listFiles}
       mkdir -p $out
@@ -580,6 +580,16 @@ let
       visit "$out.vendor.json" "$work/profile-vendor" "[\"$app\", \"$good\"]" "$one_vendor"
       stop_data
 
+      # Another, by a link that asks for the condition recommender with the
+      # rest: fetched on the first screen, and answered from with no host.
+      with_conditions=$(node --input-type=module -e '
+        const { toFragment } = await import(process.argv[1]);
+        console.log(toFragment({ sets: ["bkms_metabolic"], modules: ["context_recommender"], start: { set: "bkms_metabolic", iterations: 30 } }));
+      ' ${../../amnesic/profile.mjs})
+      serve_data $((port + 1))
+      visit "$out.conditions.json" "$work/profile-conditions" "[\"$app\", \"$good\"]" "$with_conditions"
+      stop_data
+
       serve_data $((port + 1))
       serve_data $((port + 2)) "chunks/$chunk=$work/other"
       visit "$out.altered.json" "$work/profile-altered" "[]" "" --overlay "amnesic-runtime/manifest.json=$work/both.json"
@@ -589,15 +599,15 @@ let
       jq -n --arg chunk "$chunk" --arg good "$good" --arg altered "$altered" --arg guest "$guest" \
         --argjson app "$(du -sb "$work/app" | cut -f1)" --argjson data "$(du -sb "$work/data" | cut -f1)" \
         --slurpfile first "$out.first.json" --slurpfile second "$out.second.json" --slurpfile guest_visit "$out.guest.json" \
-        --slurpfile vendor_visit "$out.vendor.json" \
+        --slurpfile vendor_visit "$out.vendor.json" --slurpfile conditions_visit "$out.conditions.json" \
         --slurpfile saves "$out.saves.json" --slurpfile folder "$out.folder.json" \
         --slurpfile both "$out.altered.json" --slurpfile alone "$out.alone.json" \
         --slurpfile page "$out.first.json.page.json" --slurpfile page2 "$out.second.json.page.json" \
         --slurpfile page3 "$out.folder.json.page.json" \
         --slurpfile files "$work/app/amnesic-files.json" \
-        '{ visits: [ "first", "second", "saves", "from_folder", "guest", "one_vendor", "altered", "alone" ],
+        '{ visits: [ "first", "second", "saves", "from_folder", "guest", "one_vendor", "with_conditions", "altered", "alone" ],
            saves: $saves[0], from_folder: $folder[0], good: $good, altered: $altered, chunk: $chunk,
-           guest_link: $guest, first: $first[0], second: $second[0], guest: $guest_visit[0], one_vendor: $vendor_visit[0],
+           guest_link: $guest, first: $first[0], second: $second[0], guest: $guest_visit[0], one_vendor: $vendor_visit[0], with_conditions: $conditions_visit[0],
            altered_then_good: $both[0], altered_alone: $alone[0],
            first_page: $page[0], second_page: $page2[0], folder_page: $page3[0],
            code_bytes: ([$files[0].files[].size] | add), frontend_bytes: $files[0].frontend,

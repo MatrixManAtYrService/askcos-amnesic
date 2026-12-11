@@ -82,9 +82,13 @@ const world = ({ el, runtime, say }) => {
   if (!approved) return [];
   const now = defaults?.starting(localStorage) ?? {};
   const sets = runtime.sets.list().filter((one) => one.allowed).map((one) => one.name);
+  // The modules allowed now, as the template sets are: one allowed since
+  // the first screen is in the link, and in a folder.
+  const modules = runtime.parts.list().filter((one) => one.allowed).map((one) => one.name);
   const current = {
     ...approved,
     sets,
+    modules,
     start: { set: sets.includes(now.model) ? now.model : sets[0] ?? null, iterations: now.model ? now.iterations : approved.start.iterations },
   };
   const address = init.link(current);
@@ -95,7 +99,7 @@ const world = ({ el, runtime, say }) => {
     el("section", {},
       el("h2", {}, "This session's configuration"),
       el("p", { class: "amnesic-note" },
-        `Template sets: ${sets.join(", ") || "none"}. A link to it carries the configuration and nothing that was asked or answered; ` +
+        `Template sets: ${sets.join(", ") || "none"}.${modules.length ? ` Modules: ${modules.join(", ")}.` : ""} A link to it carries the configuration and nothing that was asked or answered; ` +
         "whoever opens it is shown what it would fetch, and approves it or not."),
       el("p", {},
         el("button", { type: "button", id: "amnesic-copy-link", onclick: async () => {
@@ -165,7 +169,7 @@ const init = startInit({
   base,
   files: window.amnesicFiles ?? null,
   defaults: window.amnesicDefaults ?? null,
-  boot: (profile, folder = null) => bootTab({ base, enabled: profile.sets, catalogues: profile.catalogues ?? null, precedents: profile.precedents ?? null, manifest: profile.manifest ?? null, folder }),
+  boot: (profile, folder = null) => bootTab({ base, enabled: profile.sets, catalogues: profile.catalogues ?? null, precedents: profile.precedents ?? null, manifest: profile.manifest ?? null, folder, parts: profile.modules ?? [] }),
   onRun: () => {
     shell?.show("askcos");
     shell?.point("amnesic", "← what was fetched, a link to it, and your session");
