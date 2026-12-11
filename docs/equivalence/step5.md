@@ -128,7 +128,31 @@ phase 8).
 
 ## The claims
 
-RUNS
+All on the fermenter, 2026-12-10. Every claim of every run below is
+confirmed.
+
+| Run | Experiment | At | What it holds |
+|---|---|---|---|
+| 121 | `hosted_site` | `438aacf` | ten claims. The three new here: a search with no count runs by the clock and is kept as the count it reached (asked for 4 s: 4.5 s, 5 iterations, asked again the same answer in 17 ms and no second run); paracetamol drawn through the frontend's worker has 8 bonds of its 11, the amide NHAc; a bare visit holds BKMS's counts (ethanol 7 and 3), nothing for Reaxys, nothing asked by the template set's name, and by the guest link Reaxys's (4-aminophenol 9262 and 2078, MIT's). The guest link: 474 MB, and searches for thirty seconds |
+| 122 | `gateway_routes_match` | `343f024` | upstream's gateway and the port's, asked the same: 49 steps the same, 5 different only as documented, none otherwise. The historian is five of the steps: plain, by corpus, as the frontend asks, `canonicalize` in the body, and in the query |
+| 123 | `tab_search_matches` | `343f024` | 12 searches in a tab have the answer they have under node, counts stored on every chemical; the state file replays to the tab's digest |
+| 114 | `search_live_matches` | `a0ec8da` | upstream's planner and the port's agree over the port's live expansions: 1200 searches by MCTS, 100 by Retro* |
+| 115 | `session_survives` | `81d0c65` | both claims |
+| 119 | `amnesic_view` | `438aacf` | five claims |
+| 120 | `tree_builder_in_tab` | `438aacf` | four claims: upstream's own Tree Builder button, 118 trees, 32 s from the button |
+
+The commits after a run's own change what the run does not read: `81d0c65`
+the historian's route and what the node gateway lists, `0e3034c` and
+`343f024` which data a driven page holds.
+
+**What the runs refuted on the way, and what was done.**
+
+| Run | Refuted | Which was wrong | Fix |
+|---|---|---|---|
+| 113 | the historian, asked with `canonicalize` in the body | the port: upstream reads it from the query and ignores the body | the port reads the query; both ways are now steps |
+| 113 | backend status | the node gateway the comparison asks listed one set of the three it held | it lists all |
+| 116, 118 | a tab's search is node's (0 of 12) | the comparison's two arms: node held BKMS's counts and the driven pages held none | both pages hold them |
+| 117 | template sets: upstream 1, the port 3 | the comparison: this stack's Mongo is seeded with one set's templates while its model server holds three | compared over the sets upstream lists |
 
 ## What is not covered
 
