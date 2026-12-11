@@ -18,7 +18,9 @@ let
   # `model/`, `filter/`, `scorer/` and the catalogue are here as plain files
   # too, for the two earlier pages (`app.mjs`, `pricer.mjs`), which fetch
   # them by path.
-  pageData = data.of { sets = lib.attrNames models; };
+  # BKMS's precedent counts with them, as the node runtime holds
+  # (`nix/live`): a search stores them on every chemical.
+  pageData = data.of { sets = lib.attrNames models; precedents = [ "precedents_bkms" ]; };
   layCatalogue = data.layCatalogue { manifest = "${pageData}/manifest.json"; };
 
   # Pinned in `nix/ort`, which the live node runner shares.

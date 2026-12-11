@@ -93,7 +93,7 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
                      {"smiles_list": ["OCC", "CCO"], "canonicalize": False}))
     out.append(_same("historian, as written", "POST", "/api/historian/lookup-smiles-list?canonicalize=false",
                      {"smiles_list": ["OCC", "CCO"]}))
-    out.append(_same("template sets", "GET", "/api/template/sets/",
+    out.append(_same("template sets", "GET", "/api/template/sets/", prepare="sets_upstream_seeded",
                      known={"attributes.*": "attribute filters are refused, so none is named"}))
     out.append(_same("backend status", "GET", "/api/admin/get-backend-status", prepare="modules_the_port_lists",
                      ignore={"modules.tree_search_retro_star.ready": "whether this stack was started with Retro*"},
@@ -350,6 +350,17 @@ def _prepared(step: Step, up: Any, port: Any) -> tuple[Any, Any]:
         names = {one["name"] for one in port.get("modules", [])}
         by_name = {one["name"]: one for one in up.get("modules", []) if one["name"] in names}
         return ({"modules": by_name}, {"modules": {one["name"]: one for one in port.get("modules", [])}})
+    if step.get("prepare") == "sets_upstream_seeded":
+        # Upstream lists the sets whose templates are in its Mongo, and this
+        # stack's is seeded with fewer than its model server holds; the port
+        # lists every set it holds, each with its templates. Compared: the
+        # sets upstream lists, which the port has to list too.
+        seeded = up.get("template_sets", [])
+        return up, {
+            **port,
+            "template_sets": [name for name in port.get("template_sets", []) if name in seeded],
+            "attributes": {name: value for name, value in port.get("attributes", {}).items() if name in seeded},
+        }
     return up, port
 
 
