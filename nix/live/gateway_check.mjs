@@ -581,7 +581,8 @@ check(
   check("the fields may be spelled in camelCase; without scores, scores is null",
     spelled.status === 200 && spelled.body.result.conditions.length === 3 && spelled.body.result.scores === null);
   const but = await post("condition-uncleaned/call-sync", { smiles: suzuki, n_conditions: -1 });
-  check("the count is a slice: -1 is all but the last of eighteen", but.body?.result?.conditions?.length === 17);
+  check("the count is a slice, taken of the conditions twice: -1 is sixteen of them and seventeen scores",
+    but.body?.result?.conditions?.length === 16 && but.body?.result?.scores?.length === 17);
 
   const cleaned = await post("condition-cleaned/call-sync", { smiles: suzuki, reagents: [], n_conditions: 4 });
   check("the cleaned route answers the same conditions as lists of four",

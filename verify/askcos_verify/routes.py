@@ -129,8 +129,14 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
     out.append(_same("conditions, in camelCase, structures only, no scores", "POST", uncleaned,
                      {"smiles": CONDITIONS[1], "nConditions": 3, "withSmiles": True, "returnScores": False},
                      tolerance=1e-4))
+    # A negative count is a slice from the end, which upstream takes of the
+    # conditions twice and of the scores once (run 130).
     out.append(_same("conditions, all but the last", "POST", uncleaned,
                      {"smiles": CONDITIONS[0], "n_conditions": -1}, tolerance=1e-4))
+    out.append(_same("conditions, all but the last five", "POST", uncleaned,
+                     {"smiles": CONDITIONS[1], "n_conditions": -5}, tolerance=1e-4))
+    out.append(_same("conditions, cleaned, all but the last", "POST", cleaned,
+                     {"smiles": CONDITIONS[0], "reagents": [], "n_conditions": -1}, tolerance=1e-4))
     out.append(_same("conditions, none", "POST", uncleaned, {"smiles": CONDITIONS[0], "n_conditions": 0}))
     out.append(_same("conditions, cleaned", "POST", cleaned,
                      {"smiles": CONDITIONS[0], "reagents": [], "n_conditions": 5}, tolerance=1e-4))
@@ -301,7 +307,9 @@ def _filled(body: Any) -> Any:
 def ask_upstream(base: str, asked: list[Step], token: str, timeout: float = 6 * 3600) -> list[dict[str, Any]]:
     """Each step's answer from upstream's gateway: `{name, status, type, body}`."""
     out = []
-    with httpx.Client(base_url=base, timeout=timeout) as client:
+    # A connection a request: upstream's gateway closes one after a 500 and
+    # does not say so, and the next request on it is reset (runs 127, 129).
+    with httpx.Client(base_url=base, timeout=timeout, limits=httpx.Limits(max_keepalive_connections=0)) as client:
         for step in asked:
             request = step["upstream"]
             if request is None:

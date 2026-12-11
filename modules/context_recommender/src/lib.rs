@@ -37,7 +37,9 @@
 //!   whole numbers 1 to 18 among them; tied scores get a shared fractional
 //!   rank, the lookup raises, and the route answers 500.
 //! - **the count asked for is a Python slice**, so a negative one counts
-//!   from the end: `-1` is all but the last.
+//!   from the end, and the uncleaned route applies it to its conditions
+//!   twice: `-1` is sixteen conditions and seventeen scores. Found by
+//!   asking upstream (run 130); the port had read it as seventeen of each.
 //! - **the solvent scores are read by splitting lines on commas**, so the one
 //!   solvent whose name has a comma in it is kept under half its name, and a
 //!   solvent the file lists without a score is scored 7 where one the file
@@ -452,7 +454,14 @@ impl Recommender {
         return_scores: bool,
     ) -> Result<Uncleaned, Error> {
         let combos = self.combos(product, reactants)?;
-        let kept = &combos[..python_slice_end(n_conditions, combos.len())];
+        // UPSTREAM QUIRK: the list is cut to the count, and then what is
+        // handed on to be scored for its solvents is cut to the count
+        // *again* (`contexts_ehs_scores(top_combos[:n_conditions])`, whose
+        // return replaces the list). For a count of zero or more the second
+        // cut changes nothing. For a negative one it cuts again from the
+        // end, so `-1` is sixteen conditions beside seventeen scores.
+        let scored = &combos[..python_slice_end(n_conditions, combos.len())];
+        let kept = &scored[..python_slice_end(n_conditions, scored.len())];
         let mut conditions: Vec<(f64, String, String, String, Option<f64>, bool)> = kept
             .iter()
             .map(|combo| {
@@ -474,12 +483,13 @@ impl Recommender {
         }
         Ok(Uncleaned {
             conditions,
-            scores: return_scores.then(|| kept.iter().map(|combo| combo.score as f64).collect()),
+            scores: return_scores.then(|| scored.iter().map(|combo| combo.score as f64).collect()),
         })
     }
 
     /// `/api/v1/condition_cleaned`: the same combinations, named by
-    /// `postprocess`. No names are dropped and no solvent is scored.
+    /// `postprocess`. No names are dropped, no solvent is scored, and the
+    /// count cuts the list once.
     pub fn cleaned(
         &self,
         product: &[u32],

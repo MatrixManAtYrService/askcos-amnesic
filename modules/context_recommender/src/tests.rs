@@ -160,14 +160,24 @@ fn the_count_is_a_python_slice() {
     let all = model.combos(&[0, 2], &[1, 2]).unwrap();
     let asked = |n| model.uncleaned(&[0, 2], &[1, 2], n, false, true).unwrap();
     assert_eq!(asked(3).conditions.len(), 3);
-    assert_eq!(asked(-1).conditions.len(), 17);
+    // Cut twice, so a negative count takes from the end twice; the scores
+    // are cut once, and are then one more than the conditions.
+    assert_eq!(asked(-1).conditions.len(), 16);
+    assert_eq!(asked(-1).scores.unwrap().len(), 17);
+    assert_eq!(asked(-5).conditions.len(), 8);
+    assert_eq!(asked(-5).scores.unwrap().len(), 13);
+    assert_eq!(asked(-9).conditions.len(), 0);
+    assert_eq!(asked(-9).scores.unwrap().len(), 9);
+    assert_eq!(asked(18).conditions.len(), 18);
     assert_eq!(asked(0).conditions.len(), 0);
     assert_eq!(asked(0).scores, Some(vec![]));
     let three = asked(3);
     assert_eq!(three.scores.unwrap(), all[..3].iter().map(|c| c.score as f64).collect::<Vec<_>>());
     assert_eq!(three.conditions[0].0, all[0].temperature as f64);
     assert_eq!(model.uncleaned(&[0, 2], &[1, 2], 3, false, false).unwrap().scores, None);
+    // The cleaned route cuts once.
     assert_eq!(model.cleaned(&[0, 2], &[1, 2], -16).unwrap().len(), 2);
+    assert_eq!(model.cleaned(&[0, 2], &[1, 2], -1).unwrap().len(), 17);
 }
 
 fn combo(indices: [usize; 5]) -> Combo {

@@ -60,8 +60,12 @@ Each is reproduced, and marked `UPSTREAM QUIRK` in the crate.
 - **Anything that goes wrong is a 500**, with no reason: a string that is
   not `reactants>agents>product`, a side RDKit cannot read. The port fails
   the same requests and says why.
-- **The count asked for is a Python slice.** `n_conditions: -1` is all but
-  the last of the eighteen.
+- **The count asked for is a Python slice, and the uncleaned route takes
+  it twice.** The list is cut to the count, and what is handed on to be
+  scored for its solvents is cut to the count again. For a count of zero or
+  more that changes nothing. For `n_conditions: -1` it is sixteen
+  conditions beside seventeen scores. The port first read it as seventeen
+  of each; upstream said otherwise (run 130). The cleaned route cuts once.
 - **The solvent scores are read by splitting lines on commas.** One row's
   name has a comma in it (`"Reaxys Name DMF (N,N-dimethylformamide)"`), so
   it is kept under the half before the comma and never matched. A solvent the file lists with no score is scored 7; one
