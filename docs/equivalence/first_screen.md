@@ -138,6 +138,14 @@ What it does not do:
   Mirroring what upstream's hosted instance answers from was the user's
   decision, 2026-12-09.
 
+## Precedent counts, a checkbox each
+
+Added 2026-12-10 ([step5.md](step5.md)): upstream's historian, a file a
+corpus. BKMS's (0.1 MB) is ticked on a bare visit; Reaxys's (148 MB) is a
+tick or a link away. A profile names them (`precedents`); one that names
+none means the ones anybody may use. A search may also start by the clock:
+`start.iterations` null.
+
 ## What "asks no host" means, and what it leaves out
 
 Both test hosts stop answering the moment the page has run

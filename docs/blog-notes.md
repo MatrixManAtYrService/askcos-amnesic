@@ -915,7 +915,50 @@ the same order over 75 molecules, model scores within 1.7e-5, and 2,603 of
   one, the build fails by hash, which is the wanted outcome and will look
   like a breakage.
 
+## 6g. Closing the guest list (2026-12-10)
+
+`docs/equivalence/step5.md` has the results. What is worth a paragraph:
+
+- **A wall clock and a replayable search are not at odds.** The refusal
+  ("a search bounded by a clock could not be replayed") was right about the
+  clock and wrong about the search. Run the search of one iteration, then
+  two, over one recording, until the clock says stop; keep the count. The
+  clock is consulted once. About 1% over a plain search, because the loop
+  was already one replay a question.
+- **Upstream candidate: the frontend never gets a precedent count for
+  BKMS.** It asks the historian by the template set's name,
+  `bkms_metabolic`; the rows of `historian.bkms_metabolic.json.gz` say
+  `bkms`. Seen in the seed file, then confirmed against upstream's gateway
+  on the fermenter (run 113: asked by `bkms`, ethanol 7 and 3; asked by
+  `bkms_metabolic`, 0 and 0). Not filed.
+- **Upstream quirk: `canonicalize` in the historian's body is not read.**
+  The method is bound to its route as written, so FastAPI takes its lists
+  from the body and its booleans from the query. The frontend never sends
+  it. Found because the comparison asked both sides "as written" and
+  upstream canonicalised anyway (run 113). The port now reads the query.
+- **The ground truth was a number written down three days earlier.** MIT
+  showed a guest "9262 precedents as reactant, 2078 as product" for
+  4-aminophenol. The Reaxys file is keyed by md5; the md5 of
+  `Nc1ccc(O)cc1` finds a row saying 9262 and 2078. The build now fails if
+  it does not.
+- **Half the largest download, for a key that is not upstream's.** 347 MB
+  under upstream's 128-bit decimal key, 148 MB under its upper 64 bits,
+  no two chemicals of 17.6 million sharing one. Measured before chosen.
+  It also means no file of counts carries a structure.
+- **A check that had been failing.** `live-expand-smoke` asked for a set
+  "that is not loaded" by the name `reaxys`, which has been loaded since
+  step 2. Nobody had run the whole of `nix flake check` to the end since.
+- **Moving one thing moves the comparison.** Giving the node runtime
+  BKMS's counts made every tab search differ from its node twin (run 116,
+  0 of 12), because the site a run drives had none. Both hold them now.
+
 ## 7. Open, as of this date
+
+- Thirty seconds of search on a slow machine: how many iterations, and
+  whether it finds routes.
+- Reaxys's precedent counts in a public bucket: derived counts by hash,
+  terms not stated. The user's call, as `reaxys` itself was.
+- Memory with Reaxys's counts loaded (148 MB in the engine's worker).
 
 - A link that names somebody else's manifest, followed in a browser.
 

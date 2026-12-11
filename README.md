@@ -80,7 +80,7 @@ directly. Most of it is lookups over the seeded Mongo.
 | Upstream | What it is | How | Status | Agreement with upstream |
 |---|---|---|---|---|
 | `buyables`, `pricer` | the catalogue, and the price lookup that ends a search | ported, in a tab | ✅ | [a headless browser tab matches the running service: 250/250 decisions, 200/200 prices exactly, over a 5.42 MB Parquet it fetched over HTTP and counted 739,719 rows in — the rows the collection holds](docs/equivalence/pricer.md). The engine runs in a worker and the parquet extension is served by the page, so nothing reaches extensions.duckdb.org |
-| `historian` | how often a chemical appears in the corpora | ported, over the reference data | ☐ | — |
+| `historian` | how often a chemical appears in the corpora | ported, in a tab: a file a corpus, a checkbox each | ✅ | [the route answers as upstream's gateway does over BKMS's counts, and Reaxys's give the counts MIT shows](docs/equivalence/step5.md) |
 | `template` | template lookup by id | ported, over the reference data | ☐ | — |
 | `reactions` | literature precedents from the reaction corpora | — | ⏸ | — |
 | `banned_chemicals`, `banned_reactions` | per-user exclusion lists | ported, held in memory | ☐ | — |
