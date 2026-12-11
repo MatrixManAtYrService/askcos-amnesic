@@ -42,6 +42,7 @@ import json
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 from ferment.flow import FlowExperiment, experiment, note, stage
 
@@ -130,7 +131,7 @@ def comparison_works(commit: str) -> dict[str, str]:
             "silent": silent.verdict, "empty": claims["conditions"]}
 
 
-def _post(port: int, route: str, body: dict) -> tuple[int, object]:
+def _post(port: int, route: str, body: dict) -> tuple[int, Any]:
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}/api/v1/{route}",
         data=json.dumps(body).encode(),
