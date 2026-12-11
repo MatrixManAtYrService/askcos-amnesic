@@ -49,7 +49,9 @@ const gateway = makeGateway({
   },
   store: makeStore({ build: { versions: runtime.versions }, datasets: runtime.datasets }),
   jobs,
-  models: [model],
+  // Every set this runtime holds, the one asked for first: upstream's stack
+  // lists every set it was started with, whichever a request names.
+  models: [model, ...Object.keys(dirs.modelDirs).filter((name) => name !== model).sort()],
 });
 
 const steps = readFileSync(resolve(stepsPath), "utf8")

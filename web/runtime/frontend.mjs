@@ -453,13 +453,19 @@ export function frontendRoutes({
     {
       method: "POST",
       path: "/api/historian/lookup-smiles-list",
-      handle: async ({ body }) => {
+      handle: async ({ body, query }) => {
         if (!Array.isArray(body?.smiles_list)) throw new Refused(422, "smiles_list: a list is required");
-        const isomeric = body.isomeric_smiles ?? true;
+        // The method is bound to the route as it is written, so its two
+        // lists are read from the body and its two booleans from the query:
+        // `canonicalize` in a body is not read, by upstream or here.
+        const said = (value, otherwise) =>
+          value === undefined ? otherwise : !["false", "0", "off", "no", "f", "n"].includes(String(value).toLowerCase());
+        const canonicalize = said(query?.canonicalize, true);
+        const isomeric = said(query?.isomeric_smiles, true);
         const asked = [];
         for (const smiles of body.smiles_list) {
           // `self.canonicalize(...) or smiles`
-          asked.push((body.canonicalize ?? true) ? (await runtime.chemistry("canonicalize", smiles, isomeric)) || smiles : smiles);
+          asked.push(canonicalize ? (await runtime.chemistry("canonicalize", smiles, isomeric)) || smiles : smiles);
         }
         const counts = runtime.precedents
           ? await runtime.precedents(asked, body.template_sets ?? null)

@@ -87,8 +87,12 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
                      {"smiles_list": list(MOLECULES), "template_sets": ["bkms"]}))
     out.append(_same("historian, as the frontend asks", "POST", "/api/historian/lookup-smiles-list",
                      {"smiles_list": list(MOLECULES), "template_sets": ["bkms_metabolic"]}))
-    out.append(_same("historian, as written", "POST", "/api/historian/lookup-smiles-list",
+    # Upstream binds the method to the route as written, so the booleans are
+    # read from the query and one in the body is not read (run 113).
+    out.append(_same("historian, canonicalize in the body", "POST", "/api/historian/lookup-smiles-list",
                      {"smiles_list": ["OCC", "CCO"], "canonicalize": False}))
+    out.append(_same("historian, as written", "POST", "/api/historian/lookup-smiles-list?canonicalize=false",
+                     {"smiles_list": ["OCC", "CCO"]}))
     out.append(_same("template sets", "GET", "/api/template/sets/",
                      known={"attributes.*": "attribute filters are refused, so none is named"}))
     out.append(_same("backend status", "GET", "/api/admin/get-backend-status", prepare="modules_the_port_lists",
