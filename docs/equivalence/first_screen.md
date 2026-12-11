@@ -115,8 +115,13 @@ browser experiments (runs 108 to 111).
 |---|---|
 | The buyables are the vendors', and a visitor chooses among them | ✅ all six ticked: sources CB, CS, EM, LN, MC, SA; acetamide 0.2 and 4-aminophenol 1 a gram, which is what MIT shows a guest; the search that found no route over the fixture finds 4. By a link ticking Sigma-Aldrich alone: source SA only, acetamide 1 a gram, no other vendor's file fetched, a search with 2 routes |
 
-Seen on a stand-in for the two hosts only. The real bucket does not hold
-the six files until they are put there.
+On the real hosts, 2026-12-10, the build of `6c99eb3`, headless Brave on a
+laptop, a fresh browser each:
+
+| Visit | Result |
+|---|---|
+| A bare visit | all six approved; 15 chunks from the bucket; sources CB, CS, EM, LN, MC, SA; acetamide 0.2 (MC), 4-aminophenol 1 (LN), ethanol 14 (SA) a gram; a search with 4 routes |
+| The Sigma-Aldrich link | `sigma_aldrich` alone approved; 10 chunks, no other vendor's; source SA; acetamide 1 a gram; a search with 2 routes; the link reads back the same |
 
 What it does not do:
 
