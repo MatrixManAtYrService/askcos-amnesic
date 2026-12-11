@@ -28,6 +28,7 @@
 import { serve } from "../../amnesic/rpc.mjs";
 import { directoryStore, makeData, readManifest } from "../../amnesic/data.mjs";
 import { sha256 } from "../../amnesic/digest.mjs";
+import { folderFetch, folderManifest } from "../../amnesic/folder.mjs";
 import { assembleLazily } from "./assemble.mjs";
 
 // The origin's private directory, where the browser has one to give. A
@@ -43,7 +44,16 @@ async function originStore() {
 // The manifest is the page's own, beside the runtime, unless another is
 // named: by its address and the hash of its text, and then it is used only
 // if it hashes to that.
-async function openData(base, sources, named) {
+//
+// Or it is a folder's (`amnesic/folder.mjs`), `{ text, chunks }`: its
+// manifest's text and its chunks as files. Then the folder is the one
+// source, read and checked as a host is, and no host is asked for data.
+async function openData(base, sources, named, folder = null) {
+  if (folder) {
+    return makeData({
+      manifest: await folderManifest(folder.text), sources, store: await originStore(), fetch: folderFetch(folder.chunks),
+    });
+  }
   const at = named?.url ?? new URL("manifest.json", base).href;
   const response = await fetch(at, { cache: "no-cache" });
   if (!response.ok) throw new Error(`${at}: ${response.status}`);
@@ -212,8 +222,8 @@ function probe({ wasm, buffer }) {
 
 serve(self, {
   probe,
-  async boot({ base, models = null, sources = [], manifest = null, catalogues = null, precedents = null }) {
-    data = await openData(base, sources, manifest);
+  async boot({ base, models = null, sources = [], manifest = null, catalogues = null, precedents = null, folder = null }) {
+    data = await openData(base, sources, manifest, folder);
     const io = browserIo(base, data, catalogues, precedents);
     const listed = Object.entries(data.manifest.datasets)
       .filter(([, one]) => one.kind === "template_set")

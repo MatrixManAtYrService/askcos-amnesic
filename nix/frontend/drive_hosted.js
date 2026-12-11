@@ -15,6 +15,14 @@
 // approves what the screen offers, runs, and then has every host named in
 // `window.__hostedUnplug` stop answering, so that what follows is answered
 // with no host there.
+//
+// `window.__hostedSave`: at the end, the visit's world is saved to a folder
+// (`amnesic/folder.mjs`) and every file of it handed to the driver, by the
+// one door a page has. `window.__hostedFolder` names where a driver has
+// put such a folder's files: the first screen is given them, as a visitor
+// picking the folder gives them, before anything is approved. A driver
+// cannot press a browser's own folder dialog, so that dialog is the one
+// part of either that is not driven.
 (() => {
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
   const until = async (what, probe, ms = 120_000) => {
@@ -68,6 +76,17 @@
       largest: asked.sort((a, b) => b.bytes - a.bytes).slice(0, 3),
       cached: globalThis.caches ? (await (await caches.open("amnesic-code")).keys()).length : null,
     };
+    if (window.__hostedFolder) {
+      const names = await (await fetch(new URL("list.json", window.__hostedFolder))).json();
+      const files = [];
+      for (const name of names) {
+        const response = await fetch(new URL(name, window.__hostedFolder));
+        if (!response.ok) throw new Error(`${name}: ${response.status}`);
+        files.push(new File([await response.arrayBuffer()], name.split("/").pop()));
+      }
+      await init.useFolder(files);
+      before.folder = { ...init.folder(), files: files.length, profile: init.profile(), shown: Boolean(document.querySelector("#amnesic-from-folder")) };
+    }
     // Approve what the screen offers, and run. A page whose data cannot be
     // had says so here and offers no Run: that is one of the things asked.
     let failed = null;
@@ -114,6 +133,8 @@
     };
     out.steps.push({ name: "the first screen", state: out.init.after.state, failed: out.init.failed, run_offered: out.init.run_offered });
     if (!tab) return out;
+    // What the session held before this visit asked anything: a folder's.
+    out.session_before = { searches: tab.store.keys("searches").length, expansions: tab.store.keys("expansions").length };
     const expandOptions = optionsFor(window.amnesicShell.init.profile().start.set);
     out.model = expandOptions.retro_backend_options[0].retro_model_name;
 
@@ -280,11 +301,50 @@
       return { address: shown, same: canonical(read) === canonical(window.amnesicShell.init.profile()), sets: read.sets, start: read.start };
     });
 
+    // Built from a folder, everything above is in the folder's session and
+    // was replayed. Something the session does not hold has to be worked
+    // out, from the folder's data.
+    if (window.__hostedFolder) {
+      await step("something new", async () => {
+        const answer = await tab.dispatch({
+          method: "POST",
+          url: "/api/tree-search/expand-one/call-sync",
+          body: { smiles: "CCOC(=O)c1ccccc1", retro_backend_options: expandOptions.retro_backend_options, return_reacting_atoms: false },
+        });
+        return { status: answer.status, precursors: answer.body?.result?.length ?? null, detail: answer.body?.detail ?? null };
+      });
+    }
+
     const info = await tab.refresh();
     out.loaded = info.loaded;
     out.sets = tab.sets.list().map((one) => ({ name: one.name, tier: one.tier, download: one.download, loaded: one.loaded }));
     out.data = info.data;
     out.datasets = Object.keys(tab.info.datasets ?? {}).sort();
+    out.hashes = Object.fromEntries(Object.entries(tab.info.datasets ?? {}).map(([name, one]) => [name, one.sha256]));
+    out.session_after = { searches: tab.store.keys("searches").length, expansions: tab.store.keys("expansions").length };
+
+    if (window.__hostedSave) {
+      await step("saved to a folder", async () => {
+        const origin = await navigator.storage.getDirectory();
+        await origin.removeEntry("saved-world", { recursive: true }).catch(() => {});
+        const root = await origin.getDirectoryHandle("saved-world", { create: true });
+        const told = await window.amnesicShell.saveTo(root, window.amnesicShell.init.profile(), tab);
+        // Out through the driver's door, a file at a time.
+        const names = [];
+        const hand = async (dir, under) => {
+          for await (const [name, handle] of dir.entries()) {
+            if (handle.kind === "directory") await hand(handle, `${under}${name}/`);
+            else {
+              const kept = await fetch(`/keep/folder.${under.replaceAll("/", ".")}${name}`, { method: "POST", body: await handle.getFile() });
+              if (!kept.ok) throw new Error(`${name} was not handed over: ${kept.status}`);
+              names.push(`${under}${name}`);
+            }
+          }
+        };
+        await hand(root, "");
+        return { ...told, files: names.sort(), button: Boolean(document.querySelector("#amnesic-save-folder")) };
+      });
+    }
     return out;
   };
 })();

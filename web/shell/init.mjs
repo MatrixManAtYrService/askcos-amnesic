@@ -23,8 +23,12 @@
 //   run()      as the Run button
 //   go()       both, for a driver
 //   link()     this page's address with the approved profile in it
+//   useFolder(files)   build from a folder saved from this page
+//              (`amnesic/folder.mjs`) and not from any host's data
+//   manifest() the manifest this visit is built from
 import { makeData, readManifest } from "../../amnesic/data.mjs";
 import { sha256 } from "../../amnesic/digest.mjs";
+import { readFolder } from "../../amnesic/folder.mjs";
 import { against, canonical, defaultProfile, filesOf, fromFragment, readProfile, toFragment } from "../../amnesic/profile.mjs";
 
 const REMEMBERED = "amnesicProfile";
@@ -113,6 +117,8 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
   const progress = {}; // name -> { label, have, size, from, note }
   let approving = null;
   let made = null;
+  // A folder saved from this page, chosen in place of the hosts' data.
+  let folder = null;
 
   const sets = () =>
     Object.entries(manifest.datasets).filter(([, one]) => one.kind === "template_set").map(([name, one]) => ({ name, ...one }));
@@ -151,7 +157,7 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
   function render() {
     if (state === "ran") return;
     const choosing = state === "choosing";
-    const hosts = makeData({ manifest }).report().sources.join(", ") || "no host";
+    const hosts = folder ? `the folder${folder.name ? ` ${folder.name}` : ""}` : makeData({ manifest }).report().sources.join(", ") || "no host";
     const appHost = location.host;
     const line = (name, cells) => {
       const going = progress[name];
@@ -282,10 +288,17 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
       el("p", {},
         "This page plans syntheses without a server: the models and the data are fetched once, kept in this browser, and run here. " +
         "Nothing has been fetched yet. Below is what would be, where from, and on what terms."),
-      asked
+      folder
+        ? el("p", { id: "amnesic-from-folder" },
+            `What is listed is what the folder${folder.name ? ` ${folder.name}` : ""} holds, and what is ticked is what was enabled when it was saved. ` +
+            "Its data is read from the folder, checked as a host's would be, and no host is asked for any. " +
+            (folder.session ? "Its session is loaded with it. " : ""),
+            choosing ? el("button", { type: "button", onclick: () => location.reload() }, "Not from a folder") : "")
+        : asked
         ? el("p", {}, "The link you followed asks for what is ticked. Change it before approving if you like.")
         : el("p", {}, "With no link saying otherwise, what is ticked is the template set anybody may use, and the buyables ASKCOS's own hosted instance answers from."),
       problem ? el("p", { class: "amnesic-warn" }, problem) : "",
+      folder?.incomplete.length ? el("p", { class: "amnesic-warn" }, `The folder lists and does not wholly hold: ${folder.incomplete.join(", ")}.`) : "",
       dropped.length ? el("p", { class: "amnesic-warn" }, `Asked for and not available here: ${dropped.join(", ")}.`) : "",
       asked?.manifest ? el("p", { class: "amnesic-note" }, `The data is described by ${asked.manifest.url}, which this link names by its hash.`) : "",
       el("h2", {}, "What is fetched"),
@@ -299,9 +312,40 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
       el("p", { class: "amnesic-note" },
         "Left empty, a search runs for thirty seconds, as it does at ASKCOS at MIT, and how far it gets depends on this machine. It is kept as the number of iterations it reached, so it can be replayed. Give a number to bound it by iterations instead, which is the same search on every machine."),
       actions,
+      choosing && !folder && !made
+        ? el("p", { class: "amnesic-note" },
+            el("label", { for: "amnesic-folder" }, "Or build it from a folder saved from this page, with no host asked for data: "),
+            picker)
+        : "",
       el("p", { class: "amnesic-note" },
         el("a", { href: "privacy.html", target: "_blank" }, "What each host learns, and what stays here.")));
   }
+
+  // -- a folder ---------------------------------------------------------------------
+  // The folder's manifest and profile take the place of the page's and the
+  // link's. Nothing is read of its chunks until it is approved.
+  async function useFolder(files) {
+    if (state !== "choosing" || made) throw new Error("the choice has been made: reload the page to choose a folder");
+    const read = await readFolder(files);
+    folder = read;
+    manifest = read.manifest;
+    asked = null;
+    problem = null;
+    ({ profile, dropped } = against(read.profile ?? defaultProfile(manifest), manifest));
+    render();
+  }
+  // Made once: a drawing makes the screen anew, and the files are this
+  // element's to hold.
+  const picker = el("input", {
+    type: "file", id: "amnesic-folder", webkitdirectory: true, multiple: true,
+    onchange: () => {
+      if (!picker.files.length) return;
+      useFolder(picker.files).catch((error) => {
+        problem = `That folder was not used: ${error.message}`;
+        render();
+      });
+    },
+  });
 
   // -- fetching ---------------------------------------------------------------------
   const step = (name, label, bytes) => (progress[name] = { label, have: 0, size: bytes ?? 0, note: "" });
@@ -409,8 +453,10 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
       await application();
       await code();
       render();
-      made ??= await boot(profile);
+      made ??= await boot(profile, folder ? { text: folder.text, chunks: folder.chunks } : null);
       await data(made);
+      // A folder's session is merged into the page's, as a loaded file is.
+      if (folder?.session) made.session.load(await folder.session.text());
       localStorage.setItem(REMEMBERED, canonical(profile));
       // What a search starts from is the frontend's to keep; it is written
       // when a visitor chose it here, and left alone on a later visit.
@@ -473,6 +519,12 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
     ran,
     started,
     profile: () => profile,
+    manifest: () => manifest,
+    folder: () => (folder ? { name: folder.name, session: Boolean(folder.session), incomplete: folder.incomplete } : null),
+    useFolder: async (files) => {
+      await started;
+      return useFolder(files);
+    },
     state: () => ({ state, failure, progress: JSON.parse(JSON.stringify(progress)) }),
     choose(next) {
       if (state !== "choosing") throw new Error("the choice has been made");

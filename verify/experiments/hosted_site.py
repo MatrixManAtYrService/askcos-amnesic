@@ -7,8 +7,8 @@ first screen (`web/shell/init.mjs`) that says what would be fetched, from
 where and on what terms, and fetches it once approved; a link carries a
 configuration in its fragment (`amnesic/profile.mjs`). One headless
 Chromium, the app under `/askcos-amnesic/` answered as GitHub's Pages
-answers, the data on another port (`nix run .#browser-hosted`), six visits
-and seven claims:
+answers, the data on another port (`nix run .#browser-hosted`), eight visits
+and these claims:
 
 - *Nothing is fetched until it is approved.* A bare visit is shown the
   template sets anybody may use; before approval the page has asked the
@@ -26,6 +26,15 @@ and seven claims:
 - *A second visit fetches nothing.* The same browser profile again with the
   data's host stopped: straight through with no approval asked, the same
   answers, no request to any other origin, everything from the browser.
+- *A folder saved from one browser builds the same world in another.* Step
+  6. The browser of the second visit saves its world to a folder
+  (`amnesic/folder.mjs`): the chunks it holds, a manifest of them, its
+  configuration and its session. A fresh browser, the data's host stopped,
+  is given those files on its first screen: it is offered what was saved,
+  reads every chunk from the folder and checks it, asks no other origin,
+  holds the same datasets and the saved session, and answers the same.
+  The folder leaves one browser and reaches the other through the driver,
+  which cannot press a browser's own folder dialog.
 - *A chunk altered on the host is refused by name.* A host that serves other
   bytes under one chunk's name, ahead of the honest one: the chunk is
   refused, naming that host, and taken from the next.
@@ -348,6 +357,57 @@ def hosted_site(x: FlowExperiment, p: Params) -> dict[str, object]:
                 f"the data's host stopped: straight through with no approval asked, the same answers, {again['fromStore']} chunk(s) and "
                 f"{again['fromStoreBytes'] / 1e6:.0f} MB from {again['store']}, no request to any other origin "
                 f"({said['second_page']['requests']} request(s) in all against the first visit's {said['first_page']['requests']})",
+            )
+        )
+
+    # -- a world saved to a folder is built again from it --------------------------------
+    what = "a folder saved from one browser builds the same world in another, with no host asked for data"
+    saves, moved = said["saves"], said["from_folder"]
+    saved = _steps(saves).get("saved to a folder", {})
+    given = moved["init"]["before"].get("folder") or {}
+    held = moved.get("data") or {}
+    why = None if moved["init"]["failed"] else _answered(moved)
+    differing = [] if why or moved["init"]["failed"] else [
+        name for name in ("one step", "a search")
+        if {k: v for k, v in _steps(saves)[name].items() if k != "ms"} != {k: v for k, v in _steps(moved)[name].items() if k != "ms"}
+    ]
+    wanted = {"manifest.json", "profile.json", "session.amnesic.json"}
+    new = _steps(moved).get("something new", {})
+    if saved.get("threw") or not saved.get("chunks"):
+        claims.append(("refuted", what, f"the world was not saved: {saved}"))
+    elif not wanted <= set(saved["files"]) or len(saved["files"]) != saved["chunks"] + len(wanted):
+        claims.append(("refuted", what, f"the folder is not a manifest, a profile, a session and {saved['chunks']} chunk(s): {saved['files'][-4:]}"))
+    elif saved["chunks"] != data["accepted"] or saved["bytes"] != sum(data["byHost"].values()):
+        claims.append(("refuted", what, f"saved {saved['chunks']} chunk(s) and {saved['bytes']} bytes of the {data['accepted']} and {sum(data['byHost'].values())} fetched"))
+    elif not given.get("shown") or given.get("incomplete") or given.get("profile") != saves["init"]["before"]["profile"]:
+        claims.append(("refuted", what, f"the first screen, given the folder: {given}"))
+    elif moved["init"]["failed"]:
+        claims.append(("refuted", what, f"given the folder, it did not run: {moved['init']['failed']}"))
+    elif why:
+        claims.append(("refuted", what, f"built from the folder, {why}"))
+    elif list(held["byHost"]) != ["folder"] or held["byHost"]["folder"] != saved["bytes"] or held["refused"]:
+        claims.append(("refuted", what, f"the data came from {held['byHost']}, refused {held['refused']}"))
+    elif said["folder_page"]["elsewhere"]:
+        claims.append(("refuted", what, f"another origin was asked: {said['folder_page']['elsewhere'][:3]}"))
+    elif new.get("status") != 200 or not new.get("precursors"):
+        claims.append(("refuted", what, f"asked something the saved session does not hold: {new}"))
+    elif not moved["hashes"] or any(saves["hashes"].get(name) != one for name, one in moved["hashes"].items()):
+        claims.append(("refuted", what, f"not the datasets that were saved: {moved['hashes']} against {saves['hashes']}"))
+    elif not saves["session_after"]["searches"] or moved["session_before"] != saves["session_after"]:
+        claims.append(("refuted", what, f"the session held {moved['session_before']} where {saves['session_after']} was saved"))
+    elif differing:
+        claims.append(("refuted", what, f"different answers from the folder for {differing}"))
+    else:
+        claims.append(
+            (
+                "confirmed",
+                what,
+                f"saved: {saved['chunks']} chunk(s) and {saved['bytes'] / 1e6:.0f} MB of {len(saved['datasets'])} dataset(s), the configuration and a "
+                f"session of {saves['session_after']['searches']} search(es) and {saves['session_after']['expansions']} expansion(s). A fresh browser "
+                f"with the data's host stopped, given the folder's files: offered what was saved, {held['byHost']['folder'] / 1e6:.0f} MB read from "
+                f"the folder and checked, no other origin asked, the same {len(moved['hashes'])} dataset hash(es), the session there before "
+                f"anything was asked, the same answers, and {new['precursors']} precursor(s) for a molecule the session did not hold. "
+                "The browser's own folder dialog is not driven",
             )
         )
 

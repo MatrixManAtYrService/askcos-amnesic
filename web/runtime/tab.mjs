@@ -40,14 +40,16 @@ const HEAVY = 2e9;
 // is not heavy may be asked. `manifest` names a manifest that is not the
 // page's own, as `{ url, sha256 }`. `catalogues` names the buyables to read;
 // left out, every catalogue the manifest has. `precedents` names the
-// precedent counts to read; left out, the ones anybody may use.
-export async function bootTab({ base, models = null, sources = [], build = {}, eager = false, enabled = null, catalogues = null, precedents = null, manifest = null }) {
+// precedent counts to read; left out, the ones anybody may use. `folder`
+// is a folder to read the data from in place of any host, as
+// `{ text, chunks }` (`amnesic/folder.mjs`).
+export async function bootTab({ base, models = null, sources = [], build = {}, eager = false, enabled = null, catalogues = null, precedents = null, manifest = null, folder = null }) {
   const worker = new Worker(new URL("web/runtime/worker.mjs", base), { type: "module" });
   const failed = new Promise((_, reject) => {
     worker.addEventListener("error", (event) => reject(new Error(`the runtime worker failed: ${event.message}`)));
   });
   const remote = client(worker);
-  const info = await Promise.race([remote.call("boot", { base, models, sources, manifest, catalogues, precedents }), failed]);
+  const info = await Promise.race([remote.call("boot", { base, models, sources, manifest, catalogues, precedents, folder }), failed]);
   Object.assign(info, { versions: null, datasets: null });
 
   // What a session records itself as made against is known once the live

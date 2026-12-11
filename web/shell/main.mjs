@@ -5,6 +5,8 @@
 // `window.parent.amnesicShell` (`web/frontend/boot.js`). So a search made in
 // the askcos view is in the store the amnesic view saves, and a file loaded
 // in the amnesic view is what the askcos view lists.
+import { directoryStore } from "../../amnesic/data.mjs";
+import { saveFolder } from "../../amnesic/folder.mjs";
 import { startShell } from "../../amnesic/shell.mjs";
 import { bootTab } from "../runtime/tab.mjs";
 import { startInit } from "./init.mjs";
@@ -86,6 +88,8 @@ const world = ({ el, runtime, say }) => {
     start: { set: sets.includes(now.model) ? now.model : sets[0] ?? null, iterations: now.model ? now.iterations : approved.start.iterations },
   };
   const address = init.link(current);
+  const canWrite = typeof window.showDirectoryPicker === "function";
+  const megabytes = (bytes) => `${(bytes / 1e6).toFixed(0)} MB`;
   const shown = el("input", { id: "amnesic-link", type: "text", readonly: "", value: address, size: "60", "aria-label": "a link to this configuration" });
   return [
     el("section", {},
@@ -103,15 +107,46 @@ const world = ({ el, runtime, say }) => {
             say("select the link and copy it: this browser did not let the page do it", true);
           }
         } }, "Copy a link to this configuration"),
+        el("button", { type: "button", id: "amnesic-save-folder", ...(canWrite ? {} : { disabled: "" }), onclick: async () => {
+          let root;
+          try {
+            root = await window.showDirectoryPicker({ mode: "readwrite" });
+          } catch {
+            return; // Nothing was picked.
+          }
+          try {
+            say("saving to the folder");
+            const told = await saveTo(root, current, runtime, ({ done, of }) => say(`saving to the folder: piece ${done} of ${of}`));
+            say(`saved to the folder ${root.name}: ${told.datasets.length} dataset(s), ${megabytes(told.bytes)} in ${told.chunks} piece(s), ${told.already} already there; this configuration and the session with them`);
+          } catch (error) {
+            say(`not saved: ${error.message}`, true);
+          }
+        } }, "Save to a folder"),
         el("button", { type: "button", id: "amnesic-choose-again", onclick: () => {
           init.forget();
           location.reload();
         } }, "Choose again"),
       ),
       el("p", {}, shown),
+      el("p", { class: "amnesic-note" },
+        "A folder holds this configuration, the data it uses as this browser fetched and checked it, and the session. " +
+        "The first screen of this page, in any browser, can be built from one with no host asked for data; put behind a static host, it is one more place the data can be fetched from." +
+        (canWrite ? "" : " This browser does not let a page write a folder (Chrome and Edge do), so one can be used here and not saved from here.")),
       el("p", { class: "amnesic-note" }, "Choosing again reloads the page at its first screen. The session is forgotten unless it was saved; what was fetched stays in this browser.")),
   ];
 };
+
+// A world into a folder: the data this configuration uses, out of this
+// browser's own store, the configuration and the session
+// (`amnesic/folder.mjs`). `root` is a directory handle the page may write.
+const saveTo = async (root, profile, runtime, said = () => {}) =>
+  saveFolder(root, {
+    manifest: init.manifest(),
+    profile,
+    store: directoryStore(await navigator.storage.getDirectory(), "origin storage"),
+    session: runtime.session.save(),
+    said,
+  });
 
 // The application's place is this page's fragment, as a path on this host;
 // a fragment that carries a profile is read by the first screen and is not
@@ -130,7 +165,7 @@ const init = startInit({
   base,
   files: window.amnesicFiles ?? null,
   defaults: window.amnesicDefaults ?? null,
-  boot: (profile) => bootTab({ base, enabled: profile.sets, catalogues: profile.catalogues ?? null, precedents: profile.precedents ?? null, manifest: profile.manifest ?? null }),
+  boot: (profile, folder = null) => bootTab({ base, enabled: profile.sets, catalogues: profile.catalogues ?? null, precedents: profile.precedents ?? null, manifest: profile.manifest ?? null, folder }),
   onRun: () => {
     shell?.show("askcos");
     shell?.point("amnesic", "← what was fetched, a link to it, and your session");
@@ -139,7 +174,7 @@ const init = startInit({
 const booted = init.tab;
 // Set before the iframe is made, since the frontend's boot script looks for
 // it as its page starts.
-window.amnesicShell = { booted, base, init };
+window.amnesicShell = { booted, base, init, saveTo };
 shell = startShell({
   root: document.body,
   app: { name: "askcos", src: start.startsWith(site.pathname) ? start : site.pathname, before: init.ran },

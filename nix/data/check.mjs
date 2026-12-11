@@ -191,6 +191,125 @@ check("a profile's files leave out the precedent counts it did not choose",
 check("precedents that are not a list of names are refused",
   /precedents are not/.test((await raised(async () => readProfile(JSON.stringify({ ...JSON.parse(canonical(guest)), precedents: "all" })))) ?? ""));
 
+// -- a folder -----------------------------------------------------------------------
+// A world saved into a directory and built again from its files
+// (`amnesic/folder.mjs`), with a directory that is a table in memory.
+{
+  const { saveFolder, readFolder, folderFetch, subset, SOURCE, MANIFEST, PROFILE, SESSION } = await import(
+    pathToFileURL(join(resolve(process.argv[2]), "folder.mjs")).href
+  );
+  const missing = () => Object.assign(new Error("not there"), { name: "NotFoundError" });
+  const directory = () => {
+    const files = new Map();
+    const dirs = new Map();
+    const handle = {
+      files, dirs,
+      async getDirectoryHandle(name, { create = false } = {}) {
+        if (!dirs.has(name)) {
+          if (!create) throw missing();
+          dirs.set(name, directory());
+        }
+        return dirs.get(name);
+      },
+      async getFileHandle(name, { create = false } = {}) {
+        if (!files.has(name)) {
+          if (!create) throw missing();
+          files.set(name, new Uint8Array(0));
+        }
+        return {
+          getFile: async () => ({ size: files.get(name).length, arrayBuffer: async () => files.get(name).slice().buffer }),
+          createWritable: async () => {
+            let held = new Uint8Array(0);
+            return {
+              write: async (what) => void (held = typeof what === "string" ? new TextEncoder().encode(what) : what.slice()),
+              close: async () => void files.set(name, held),
+            };
+          },
+        };
+      },
+      async removeEntry(name) {
+        files.delete(name);
+      },
+      keys: async function* () {
+        yield* files.keys();
+      },
+    };
+    return handle;
+  };
+  // What a browser's folder input gives: every file, by its own name.
+  const filesIn = (root, under = "picked") => [
+    ...[...root.files].map(([name, held]) => ({
+      name, size: held.length, webkitRelativePath: `${under}/${name}`,
+      text: async () => new TextDecoder().decode(held), arrayBuffer: async () => held.slice().buffer,
+    })),
+    ...[...root.dirs].flatMap(([name, dir]) => filesIn(dir, `${under}/${name}`)),
+  ];
+
+  const one = new Uint8Array(700).map((_, index) => (index * 7) % 253);
+  const other = new Uint8Array(500).map((_, index) => (index * 3) % 241);
+  const a = await chunked(one, 300);
+  const b = await chunked(other, 300);
+  const whole = await readManifest(JSON.stringify({
+    format: FORMAT, version: VERSION, sources: ["https://good.example/"],
+    datasets: {
+      open_set: { kind: "template_set", tier: "open", files: ["model/open_set/model"] },
+      other_set: { kind: "template_set", tier: "open", files: ["model/other_set/model"] },
+    },
+    files: { "model/open_set/model": a.entry, "model/other_set/model": b.entry },
+  }), "https://app.example/manifest.json");
+  const kept = memoryStore();
+  for (const chunk of a.chunks) await kept.put(chunk.sha256, chunk.bytes);
+  const chosen = against({ sets: ["open_set"], start: { set: "open_set", iterations: 7 } }, whole).profile;
+
+  check("the part of a manifest a profile uses is a manifest, with its chunks beside it",
+    Object.keys(subset(whole, chosen).datasets).join() === "open_set" && subset(whole, chosen).sources.join() === "./" &&
+    (await raised(() => readManifest(JSON.stringify(subset(whole, chosen))))) === null);
+
+  const root = directory();
+  const told = await saveFolder(root, { manifest: whole, profile: chosen, store: kept, session: "{\"a\":1}" });
+  check("a world is saved as a manifest, its chunks, a profile and a session",
+    [...root.files.keys()].sort().join() === [MANIFEST, PROFILE, SESSION].sort().join() &&
+    [...root.dirs.get("chunks").files.keys()].sort().join() === a.chunks.map((chunk) => chunk.sha256).sort().join() &&
+    told.written === a.chunks.length && told.datasets.join() === "open_set",
+    JSON.stringify(told));
+  const again = await saveFolder(root, { manifest: whole, profile: chosen, store: kept });
+  check("saved again, nothing it has is written again", again.written === 0 && again.already === a.chunks.length);
+  check("what this browser does not keep is not saved, and is named",
+    /model\/other_set\/model: chunk 1 of 2 is not kept/.test(
+      (await raised(() => saveFolder(directory(), { manifest: whole, profile: against({ sets: ["other_set"], start: {} }, whole).profile, store: kept }))) ?? ""));
+  const spoiled = memoryStore();
+  for (const chunk of a.chunks) await spoiled.put(chunk.sha256, new Uint8Array(chunk.bytes.length));
+  check("bytes that are no longer what they are named are not saved",
+    /no longer the bytes/.test((await raised(() => saveFolder(directory(), { manifest: whole, profile: chosen, store: spoiled }))) ?? ""));
+
+  const read = await readFolder(filesIn(root));
+  check("a folder reads back as what was saved",
+    read.name === "picked" && canonical(read.profile) === canonical(chosen) && read.incomplete.length === 0 &&
+    (await read.session.text()) === "{\"a\":1}" && read.manifest.sources.join() === SOURCE);
+  const hostsAsked = [];
+  const network = async (url) => {
+    hostsAsked.push(url);
+    throw new Error("no network");
+  };
+  const built = makeData({ manifest: read.manifest, store: memoryStore(), fetch: folderFetch(read.chunks, network) });
+  const back = await built.bytes("model/open_set/model");
+  check("a world is built from a folder with no host asked",
+    back.length === one.length && back.every((byte, index) => byte === one[index]) && hostsAsked.length === 0 &&
+    Object.keys(built.report().byHost).join() === "folder", JSON.stringify(built.report().byHost));
+
+  // A folder somebody altered: one chunk's bytes are others, of the same length.
+  const altered = filesIn(root).map((file) =>
+    file.name === a.chunks[0].sha256 ? { ...file, arrayBuffer: async () => new Uint8Array(file.size).buffer } : file);
+  const bad = await readFolder(altered);
+  const refused = await raised(() => makeData({ manifest: bad.manifest, fetch: folderFetch(bad.chunks, network) }).bytes("model/open_set/model"));
+  check("a folder's altered chunk is refused by name, and no host is asked for it",
+    /folder served other bytes/.test(refused ?? "") && hostsAsked.length === 0, refused ?? "");
+  const short = await readFolder(filesIn(root).filter((file) => file.name !== a.chunks[1].sha256));
+  check("a folder that lacks a chunk says which dataset is not whole", short.incomplete.join() === "open_set");
+  check("a folder with no manifest is not one",
+    /no manifest\.json/.test((await raised(() => readFolder(filesIn(root).filter((file) => file.name !== MANIFEST)))) ?? ""));
+}
+
 if (failures.length) {
   console.error(`${failures.length} failed`);
   process.exit(1);

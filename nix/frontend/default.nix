@@ -486,7 +486,7 @@ let
   # one where nixpkgs packages none.
   hosted = pkgs.writeShellApplication {
     name = "browser-hosted";
-    runtimeInputs = [ pkgs.nodejs pkgs.jq pkgs.coreutils host ];
+    runtimeInputs = [ pkgs.nodejs pkgs.jq pkgs.coreutils pkgs.findutils pkgs.gnused host ];
     text = ''
       if [ $# -lt 1 ]; then
         echo "usage: browser-hosted <answers.json> [port] [minutes]" >&2
@@ -522,10 +522,12 @@ let
         for one in "''${servers[@]}"; do kill "$one" 2>/dev/null || true; done
         servers=()
       }
-      trap stop_data EXIT
+      # The work is two copies of the site and a browser profile a visit:
+      # gigabytes, and nobody's once this ends.
+      trap 'stop_data; chmod -R u+w "$work" 2>/dev/null; rm -rf "''${work:?}"' EXIT
       # visit <out> <browser profile> <hosts to unplug after Run, as JSON> <fragment> [more for the driver]
       visit() {
-        { echo "window.__hostedUnplug = $3;"; cat ${./drive_hosted.js}; } > "$work/inject.js"
+        { echo "window.__hostedUnplug = $3;"; echo "''${more:-}"; cat ${./drive_hosted.js}; } > "$work/inject.js"
         node ${driver}/headless.mjs "$chromium" "$work/app" "$1" "$port" \
           --prefix /askcos-amnesic/ --pages --facts --unpluggable --profile "$2" \
           --path "/askcos-amnesic/amnesic/$4" --inject "$work/inject.js" \
@@ -544,6 +546,25 @@ let
       stop_data
       # The same browser again, and the data's host is not there to ask.
       visit "$out.second.json" "$work/profile" "[\"$app\"]" ""
+
+      # The same browser saves its world to a folder: the data it holds, its
+      # configuration and its session. The page hands the driver each file,
+      # which is laid out here as the folder was.
+      more="window.__hostedSave = true;" visit "$out.saves.json" "$work/profile" "[]" ""
+      mkdir -p "$work/app/saved-world/chunks"
+      for one in "$out.saves.json".folder.*; do
+        name=''${one#"$out.saves.json.folder."}
+        case "$name" in
+          chunks.*) mv "$one" "$work/app/saved-world/chunks/''${name#chunks.}" ;;
+          *) mv "$one" "$work/app/saved-world/$name" ;;
+        esac
+      done
+      (cd "$work/app/saved-world" && find . -type f | sed 's|^\./||' | sort | jq -R . | jq -s . > "$work/list.json")
+      mv "$work/list.json" "$work/app/saved-world/list.json"
+      # Another browser is given that folder on its first screen. The data's
+      # host is not there, and the application's goes once it has run.
+      more="window.__hostedFolder = \"''${app}askcos-amnesic/saved-world/\";" \
+        visit "$out.folder.json" "$work/profile-folder" "[\"$app\"]" ""
 
       # Another browser, by the link.
       serve_data $((port + 1))
@@ -569,13 +590,16 @@ let
         --argjson app "$(du -sb "$work/app" | cut -f1)" --argjson data "$(du -sb "$work/data" | cut -f1)" \
         --slurpfile first "$out.first.json" --slurpfile second "$out.second.json" --slurpfile guest_visit "$out.guest.json" \
         --slurpfile vendor_visit "$out.vendor.json" \
+        --slurpfile saves "$out.saves.json" --slurpfile folder "$out.folder.json" \
         --slurpfile both "$out.altered.json" --slurpfile alone "$out.alone.json" \
         --slurpfile page "$out.first.json.page.json" --slurpfile page2 "$out.second.json.page.json" \
+        --slurpfile page3 "$out.folder.json.page.json" \
         --slurpfile files "$work/app/amnesic-files.json" \
-        '{ visits: [ "first", "second", "guest", "one_vendor", "altered", "alone" ], good: $good, altered: $altered, chunk: $chunk,
+        '{ visits: [ "first", "second", "saves", "from_folder", "guest", "one_vendor", "altered", "alone" ],
+           saves: $saves[0], from_folder: $folder[0], good: $good, altered: $altered, chunk: $chunk,
            guest_link: $guest, first: $first[0], second: $second[0], guest: $guest_visit[0], one_vendor: $vendor_visit[0],
            altered_then_good: $both[0], altered_alone: $alone[0],
-           first_page: $page[0], second_page: $page2[0],
+           first_page: $page[0], second_page: $page2[0], folder_page: $page3[0],
            code_bytes: ([$files[0].files[].size] | add), frontend_bytes: $files[0].frontend,
            app_bytes: $app, data_bytes: $data }' > "$out"
       echo "browser-hosted: $out" >&2

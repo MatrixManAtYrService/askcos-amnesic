@@ -246,6 +246,7 @@ let
     cp ${../../amnesic/data.mjs} both/data.mjs
     cp ${../../amnesic/digest.mjs} both/digest.mjs
     cp ${../../amnesic/profile.mjs} both/profile.mjs
+    cp ${../../amnesic/folder.mjs} both/folder.mjs
     node ${./check.mjs} both | tee $out
   '';
 in
