@@ -30,6 +30,7 @@ import fnmatch
 import json
 import math
 import secrets
+import time
 from pathlib import Path
 from typing import Any
 
@@ -307,9 +308,21 @@ def ask_upstream(base: str, asked: list[Step], token: str, timeout: float = 6 * 
                 continue
             headers = {"Authorization": f"Bearer {token}"} if request.get("token") else {}
             body = _filled(request.get("body"))
-            answer = client.request(
-                request["method"], request["url"], json=body if body is not None else None, headers=headers
-            )
+            try:
+                answer = client.request(
+                    request["method"], request["url"], json=body if body is not None else None, headers=headers
+                )
+            except httpx.TransportError as e:
+                # The gateway dropped the connection, or went away. Which
+                # step that was is the finding, so it is kept as an answer
+                # like the port's own failures are, and the rest are asked
+                # once the gateway answers again.
+                if request.get("keep"):
+                    raise
+                out.append({"name": step["name"], "status": 0, "type": "",
+                            "body": {"thrown": f"{type(e).__name__}: {e}"}})
+                _until_answering(client)
+                continue
             kind = answer.headers.get("content-type", "").split(";")[0]
             try:
                 said: Any = answer.json() if kind == "application/json" else answer.text[:200]
@@ -327,6 +340,18 @@ def ask_upstream(base: str, asked: list[Step], token: str, timeout: float = 6 * 
                 said = said.get(request["pick"])
             out.append({"name": step["name"], "status": answer.status_code, "type": kind, "body": said})
     return out
+
+
+def _until_answering(client: httpx.Client, seconds: float = 300.0) -> None:
+    """Wait for upstream's gateway to answer anything again."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            client.get("/api/buyables/sources", timeout=10)
+            return
+        except httpx.TransportError:
+            time.sleep(2)
+    raise RuntimeError(f"upstream's gateway did not answer again within {seconds:.0f} s")
 
 
 def port_steps(asked: list[Step]) -> list[dict[str, Any]]:
