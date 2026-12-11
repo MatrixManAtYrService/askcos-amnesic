@@ -180,6 +180,7 @@ let
       cp ${../../web/shell/privacy.html} $out/amnesic/privacy.html
       cp ${buildScript} $out/amnesic-build.js
       cp ${modulesList} $out/amnesic-modules.json
+      # ${tooltipsSame}
       list_files $out
     '';
   # BKMS's precedent counts with it, as the node runtime has them
@@ -220,6 +221,28 @@ let
         sys.exit(f"web/shell/modules.json: nothing said of {unsaid}; upstream no longer has {gone}")
     json.dump([{"name": name, **said[name]} for name in names], sys.stdout, indent=1)
     PY
+  '';
+
+  # The tooltips this build serves are upstream's at the pin, text for text.
+  tooltipsSame = pkgs.runCommand "amnesic-tooltips-same" { nativeBuildInputs = [ pkgs.python3 pkgs.nodejs ]; } ''
+    node --input-type=module -e '
+      const { TOOLTIPS } = await import(process.argv[1]);
+      console.log(JSON.stringify(TOOLTIPS));
+    ' ${../../web/runtime/tooltips.mjs} > ours.json
+    python3 - ${core}/tooltips ours.json <<'PY'
+    import glob, json, os, runpy, sys
+    theirs = {
+        os.path.basename(path)[:-3]: runpy.run_path(path)["content"]
+        for path in sorted(glob.glob(os.path.join(sys.argv[1], "*.py")))
+        if not os.path.basename(path).startswith(("_", "."))
+    }
+    ours = json.load(open(sys.argv[2]))
+    if ours != theirs:
+        differing = sorted(set(ours) ^ set(theirs)) or [name for name in ours if ours[name] != theirs[name]]
+        sys.exit(f"web/runtime/tooltips.mjs is not upstream's tooltips/ at the pin: {differing}")
+    print(f"{sum(len(one) for one in ours.values())} tooltip(s), upstream's")
+    PY
+    touch $out
   '';
 
   buildScript = pkgs.writeText "amnesic-build.js" ''

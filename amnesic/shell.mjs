@@ -156,7 +156,12 @@ export function startShell({ root, app, tab, capabilities = null, panels = null 
       else if (refusal && subject(call.path) === subject(refusal.path) && call.status < 400) refusal = null;
     }
     seen = runtime.calls.length;
-    if (refusal) complain(`refused: ${refusal.detail}`, `${refusal.method} ${refusal.path}: ${refusal.detail}`);
+    // The request is named once: a path nothing answers is already in its
+    // own refusal.
+    if (refusal) {
+      complain(`refused: ${refusal.detail}`,
+        refusal.detail.includes(refusal.path) ? refusal.detail : `${refusal.method} ${refusal.path}: ${refusal.detail}`);
+    }
     else complain("ready", null);
   }, 500);
   // The words are an error somebody will want to send on, so a click copies

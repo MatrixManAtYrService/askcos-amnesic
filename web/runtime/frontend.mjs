@@ -31,6 +31,7 @@
 import { Refused } from "../../amnesic/dispatch.mjs";
 import { contentHash } from "../../amnesic/digest.mjs";
 import { upstreamResults } from "./expand.mjs";
+import { tooltipRoutes } from "./tooltips.mjs";
 
 // Upstream's guest. Nobody logs in to a page that has no server; every route
 // that asks who is asking gets this.
@@ -508,6 +509,9 @@ export function frontendRoutes({
     // `utils/user.py`, for the one user there is.
     { method: "GET", path: "/api/user/get-current-user", handle: () => ({ ...GUEST }) },
     { method: "GET", path: "/api/user/am-i-superuser", handle: () => false },
+
+    // `app.py`'s tooltip router: a text a path.
+    ...tooltipRoutes(),
 
     // `utils/banned_chemicals.py`, `utils/banned_reactions.py`: the guest's
     // lists, which are empty and cannot be added to in this build.

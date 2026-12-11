@@ -109,6 +109,8 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
                      known={"modules.*.backend_url": "there is no backend to name"}))
     out.append(_same("frontend config", "GET", "/api/frontend-config/get-all-config",
                      known={"": "the port answers an empty list, so every optional feature is off"}))
+    for category in ("context/context-overview", "forward/forward-overview", "solubility/solubility-overview"):
+        out.append(_same(f"tooltip {category}", "GET", f"/api/tooltip/{category}"))
     for index, smiles in enumerate((MOLECULES[2], REACTION, "[C:1][OH:2]>>[C:1][O:2]C", "C((")):
         out.append(_same(f"draw {index}", "GET", f"/api/draw/?smiles={_quote(smiles)}", lens="answered"))
 
