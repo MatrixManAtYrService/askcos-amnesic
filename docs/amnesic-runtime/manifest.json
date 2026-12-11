@@ -1,0 +1,428 @@
+{
+ "format": "amnesic-manifest",
+ "version": 1,
+ "sources": [
+  "https://pub-92f8858a2d8d46f8a29b1fe5715cce67.r2.dev/"
+ ],
+ "datasets": {
+  "bkms_metabolic": {
+   "derived_from": {
+    "name": "bkms_metabolic.mar",
+    "sha256": "sha256-Z/IsCT37im+iSVLCx/HPUn5FwVplV66MIaRGqR6uUdI=",
+    "url": "https://www.dropbox.com/s/dux2enmspyaxfho/bkms_metabolic.mar?dl=1"
+   },
+   "kind": "template_set",
+   "licence": "free use (reported)",
+   "memory": 1150000000,
+   "tier": "open",
+   "download": 167701514,
+   "files": [
+    "model/bkms_metabolic/meta.json",
+    "model/bkms_metabolic/model.onnx",
+    "model/bkms_metabolic/templates.jsonl"
+   ]
+  },
+  "reaxys": {
+   "derived_from": {
+    "name": "reaxys.mar",
+    "sha256": "sha256-+wW7IW3yxkg7zMc428DlsXqdbOPE8H9K2Nzaegx6xSY=",
+    "url": "https://www.dropbox.com/s/yry380bd2ik1r4w/reaxys.mar?dl=1"
+   },
+   "kind": "template_set",
+   "licence": "CC BY-NC 4.0",
+   "memory": 1450000000,
+   "tier": "noncommercial",
+   "download": 258010429,
+   "files": [
+    "model/reaxys/meta.json",
+    "model/reaxys/model.onnx",
+    "model/reaxys/templates.jsonl"
+   ]
+  },
+  "fast_filter": {
+   "derived_from": {
+    "name": "askcos2 fast_filter, data/models/fast_filter/1"
+   },
+   "kind": "filter",
+   "licence": "MIT (the module's own LICENSE)",
+   "tier": "open",
+   "download": 58770470,
+   "files": [
+    "filter/meta.json",
+    "filter/weights.bin"
+   ]
+  },
+  "scscore": {
+   "derived_from": {
+    "name": "askcos2 scscore, data/model_1024bool.pickle"
+   },
+   "kind": "scorer",
+   "licence": "MIT (the module's own LICENSE)",
+   "tier": "open",
+   "download": 2676506,
+   "files": [
+    "scorer/meta.json",
+    "scorer/weights.bin"
+   ]
+  },
+  "chembridge": {
+   "derived_from": {
+    "name": "upstream's buyables seed, the rows whose source is CB"
+   },
+   "kind": "catalogue",
+   "licence": "ChemBridge's catalogue as ASKCOS publishes it; the vendor's terms are not published",
+   "source": "CB",
+   "tier": "vendor",
+   "download": 121995,
+   "files": [
+    "catalogue/CB.parquet"
+   ]
+  },
+  "chemspace": {
+   "derived_from": {
+    "name": "upstream's buyables seed, the rows whose source is CS"
+   },
+   "kind": "catalogue",
+   "licence": "ChemSpace's catalogue as ASKCOS publishes it; the vendor's terms are not published",
+   "source": "CS",
+   "tier": "vendor",
+   "download": 1797371,
+   "files": [
+    "catalogue/CS.parquet"
+   ]
+  },
+  "emolecules": {
+   "derived_from": {
+    "name": "upstream's buyables seed, the rows whose source is EM"
+   },
+   "kind": "catalogue",
+   "licence": "eMolecules's catalogue as ASKCOS publishes it; the vendor's terms are not published",
+   "source": "EM",
+   "tier": "vendor",
+   "download": 823007,
+   "files": [
+    "catalogue/EM.parquet"
+   ]
+  },
+  "labnetwork": {
+   "derived_from": {
+    "name": "upstream's buyables seed, the rows whose source is LN"
+   },
+   "kind": "catalogue",
+   "licence": "LabNetwork's catalogue as ASKCOS publishes it; the vendor's terms are not published",
+   "source": "LN",
+   "tier": "vendor",
+   "download": 1283307,
+   "files": [
+    "catalogue/LN.parquet"
+   ]
+  },
+  "mcule": {
+   "derived_from": {
+    "name": "upstream's buyables seed, the rows whose source is MC"
+   },
+   "kind": "catalogue",
+   "licence": "Mcule's catalogue as ASKCOS publishes it; the vendor's terms are not published",
+   "source": "MC",
+   "tier": "vendor",
+   "download": 2094877,
+   "files": [
+    "catalogue/MC.parquet"
+   ]
+  },
+  "sigma_aldrich": {
+   "derived_from": {
+    "name": "upstream's buyables seed, the rows whose source is SA"
+   },
+   "kind": "catalogue",
+   "licence": "Sigma-Aldrich's catalogue as ASKCOS publishes it; the vendor's terms are not published",
+   "source": "SA",
+   "tier": "vendor",
+   "download": 163633,
+   "files": [
+    "catalogue/SA.parquet"
+   ]
+  },
+  "precedents_bkms": {
+   "derived_from": {
+    "name": "historian.bkms_metabolic.json.gz?rlkey=yciksi7hosoqdon23o0zrkty6&dl=1",
+    "sha256": "146b1efc37637628872dcc664d81687bc03a0400d0f06d2ff17a4c76b3e4ff26",
+    "url": "https://www.dropbox.com/scl/fi/rdp6h7zbt4r10g2ks7qjc/historian.bkms_metabolic.json.gz?rlkey=yciksi7hosoqdon23o0zrkty6&dl=1"
+   },
+   "kind": "precedents",
+   "licence": "counts from BKMS's reactions, as ASKCOS publishes them, by a hash of the chemical; the terms are not stated",
+   "named": "bkms",
+   "tier": "open",
+   "download": 113162,
+   "files": [
+    "precedents/bkms.parquet"
+   ]
+  },
+  "precedents_reaxys": {
+   "derived_from": {
+    "name": "chemicals.json.gz?rlkey=vm63mwm29h1oc63pzqmk9qm87&dl=1",
+    "sha256": "4142698581940f93c49cc59129ace67df0eeaa280a4d4339c6aef498204ed92a",
+    "url": "https://www.dropbox.com/scl/fi/q1895i8f3rnjywa1n6d35/chemicals.json.gz?rlkey=vm63mwm29h1oc63pzqmk9qm87&dl=1"
+   },
+   "kind": "precedents",
+   "licence": "counts from Reaxys's reactions, as ASKCOS publishes them, by a hash of the chemical; the terms are not stated",
+   "named": "reaxys",
+   "tier": "unverified",
+   "download": 148349339,
+   "files": [
+    "precedents/reaxys.parquet"
+   ]
+  },
+  "context_recommender": {
+   "derived_from": {
+    "name": "askcos2 context_recommender, v1.tar.gz",
+    "sha256": "sha256-QJ2L5KlbrHAQIeeZ08SvG2X89+mTsJ0AQCsRT9WUJs4=",
+    "url": "https://www.dropbox.com/scl/fi/97g21iqzxz4gw4l83xjye/v1.tar.gz?rlkey=orny64sno8kd3cbspgbs53qd0&dl=1"
+   },
+   "does": "reaction conditions for a reaction (the v1 model)",
+   "kind": "module",
+   "licence": "MIT (the module's README: its models are under the source's licence)",
+   "memory": 156303360,
+   "tier": "open",
+   "download": 154859628,
+   "files": [
+    "context/meta.json",
+    "context/weights.bin"
+   ]
+  }
+ },
+ "files": {
+  "model/bkms_metabolic/meta.json": {
+   "size": 145,
+   "sha256": "83667bb491bba251e5eef4da1ee88fd830713135b9b8e89ab3735b663ae955b4",
+   "chunks": [
+    {
+     "sha256": "d69d29fde8bcb312aece0866e5d0296174e99e51d4970b5ed557b8c539e3bb87",
+     "size": 145
+    }
+   ]
+  },
+  "model/bkms_metabolic/model.onnx": {
+   "size": 164413300,
+   "sha256": "7bef4dc4f5f18d8762469361099b08f70588bfeb62aa7a5508e1d65f7ae428ba",
+   "chunks": [
+    {
+     "sha256": "4ef36320810e72a91f6b91baeceefe9b8b9ce2571c0eba33edfa9e3d56d3ae5b",
+     "size": 67108864
+    },
+    {
+     "sha256": "52a51f835906ed6cbf31526629b30a2a081f35630007c3da6ec1502f412b5cb4",
+     "size": 67108864
+    },
+    {
+     "sha256": "1334826933455c56cc98f4e4bdb8f1602a85c54879d9bd6d292a8d74ed3e1a05",
+     "size": 30195572
+    }
+   ]
+  },
+  "model/bkms_metabolic/templates.jsonl": {
+   "size": 3288069,
+   "sha256": "0e0d6a582ccee6b14b828eba506e30ac8760515e3128c5358a56f6e5033abff4",
+   "chunks": [
+    {
+     "sha256": "7a0c6b4be32d7e2e645353a89ad29abdef8387b15e8029f387093216af6d2559",
+     "size": 3288069
+    }
+   ]
+  },
+  "model/reaxys/meta.json": {
+   "size": 144,
+   "sha256": "eeb5d35f5ace0032fec57bf58edea8ff79309205ff74491267e767758a671689",
+   "chunks": [
+    {
+     "sha256": "49f5f8d1cf1d144aa55dbb5f50cbd194b7addf77654f93df6c19388c80d1ba98",
+     "size": 144
+    }
+   ]
+  },
+  "model/reaxys/model.onnx": {
+   "size": 201028265,
+   "sha256": "ec9c755bc0235ae614b49bac75aea081bcf6b10b386217ddb66435e8738a4da7",
+   "chunks": [
+    {
+     "sha256": "bddf6ac5c55661b7fb73c9252379297d18f562124d9380d00c3b171e900d3b64",
+     "size": 67108864
+    },
+    {
+     "sha256": "333379d8edb98de96a38ad1c185784877df4422ab8cf51e615967014af2df7bb",
+     "size": 67108864
+    },
+    {
+     "sha256": "16c6ebb5244e3d3f29468449d2510f7f69091062061001d8a2100d6fafb31df8",
+     "size": 66810537
+    }
+   ]
+  },
+  "model/reaxys/templates.jsonl": {
+   "size": 56982020,
+   "sha256": "0d6e81faf84f085e5aced603e0939bfdfcb9df614db808e9fc1f861146dc0e03",
+   "chunks": [
+    {
+     "sha256": "6ee2994a189aa495d2018bff6bbe668eda83c794ceb02b2d37501443db71b45a",
+     "size": 56982020
+    }
+   ]
+  },
+  "filter/meta.json": {
+   "size": 1054,
+   "sha256": "0e1cf6377e97f16294b6fbcf76d6a9e694602611e9cdb7d0b54d8641bd631aff",
+   "chunks": [
+    {
+     "sha256": "38352eaf85dc8d69869baeb95c20f734bc01cf694033d6d6d26ad3a4039c77de",
+     "size": 1054
+    }
+   ]
+  },
+  "filter/weights.bin": {
+   "size": 58769416,
+   "sha256": "1825f559ab1059a9049dea009b46790692525b8ded0dc462366c339c3bf550e0",
+   "chunks": [
+    {
+     "sha256": "d835f4c3105a30629ab1f65d8fa6f55e34d938ba52f4dcd70807f61dcc62f43f",
+     "size": 58769416
+    }
+   ]
+  },
+  "scorer/meta.json": {
+   "size": 502,
+   "sha256": "abbff944fed6047f832343aabc45e3ff3d1592b9ea1e16538f53240918cd6bfc",
+   "chunks": [
+    {
+     "sha256": "3ba73fe09a88943891c91f1437a51a1b4c28cc954ed87168737e5a9910981f25",
+     "size": 502
+    }
+   ]
+  },
+  "scorer/weights.bin": {
+   "size": 2676004,
+   "sha256": "e2ecb0924ada6c4ef399a4c57e3dd116684ae27a84bfed65acbd1655123df1f0",
+   "chunks": [
+    {
+     "sha256": "50c2cb9fd4bf227c89fbac94b8939b81a36a87441b9895b9426411e75dd35990",
+     "size": 2676004
+    }
+   ]
+  },
+  "catalogue/CB.parquet": {
+   "size": 121995,
+   "sha256": "28d8ffb2ee00dfbb5ebbe78a4db27b7b4a0339aa5087125dffff8f7b82f06b81",
+   "chunks": [
+    {
+     "sha256": "7a9f365f79179841873aed8670e959d057c7c58e591c570a121d772b64e8d8fb",
+     "size": 121995
+    }
+   ]
+  },
+  "catalogue/CS.parquet": {
+   "size": 1797371,
+   "sha256": "67502069b9f7703d8c6be3afd3cdf56be37d6af61e84cc41a250ac525e82fd45",
+   "chunks": [
+    {
+     "sha256": "780e5016445af133549cce93964c6b812ad87af6b672bbaf98340efa95aa0838",
+     "size": 1797371
+    }
+   ]
+  },
+  "catalogue/EM.parquet": {
+   "size": 823007,
+   "sha256": "42c762a6b366340170f134e29011879a13dacd182831bdfcf6823f1595465adc",
+   "chunks": [
+    {
+     "sha256": "f25561b3b9389495558eaec301133f385cf59c3f51e40f494c8be27a46cae478",
+     "size": 823007
+    }
+   ]
+  },
+  "catalogue/LN.parquet": {
+   "size": 1283307,
+   "sha256": "cb58fd1d6bf187ea8f32e9f1bd8fcdad79584eaf97c7862484108b011b4c91af",
+   "chunks": [
+    {
+     "sha256": "7f507454b2a5da441ab13fb5b6e8c26646aaa89b2b862e555ad9dc31291449c9",
+     "size": 1283307
+    }
+   ]
+  },
+  "catalogue/MC.parquet": {
+   "size": 2094877,
+   "sha256": "749f5f2a3ca76ef98957030a0e4a2290822c16f1b759020ec30a167f4b1625e0",
+   "chunks": [
+    {
+     "sha256": "55c9c18956754e23f2ecbba79222a0052d77abe23742945bff7987e389c195ab",
+     "size": 2094877
+    }
+   ]
+  },
+  "catalogue/SA.parquet": {
+   "size": 163633,
+   "sha256": "d5c0827d9ca00b25abf627e62d1e54475c3eb63e922af8ab83f77aa2995a302b",
+   "chunks": [
+    {
+     "sha256": "a58da54a535ae50e43316bb7dbb3a07b0b9270ea8268df5804a9fe5f69048cff",
+     "size": 163633
+    }
+   ]
+  },
+  "precedents/bkms.parquet": {
+   "size": 113162,
+   "sha256": "aafa40e7b4aea0900b4b422cd74764726885c5a46195a0fa5a33777531089092",
+   "chunks": [
+    {
+     "sha256": "b4a9ad9ca67f7ff7586e0d5434f2a01438be4d84a1599a747df420b598cc7756",
+     "size": 113162
+    }
+   ]
+  },
+  "precedents/reaxys.parquet": {
+   "size": 148349339,
+   "sha256": "8df1317de97a162f61127196a2736e53286c36eb8ca2c7f6786fea45fa97a741",
+   "chunks": [
+    {
+     "sha256": "d583333ccb9f7a905554b14d1cef026e5f9299aeab7c1d2fe5550dd7dc3ca08f",
+     "size": 67108864
+    },
+    {
+     "sha256": "26b5daf8df20736fa5c19790ecb84285df40d010ec230f4e05101284bf503374",
+     "size": 67108864
+    },
+    {
+     "sha256": "140f6db3a1dc3427890611decd49528409e95a0e9b0f986544e5321f944cdff6",
+     "size": 14131611
+    }
+   ]
+  },
+  "context/meta.json": {
+   "size": 170096,
+   "sha256": "5c6037ccc8b099e55a2bcb62a31e78685eaa59676bc53ef47171480f2faaa4bd",
+   "chunks": [
+    {
+     "sha256": "b4396427579c6426e99f10ca1eaaa7a2ccd5bea4fa4bfa09fdf50e87d5aa907d",
+     "size": 170096
+    }
+   ]
+  },
+  "context/weights.bin": {
+   "size": 154689532,
+   "sha256": "8a4afecf0fe33af180ae341e8a563d808d3cb6820c84e549ebd6fd6b79392ee4",
+   "chunks": [
+    {
+     "sha256": "9f4e0929f6d42be487f4f6e1211e09bdd6fad6743b6a037e6bb90317784a766b",
+     "size": 67108864
+    },
+    {
+     "sha256": "cd1622cadc887a89189ba51cc71e8af6123d7c98bd8b95619b15379d7829c822",
+     "size": 67108864
+    },
+    {
+     "sha256": "d41646b80ae212d26d42e559035641b5b37f4ddd3808da308bfa4c1a95462555",
+     "size": 20471804
+    }
+   ]
+  }
+ }
+}

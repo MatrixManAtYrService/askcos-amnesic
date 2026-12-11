@@ -1,0 +1,1 @@
+globalThis.amnesicBuild = {"amnesicRev":"58b9f23","amnesicUrl":null,"askcosVersion":"2026.10","frontendRev":"cd28ae46b59a31ad6292a97a4175da3ba1d324d8","upstreamRev":"c768e569061dd1f866263f0c64e10b45ed4ba4e4"};

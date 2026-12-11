@@ -1,0 +1,10 @@
+/* Roboto, from the bundle. Upstream's frontend asks Google's font service
+   for these six weights when it starts (`src/plugins/webfontloader.js`); a
+   page that must work with no internet carries them instead. The addresses
+   are relative to this file, which is at the site's root wherever that is. */
+@font-face { font-family: "Roboto"; font-weight: 100; font-display: swap; src: url("fonts/Roboto-Thin.ttf") format("truetype"); }
+@font-face { font-family: "Roboto"; font-weight: 300; font-display: swap; src: url("fonts/Roboto-Light.ttf") format("truetype"); }
+@font-face { font-family: "Roboto"; font-weight: 400; font-display: swap; src: url("fonts/Roboto-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Roboto"; font-weight: 500; font-display: swap; src: url("fonts/Roboto-Medium.ttf") format("truetype"); }
+@font-face { font-family: "Roboto"; font-weight: 700; font-display: swap; src: url("fonts/Roboto-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Roboto"; font-weight: 900; font-display: swap; src: url("fonts/Roboto-Black.ttf") format("truetype"); }

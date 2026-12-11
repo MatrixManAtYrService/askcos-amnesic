@@ -1,0 +1,142 @@
+{
+  "atom_map_indigo": {
+    "state": "not here",
+    "why": "nothing here maps atoms"
+  },
+  "atom_map_rxnmapper": {
+    "state": "not here",
+    "why": "nothing here maps atoms"
+  },
+  "atom_map_wln": {
+    "state": "not here",
+    "why": "nothing here maps atoms"
+  },
+  "cluster": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "context_recommender": {
+    "state": "partly",
+    "why": "the v1 model, which is what the Condition Recommendation tab asks, where it was chosen on the first screen or allowed under Datasets; its v2 models are not ported"
+  },
+  "context_quarc": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "count_analogs": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "descriptors": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "fast_filter": {
+    "state": "here",
+    "why": ""
+  },
+  "fastsolv": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "forward_augmented_transformer": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "forward_graph2smiles": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "forward_wldn5": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "general_selectivity": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "impurity_predictor": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "molecular_complexity": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "ocsr_molscribe": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "pathway_ranker": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "pmi_calculator": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "qm_descriptors": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "reaction_classification": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "retro_augmented_transformer": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "retro_exact_match": {
+    "state": "not here",
+    "why": "needs the reaction corpus, which is not shipped"
+  },
+  "retro_graph2smiles": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "retro_retrosim": {
+    "state": "not here",
+    "why": "needs the reaction corpus, which is not shipped"
+  },
+  "retro_template_enumeration": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "retro_template_relevance": {
+    "state": "here",
+    "why": "the template sets listed under Datasets; attribute filters refused"
+  },
+  "scscore": {
+    "state": "here",
+    "why": ""
+  },
+  "site_selectivity": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "solubility": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "solubility_fusion_cycle": {
+    "state": "not here",
+    "why": "not ported"
+  },
+  "tree_search_expand_one": {
+    "state": "here",
+    "why": "without clustering, template extraction, reacting atoms or selectivity, each refused by name"
+  },
+  "tree_search_mcts": {
+    "state": "here",
+    "why": "bounded by iterations, not by the clock"
+  },
+  "tree_search_retro_star": {
+    "state": "here",
+    "why": "without its value network; bounded by iterations"
+  },
+  "value_network": {
+    "state": "not here",
+    "why": "Retro* runs without it, and a request for it is refused"
+  }
+}

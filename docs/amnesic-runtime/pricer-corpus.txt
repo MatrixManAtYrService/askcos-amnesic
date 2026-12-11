@@ -1,0 +1,5 @@
+CCO
+CC(=O)O
+c1ccccc1
+CCCCO
+CCCCCCO

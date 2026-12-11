@@ -1,0 +1,426 @@
+{
+  "rev": "9c4306fb23f53245",
+  "frontend": 32679739,
+  "files": [
+    {
+      "path": "amnesic-modules.json",
+      "size": 3361
+    },
+    {
+      "path": "amnesic-runtime/amnesic/data.mjs",
+      "size": 14211
+    },
+    {
+      "path": "amnesic-runtime/amnesic/digest.mjs",
+      "size": 1216
+    },
+    {
+      "path": "amnesic-runtime/amnesic/dispatch.mjs",
+      "size": 3685
+    },
+    {
+      "path": "amnesic-runtime/amnesic/folder.mjs",
+      "size": 6262
+    },
+    {
+      "path": "amnesic-runtime/amnesic/jobs.mjs",
+      "size": 2134
+    },
+    {
+      "path": "amnesic-runtime/amnesic/profile.mjs",
+      "size": 10205
+    },
+    {
+      "path": "amnesic-runtime/amnesic/replay.mjs",
+      "size": 2534
+    },
+    {
+      "path": "amnesic-runtime/amnesic/rpc.mjs",
+      "size": 2339
+    },
+    {
+      "path": "amnesic-runtime/amnesic/shell.mjs",
+      "size": 25242
+    },
+    {
+      "path": "amnesic-runtime/amnesic/state.mjs",
+      "size": 5516
+    },
+    {
+      "path": "amnesic-runtime/app.mjs",
+      "size": 6155
+    },
+    {
+      "path": "amnesic-runtime/catalogue.mjs",
+      "size": 9325
+    },
+    {
+      "path": "amnesic-runtime/chem/chem.mjs",
+      "size": 96852
+    },
+    {
+      "path": "amnesic-runtime/chem/chem.wasm",
+      "size": 1376681
+    },
+    {
+      "path": "amnesic-runtime/corpus.txt",
+      "size": 3670
+    },
+    {
+      "path": "amnesic-runtime/duckdb-extensions/v1.4.3/wasm_eh/parquet.duckdb_extension.wasm",
+      "size": 3045039
+    },
+    {
+      "path": "amnesic-runtime/duckdb/duckdb-worker.js",
+      "size": 772759
+    },
+    {
+      "path": "amnesic-runtime/duckdb/duckdb.mjs",
+      "size": 439761
+    },
+    {
+      "path": "amnesic-runtime/duckdb/duckdb.wasm",
+      "size": 34242586
+    },
+    {
+      "path": "amnesic-runtime/gateway-chem/chem.mjs",
+      "size": 78570
+    },
+    {
+      "path": "amnesic-runtime/gateway-chem/chem.wasm",
+      "size": 2629812
+    },
+    {
+      "path": "amnesic-runtime/index.html",
+      "size": 1603
+    },
+    {
+      "path": "amnesic-runtime/manifest.json",
+      "size": 12007
+    },
+    {
+      "path": "amnesic-runtime/module/context_recommender/context_recommender.d.ts",
+      "size": 3181
+    },
+    {
+      "path": "amnesic-runtime/module/context_recommender/context_recommender.js",
+      "size": 12685
+    },
+    {
+      "path": "amnesic-runtime/module/context_recommender/context_recommender_bg.wasm",
+      "size": 231791
+    },
+    {
+      "path": "amnesic-runtime/module/context_recommender/context_recommender_bg.wasm.d.ts",
+      "size": 1133
+    },
+    {
+      "path": "amnesic-runtime/module/expand_one/expand_one.d.ts",
+      "size": 1944
+    },
+    {
+      "path": "amnesic-runtime/module/expand_one/expand_one.js",
+      "size": 7387
+    },
+    {
+      "path": "amnesic-runtime/module/expand_one/expand_one_bg.wasm",
+      "size": 278391
+    },
+    {
+      "path": "amnesic-runtime/module/expand_one/expand_one_bg.wasm.d.ts",
+      "size": 559
+    },
+    {
+      "path": "amnesic-runtime/module/fast_filter/fast_filter.d.ts",
+      "size": 2767
+    },
+    {
+      "path": "amnesic-runtime/module/fast_filter/fast_filter.js",
+      "size": 14655
+    },
+    {
+      "path": "amnesic-runtime/module/fast_filter/fast_filter_bg.wasm",
+      "size": 189515
+    },
+    {
+      "path": "amnesic-runtime/module/fast_filter/fast_filter_bg.wasm.d.ts",
+      "size": 945
+    },
+    {
+      "path": "amnesic-runtime/module/mcts/mcts.d.ts",
+      "size": 1758
+    },
+    {
+      "path": "amnesic-runtime/module/mcts/mcts.js",
+      "size": 7183
+    },
+    {
+      "path": "amnesic-runtime/module/mcts/mcts_bg.wasm",
+      "size": 413415
+    },
+    {
+      "path": "amnesic-runtime/module/mcts/mcts_bg.wasm.d.ts",
+      "size": 559
+    },
+    {
+      "path": "amnesic-runtime/module/pricer/pricer.d.ts",
+      "size": 2152
+    },
+    {
+      "path": "amnesic-runtime/module/pricer/pricer.js",
+      "size": 7583
+    },
+    {
+      "path": "amnesic-runtime/module/pricer/pricer_bg.wasm",
+      "size": 172375
+    },
+    {
+      "path": "amnesic-runtime/module/pricer/pricer_bg.wasm.d.ts",
+      "size": 551
+    },
+    {
+      "path": "amnesic-runtime/module/retro_star/retro_star.d.ts",
+      "size": 1764
+    },
+    {
+      "path": "amnesic-runtime/module/retro_star/retro_star.js",
+      "size": 7207
+    },
+    {
+      "path": "amnesic-runtime/module/retro_star/retro_star_bg.wasm",
+      "size": 413844
+    },
+    {
+      "path": "amnesic-runtime/module/retro_star/retro_star_bg.wasm.d.ts",
+      "size": 562
+    },
+    {
+      "path": "amnesic-runtime/module/scscore/scscore.d.ts",
+      "size": 2633
+    },
+    {
+      "path": "amnesic-runtime/module/scscore/scscore.js",
+      "size": 14383
+    },
+    {
+      "path": "amnesic-runtime/module/scscore/scscore_bg.wasm",
+      "size": 184172
+    },
+    {
+      "path": "amnesic-runtime/module/scscore/scscore_bg.wasm.d.ts",
+      "size": 921
+    },
+    {
+      "path": "amnesic-runtime/module/template_relevance/template_relevance.d.ts",
+      "size": 2520
+    },
+    {
+      "path": "amnesic-runtime/module/template_relevance/template_relevance.js",
+      "size": 14267
+    },
+    {
+      "path": "amnesic-runtime/module/template_relevance/template_relevance_bg.wasm",
+      "size": 256014
+    },
+    {
+      "path": "amnesic-runtime/module/template_relevance/template_relevance_bg.wasm.d.ts",
+      "size": 942
+    },
+    {
+      "path": "amnesic-runtime/ort/ort-wasm-simd-threaded.mjs",
+      "size": 24274
+    },
+    {
+      "path": "amnesic-runtime/ort/ort-wasm-simd-threaded.wasm",
+      "size": 12361745
+    },
+    {
+      "path": "amnesic-runtime/ort/ort.wasm.min.mjs",
+      "size": 49997
+    },
+    {
+      "path": "amnesic-runtime/pipeline.mjs",
+      "size": 5079
+    },
+    {
+      "path": "amnesic-runtime/planner-chem/chem.mjs",
+      "size": 96404
+    },
+    {
+      "path": "amnesic-runtime/planner-chem/chem.wasm",
+      "size": 2036192
+    },
+    {
+      "path": "amnesic-runtime/pricer-corpus.txt",
+      "size": 35
+    },
+    {
+      "path": "amnesic-runtime/pricer.html",
+      "size": 1708
+    },
+    {
+      "path": "amnesic-runtime/pricer.mjs",
+      "size": 8787
+    },
+    {
+      "path": "amnesic-runtime/pricer/catalogue.mjs",
+      "size": 9325
+    },
+    {
+      "path": "amnesic-runtime/runtime-cases.jsonl",
+      "size": 1921
+    },
+    {
+      "path": "amnesic-runtime/runtime.html",
+      "size": 813
+    },
+    {
+      "path": "amnesic-runtime/runtime.mjs",
+      "size": 5356
+    },
+    {
+      "path": "amnesic-runtime/web/frontend/boot.js",
+      "size": 4934
+    },
+    {
+      "path": "amnesic-runtime/web/frontend/defaults.js",
+      "size": 5295
+    },
+    {
+      "path": "amnesic-runtime/web/frontend/fonts.css",
+      "size": 1093
+    },
+    {
+      "path": "amnesic-runtime/web/frontend/sw.js",
+      "size": 3295
+    },
+    {
+      "path": "amnesic-runtime/web/runtime/assemble.mjs",
+      "size": 13845
+    },
+    {
+      "path": "amnesic-runtime/web/runtime/context.mjs",
+      "size": 9338
+    },
+    {
+      "path": "amnesic-runtime/web/runtime/context_worker.mjs",
+      "size": 2860
+    },
+    {
+      "path": "amnesic-runtime/web/runtime/expand.mjs",
+      "size": 12517
+    },
+    {
+      "path": "amnesic-runtime/web/runtime/frontend.mjs",
+      "size": 24008
+    },
+    {
+      "path": "amnesic-runtime/web/runtime/gateway.mjs",
+      "size": 19215
+    },
+    {
+      "path": "amnesic-runtime/web/runtime/open.mjs",
+      "size": 2021
+    },
+    {
+      "path": "amnesic-runtime/web/runtime/search.mjs",
+      "size": 8034
+    },
+    {
+      "path": "amnesic-runtime/web/runtime/tab.mjs",
+      "size": 16663
+    },
+    {
+      "path": "amnesic-runtime/web/runtime/tooltips.mjs",
+      "size": 2844
+    },
+    {
+      "path": "amnesic-runtime/web/runtime/worker.mjs",
+      "size": 11249
+    },
+    {
+      "path": "amnesic-runtime/web/shell/index.html",
+      "size": 1172
+    },
+    {
+      "path": "amnesic-runtime/web/shell/init.mjs",
+      "size": 29289
+    },
+    {
+      "path": "amnesic-runtime/web/shell/main.mjs",
+      "size": 10207
+    },
+    {
+      "path": "amnesic-runtime/web/shell/modules.json",
+      "size": 3222
+    },
+    {
+      "path": "amnesic-runtime/web/shell/privacy.html",
+      "size": 5919
+    },
+    {
+      "path": "amnesic/index.html",
+      "size": 1172
+    },
+    {
+      "path": "amnesic/privacy.html",
+      "size": 5919
+    },
+    {
+      "path": "assets/materialdesignicons-webfont-Dp5v-WZN.woff2",
+      "size": 403216
+    },
+    {
+      "path": "fonts/Roboto-Black.ttf",
+      "size": 397048
+    },
+    {
+      "path": "fonts/Roboto-Bold.ttf",
+      "size": 396120
+    },
+    {
+      "path": "fonts/Roboto-Light.ttf",
+      "size": 394244
+    },
+    {
+      "path": "fonts/Roboto-Medium.ttf",
+      "size": 394292
+    },
+    {
+      "path": "fonts/Roboto-Regular.ttf",
+      "size": 393908
+    },
+    {
+      "path": "fonts/Roboto-Thin.ttf",
+      "size": 393304
+    },
+    {
+      "path": "ketcher-standalone/asset-manifest.json",
+      "size": 317
+    },
+    {
+      "path": "ketcher-standalone/manifest.json",
+      "size": 288
+    },
+    {
+      "path": "ketcher-standalone/robots.txt",
+      "size": 67
+    },
+    {
+      "path": "ketcher-standalone/static/js/main.f1aaf31e.js.LICENSE.txt",
+      "size": 2757
+    },
+    {
+      "path": "ketcher/dist/library.sdf",
+      "size": 372189
+    },
+    {
+      "path": "manifest.webmanifest",
+      "size": 696
+    },
+    {
+      "path": "site.webmanifest",
+      "size": 360
+    }
+  ]
+}
