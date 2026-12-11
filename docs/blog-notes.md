@@ -1016,6 +1016,16 @@ has what followed. What is worth a paragraph:
   asks for. Upstream serves three paragraphs of text from Python files;
   they are now served here, and the build fails if they stop being
   upstream's. The lesson is about the bar: a list would have shown both.
+- **And it did find one.** `top_combos[:n]` twice in a row reads as a
+  slip that does nothing. For a negative `n` it cuts from the end twice,
+  so "all but the last" is sixteen conditions beside seventeen scores.
+  The port, the numpy transcription and the reader all had seventeen. Run
+  130 against upstream's gateway said sixteen. Nobody sends `-1`; that is
+  not the point. A fourth candidate for upstream: validate the count.
+- **The comparison's own client was reset twice** (runs 127, 129) before
+  it was understood: upstream's gateway closes a connection after a 500
+  without a `Connection: close`, and a client that keeps connections alive
+  writes its next request into a closed socket. Earlier steps had no 500s.
 - **The transcription could not have caught a shared misreading.** The
   TensorFlow in nixpkgs no longer reads a Keras 2.0.2 model, so the
   build-time probes are upstream's arithmetic rewritten in numpy by the

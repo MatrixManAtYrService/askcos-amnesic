@@ -62,6 +62,24 @@ catalogue, `bkms_metabolic`.
 | `results/destroy` | once, and again | the same |
 | filing a result | | **documented**: two different routes, 201 from upstream's `create` and 200 from the port's controller |
 | `user/get-current-user`, `am-i-superuser`, `banlist/*/get` | | the same, user name and login date ignored |
+| `tooltip/*` (run 131) | the three texts upstream serves | the same |
+| `context-recommender/v1/condition-uncleaned/call-sync` (run 131) | four reactions; by default; in camelCase with structures only and no scores; counts of -1, -5 and 0 | the same conditions, scores and temperatures within 1e-4 ([context_recommender.md](context_recommender.md)) |
+| `context-recommender/v1/condition-cleaned/call-sync` (run 131) | with reagents empty, with reagents given, a count of -1 | the same |
+| the same two, refused | no reagents on the cleaned route, a field the route does not have, no reaction: 422 on both sides. Three strings that are not reactions: 500 on both | the same status; upstream's words are a server's and are not compared |
+
+**Since run 80 the list has grown to 75 steps.** Run 131, x86_64, commit
+`d94f53b`: 70 the same, 5 different only as documented, 0 otherwise, and all
+three claims confirmed. The historian's five steps came with run 122
+([step5.md](step5.md)); the tooltips' three and the conditions' twenty with
+this one.
+
+**What run 130 found on the way, and what was done.** With
+`n_conditions: -1` upstream answered sixteen conditions and the port
+seventeen. Upstream cuts its list to the count and then cuts what it hands
+on to be scored again, so a negative count is taken from the end twice. The
+port now does the same. And upstream's gateway closes a connection after
+answering 500 without saying so: the comparison's own client reused one and
+was reset (runs 127 and 129), and now opens a connection a request.
 
 ## What the first run found
 

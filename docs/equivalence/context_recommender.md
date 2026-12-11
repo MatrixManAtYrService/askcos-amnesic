@@ -94,7 +94,8 @@ Each is reproduced, and marked `UPSTREAM QUIRK` in the crate.
 
 ## The bound, and why it is that size
 
-Run 126, on x86_64 at `28fa82b`, over the 314 requests of
+Run 132, on x86_64 at `d94f53b` (and run 126 at `28fa82b` before it, with
+the same figures), over the 314 requests of
 `corpus/context_recommender.txt` and `corpus/fast_filter.txt`, all eighteen
 combinations asked of each:
 
@@ -134,6 +135,22 @@ differed would move a 16384-wide input and the names with it. The models'
 RDKit here is 2021.03.5 and upstream's on the fermenter is 2020.09.5, as
 for fast_filter and template relevance ([chemistry.md](chemistry.md)).
 
+## The gateway's wrapper
+
+Run 126 and 132 ask the module's own port. What a frontend asks is the
+gateway's wrapper over it, and that is `gateway_routes_match`'s
+([routes.md](routes.md)): run 131, twenty steps for these two routes, all
+the same. Four reactions (a Suzuki coupling, an amide from an acid
+chloride, an esterification with its atoms mapped and an agent written in,
+a reduction that makes a stereocentre), the defaults, camelCase, counts of
+-1, -5 and 0, both routes, and the requests each side refuses: 422 for a
+missing or an unknown field, 500 for what is not a reaction.
+
+**Run 130 refuted this first.** With `n_conditions: -1` upstream answered
+sixteen conditions and the port seventeen. The port had read upstream's
+slice as taken once; it is taken twice. Fixed in the crate, with the case
+in its tests, the build's gateway check and the route steps.
+
 ## Why the check can fail
 
 - `comparison_works` runs before either arm: an arm against itself must
@@ -171,7 +188,13 @@ In a laptop's Brave, 2026-12-11, the site served as a public host serves it
 | a request that is not a reaction | a failed task, and the bar says why |
 | the frontend's own tab, looked at in Chrome | the reaction arrives by the Tree Builder's own link (`/forward?tab=context&rxnsmiles=...`), and the tab fills: ten rows, structures drawn, the solvent scores marked |
 
-FERMENTER_PAGE
+On the fermenter, in headless Chromium (run 128, `hosted_site`, at
+`e77b31f`; all twelve of that experiment's claims confirmed): the same
+refusal on a bare visit, 390 MB fetched by the link, the same first
+condition, 388 ms for the first answer with the worker's start and the
+weights read from the browser included, 51 ms asked again, 355 ms after
+the worker was ended, no host asked. The commits after that run change
+what it does not read: a negative count, and the comparison's own client.
 
 ## What a second worker costs
 
@@ -201,6 +224,9 @@ cannot ask the browser for it (see "What is not covered").
 - **Reactions the model was trained for, at scale.** The corpus is 27
   reactions written by hand and 287 of biochemistry. A set of a few
   thousand literature reactions would say more about near-ties.
+- **`call-async` against upstream.** The stack runs no Celery, so
+  upstream is asked synchronously, as for every other route. The port's
+  task is checked under node and driven in a browser.
 - **A tie.** Upstream's failure on two equal scores is reproduced from its
   source and met by neither arm.
 - **Two equal probabilities within one head's first three.** numpy's sort
