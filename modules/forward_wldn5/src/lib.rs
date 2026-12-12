@@ -491,6 +491,44 @@ impl Predictor {
     }
 }
 
+/// How much room each of the three cuts had: the score of the last kept
+/// less the score of the first dropped, or nothing where nothing was
+/// dropped. A molecule with a symmetry has proposals that score alike but
+/// for the order they were summed in; where a cut falls among them, which
+/// are kept is that rounding, upstream's as much as this port's, and the
+/// candidates differ from there on. This is how a comparison knows.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Margins {
+    /// The eighty best of the classifier's scores.
+    pub kept: Option<f64>,
+    /// The sixteen best proposals that are changes.
+    pub core: Option<f64>,
+    /// The hundred best-ranked candidates.
+    pub written: Option<f64>,
+}
+
+impl Predictor {
+    pub fn margins(&self, model: &str, graph: &Graph) -> Result<Margins, Error> {
+        graph.check()?;
+        let scores = self.model(model)?.core.scores(graph)?;
+        if scores.len() < KEPT {
+            return Err(Error::Few { atoms: graph.atoms });
+        }
+        let best = top(&scores, KEPT + 1);
+        let kept = (best.len() > KEPT).then(|| (scores[best[KEPT - 1]] - scores[best[KEPT]]) as f64);
+        let bonds = self.bonds(model, graph)?;
+        let had: HashMap<(usize, usize), f64> =
+            graph.pairs().map(|(bond, pair)| (pair, if graph.kinds[bond] < 4 { graph.kinds[bond] as f64 } else { 1.5 })).collect();
+        let changes: Vec<&Bond> = bonds.iter().filter(|Bond(x, y, t, _)| had.get(&(*x, *y)) != Some(t)).collect();
+        let core = (changes.len() > CORE_SIZE).then(|| changes[CORE_SIZE - 1].3 - changes[CORE_SIZE].3);
+        let enumerated = enumerate(graph, &bonds)?;
+        let ranked = self.scores(model, graph, &enumerated)?;
+        let order = top(&ranked, TOP_N + 1);
+        let written = (order.len() > TOP_N).then(|| (ranked[order[TOP_N - 1]] - ranked[order[TOP_N]]) as f64);
+        Ok(Margins { kept, core, written })
+    }
+}
+
 impl Graph {
     fn check(&self) -> Result<(), Error> {
         let (n, bonds) = (self.atoms, self.kinds.len());

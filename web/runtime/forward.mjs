@@ -61,7 +61,7 @@ export async function loadPredictor(io, { removedReadsAsItWas = REMOVED_READS_AS
     const edits = [picked.length];
     for (const one of picked) edits.push(one.edits.length, ...one.edits.flat());
     const written = JSON.parse(chem.wlnProducts(graph.mapped, edits, removedReadsAsItWas));
-    return { graph, picked, pickedText, written };
+    return { graph, graphText, picked, pickedText, written };
   };
   return {
     stages,
@@ -69,6 +69,9 @@ export async function loadPredictor(io, { removedReadsAsItWas = REMOVED_READS_AS
       const { pickedText, written } = stages(model, reactants);
       return [JSON.parse(made.answer(reactants, pickedText, JSON.stringify(written.products), JSON.stringify(written.fragments)))];
     },
+    // How much room the three cuts had (`modules/forward_wldn5`'s
+    // `Margins`): for a comparison to know a tie by.
+    margins: (model, reactants) => JSON.parse(predictor.margins(model, chem.wlnGraph(reactants))),
     models: JSON.parse(predictor.models()),
     rdkit: chem.rdkitVersion(),
     // What answered: the weights, by the hash their conversion recorded and

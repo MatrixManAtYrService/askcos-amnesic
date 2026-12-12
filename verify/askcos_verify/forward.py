@@ -26,6 +26,15 @@ So the list is judged by what a chemist reads off it, and not row by row:
 - **Scores and weights are numbers**, compared where both sides named the
   product.
 
+- **A cut that fell in a tie is set aside, and counted.** Upstream keeps the
+  eighty best scores, then the sixteen best changes, then the hundred best
+  candidates. Where the last kept and the first dropped score alike, which
+  is kept is rounding, upstream's as much as the port's, and the candidates
+  are different candidates from there on: neither answer is the other's to
+  match. The port records how much room each cut had; a request whose
+  distribution moved *and* whose sixteen changes were cut in a tie is not
+  held against either arm. Any other is.
+
 A request neither arm could answer is agreed about too: upstream's service
 catches every exception and answers FAIL. That it failed is compared; its
 words, which are a traceback, are not.
@@ -55,6 +64,10 @@ SCORE_TOLERANCE = 0.1
 SCORE_RELATIVE = 1e-5
 #: Two probabilities that are one tie.
 TIE = 1e-6
+#: Two scores at a cut that are one tie. The classifier's are in the tens to
+#: the thousands and agree with upstream's to 8e-8 of the largest, the
+#: ranker's to 2e-5 (`modules/forward_wldn5`'s probes).
+CUT_TIE = 1e-3
 #: On an average molecular weight, in daltons.
 WEIGHT_TOLERANCE = 1e-2
 
@@ -70,6 +83,19 @@ class Case(BaseModel):
     products: list[dict[str, Any]] | None = None
     failed: str | None = None
     ms: float | None = None
+    #: The room each cut had, where the arm knows: `kept`, `core`, `written`.
+    margins: dict[str, float | None] | None = None
+
+    @property
+    def cut_in_a_tie(self) -> str | None:
+        """`core`, if that cut had no room.
+
+        Only that one. The eightieth score and the hundredth candidate are
+        far down their lists, where a tie is common and moves next to
+        nothing; the sixteen changes are what every candidate is made of.
+        """
+        room = (self.margins or {}).get("core")
+        return "core" if room is not None and abs(room) <= CUT_TIE else None
 
     @property
     def named(self) -> list[str]:
@@ -101,6 +127,7 @@ def from_port(read: dict[str, Any], arm: str = "tab") -> Recording:
                 products=one["results"][0] if one.get("results") else None,
                 failed=one.get("failed"),
                 ms=one.get("ms"),
+                margins=one.get("margins"),
             )
             for one in read["cases"]
         ],
@@ -187,7 +214,7 @@ def judge(
     if not a.cases:
         return refuse("neither arm was asked anything")
 
-    unlike, other_first, redistributed, off = [], [], [], []
+    unlike, other_first, redistributed, off, set_aside = [], [], [], [], []
     both = failed_alike = same_text = compared = ties = 0
     worst_moved = worst_score = worst_weight = 0.0
     where_moved = where_score = ""
@@ -210,7 +237,10 @@ def judge(
         gap = moved(mine.products, theirs.products)
         if gap > worst_moved:
             worst_moved, where_moved = gap, f"{mine.model} {mine.reactants}"
-        if gap > moved_tolerance:
+        cut = mine.cut_in_a_tie or theirs.cut_in_a_tie
+        if gap > moved_tolerance and cut:
+            set_aside.append({**at, "moved": gap, "cut": cut})
+        elif gap > moved_tolerance:
             only = lambda x, y: sorted(set(x.named) - set(y.named))[:3]  # noqa: E731
             redistributed.append({**at, "moved": gap, f"only {a.arm}": only(mine, theirs), f"only {b.arm}": only(theirs, mine)})
         right = {one["outcome"]["smiles"]: one for one in theirs.products}
@@ -234,6 +264,7 @@ def judge(
         "worst_moved": worst_moved, "worst_moved_at": where_moved,
         "worst_score": worst_score, "worst_score_at": where_score, "worst_weight": worst_weight,
         "products_compared": compared,
+        "cut_in_a_tie": set_aside,
     })
 
     judgements = [
@@ -253,7 +284,8 @@ def judge(
         claim("distribution", predictions["distribution"], "undecided", empty) if not both else
         claim("distribution", predictions["distribution"], "refuted" if redistributed else "confirmed",
               f"{len(redistributed)} of {both} requests moved more" if redistributed
-              else f"{both} requests; the most moved was {worst_moved:.3g}", redistributed))
+              else f"{both} requests; the most moved was {worst_moved:.3g}"
+                   + (f", in one of {len(set_aside)} set aside because a cut fell in a tie" if set_aside else ""), redistributed))
     judgements.append(
         claim("numbers", predictions["numbers"], "undecided", "no product was named by both arms, so no number was compared")
         if not compared else

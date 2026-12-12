@@ -61,6 +61,7 @@ const ask = (model, reactants) => {
     one.mapped = graph.mapped;
     one.atoms = graph.atoms;
     one.picked = picked.length;
+    one.margins = predictor.margins(model, reactants);
   }
   return one;
 };

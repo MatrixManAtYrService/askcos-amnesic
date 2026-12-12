@@ -122,3 +122,13 @@ def test_a_score_in_the_hundred_thousands_is_held_to_its_size() -> None:
     off = [_row(1, "CCOCC", 0.9, score=-150003.0), _row(2, "CCO", 0.06), _row(3, "CC", 0.04)]
     assert verdicts(forward.judge(_recording("a", [_case("A.B", far)]), _recording("b", [_case("A.B", near)])))["numbers"] == "confirmed"
     assert verdicts(forward.judge(_recording("a", [_case("A.B", far)]), _recording("b", [_case("A.B", off)])))["numbers"] == "refuted"
+
+
+def test_a_cut_in_a_tie_sets_a_moved_distribution_aside_and_room_does_not() -> None:
+    missing = [_row(1, "CCOCC", 0.9), _row(2, "CCO", 0.1)]
+    tied = forward.Case(model="pistachio", reactants="A.B", products=missing, margins={"kept": 0.4, "core": 0.0, "written": None})
+    roomy = tied.model_copy(update={"margins": {"kept": 0.4, "core": 0.2, "written": None}})
+    judged = forward.judge(_recording("a", [BASE[0]]), _recording("b", [tied]))
+    assert verdicts(judged)["distribution"] == "confirmed"
+    assert [one["cut"] for one in judged.stats["cut_in_a_tie"]] == ["core"]
+    assert verdicts(forward.judge(_recording("a", [BASE[0]]), _recording("b", [roomy])))["distribution"] == "refuted"

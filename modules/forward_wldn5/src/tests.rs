@@ -236,6 +236,7 @@ fn the_real_weights_answer_the_probes() {
         // bonds, each scoring what the eightieth does.
         let set = |bonds: &[Bond]| bonds.iter().map(|b| (b.0, b.1, (b.2 * 2.0) as usize)).collect::<BTreeSet<_>>();
         let (mine, theirs) = (set(&bonds), set(&probe.bonds));
+        let same_bonds = mine == theirs;
         let eightieth = all[top(&all, KEPT)[KEPT - 1]] as f64;
         for &(x, y, twice) in mine.symmetric_difference(&theirs) {
             let order = ORDERS.iter().position(|&o| o * 2.0 == twice as f64).unwrap();
@@ -295,6 +296,15 @@ fn the_real_weights_answer_the_probes() {
                 "{name}: {got:?} where upstream has {want:?}"
             );
         }
+        // The cuts' room is what it is in upstream's own numbers.
+        let margins = predictor.margins(&probe.model, graph).unwrap();
+        if same_bonds && probe.scores.len() > TOP_N {
+            let mut sorted = probe.scores.clone();
+            sorted.sort_by(|a, b| b.partial_cmp(a).unwrap());
+            let want = sorted[TOP_N - 1] - sorted[TOP_N];
+            assert!(near(margins.written.unwrap(), want, scale), "{name}: the hundredth candidate's room");
+        }
+        assert_eq!(margins.written.is_some(), probe.scores.len() > TOP_N, "{name}: whether a candidate was not written");
         answered += 1;
         candidates += probe.configurations.len();
     }

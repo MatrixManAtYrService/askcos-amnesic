@@ -117,8 +117,11 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
     out.append(_same("backend status", "GET", "/api/admin/get-backend-status", prepare="modules_the_port_lists",
                      ignore={"modules.tree_search_retro_star.ready": "whether this stack was started with Retro*"},
                      known={"modules.*.backend_url": "there is no backend to name"}))
-    out.append(_same("frontend config", "GET", "/api/frontend-config/get-all-config",
-                     known={"": "the port answers an empty list, so every optional feature is off"}))
+    # Upstream answers what a deployment's database holds, which a stack
+    # just started has none of and one that a frontend has visited has: the
+    # port answers an empty list, so every optional feature is off. That it
+    # answered, and as what, is what is compared (run 135).
+    out.append(_same("frontend config", "GET", "/api/frontend-config/get-all-config", lens="answered"))
     for category in ("context/context-overview", "forward/forward-overview", "solubility/solubility-overview"):
         out.append(_same(f"tooltip {category}", "GET", f"/api/tooltip/{category}"))
     for index, smiles in enumerate((MOLECULES[2], REACTION, "[C:1][OH:2]>>[C:1][O:2]C", "C((")):

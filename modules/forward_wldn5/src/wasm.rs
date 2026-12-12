@@ -33,6 +33,13 @@ impl Predictor {
             serde_json::from_str(graph_json).map_err(|e| JsError::new(&format!("bad graph: {e}")))?;
         Ok(serde_json::to_string(&self.0.rank(model, &graph)?)?)
     }
+
+    /// How much room each of the three cuts had, as JSON: for a comparison.
+    pub fn margins(&self, model: &str, graph_json: &str) -> Result<String, JsError> {
+        let graph: Graph =
+            serde_json::from_str(graph_json).map_err(|e| JsError::new(&format!("bad graph: {e}")))?;
+        Ok(serde_json::to_string(&self.0.margins(model, &graph)?)?)
+    }
 }
 
 /// The service's answer for one request, as JSON, from what `rank` picked,
