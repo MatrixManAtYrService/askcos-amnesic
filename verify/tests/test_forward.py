@@ -102,3 +102,23 @@ def test_the_ports_file_is_read() -> None:
     assert recording.answered == 1
     assert recording.cases[0].named[0] == "CCOCC"
     assert recording.cases[1].failed == "too few atoms"
+
+
+def test_a_tie_for_first_taken_the_other_way_is_not_another_first_product() -> None:
+    one = [_row(1, "CCO", 0.45), _row(2, "CC", 0.45), _row(3, "C", 0.1)]
+    other = [_row(1, "CC", 0.45), _row(2, "CCO", 0.45), _row(3, "C", 0.1)]
+    judged = forward.judge(_recording("a", [_case("A.B", one)]), _recording("b", [_case("A.B", other)]))
+    assert judged.verdict == "confirmed"
+    assert judged.stats["first_tied"] == 1
+    # Level in one arm only is not a tie.
+    uneven = [_row(1, "CC", 0.5), _row(2, "CCO", 0.4), _row(3, "C", 0.1)]
+    claims = verdicts(forward.judge(_recording("a", [_case("A.B", one)]), _recording("b", [_case("A.B", uneven)])))
+    assert claims["first"] == "refuted"
+
+
+def test_a_score_in_the_hundred_thousands_is_held_to_its_size() -> None:
+    far = [_row(1, "CCOCC", 0.9, score=-150000.0), _row(2, "CCO", 0.06), _row(3, "CC", 0.04)]
+    near = [_row(1, "CCOCC", 0.9, score=-150000.2), _row(2, "CCO", 0.06), _row(3, "CC", 0.04)]
+    off = [_row(1, "CCOCC", 0.9, score=-150003.0), _row(2, "CCO", 0.06), _row(3, "CC", 0.04)]
+    assert verdicts(forward.judge(_recording("a", [_case("A.B", far)]), _recording("b", [_case("A.B", near)])))["numbers"] == "confirmed"
+    assert verdicts(forward.judge(_recording("a", [_case("A.B", far)]), _recording("b", [_case("A.B", off)])))["numbers"] == "refuted"

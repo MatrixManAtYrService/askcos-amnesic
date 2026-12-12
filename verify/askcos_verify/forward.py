@@ -10,7 +10,11 @@ product folded into one row.
 So the list is judged by what a chemist reads off it, and not row by row:
 
 - **The first product is a decision**, and it is claimed exactly: the same
-  molecule, by the text RDKit gives it.
+  molecule, by the text RDKit gives it. Unless it is tied: where one arm's
+  first product is in the other's list with the probability of that arm's
+  own first, to rounding, the two are the two ways round one tie (a
+  tetrazole alkylated on either of two nitrogens that are one nitrogen by
+  symmetry), and neither arm ranked anything above anything.
 - **The rest is a distribution.** How much probability each product was
   given, compared product by product; the claim is that little of it moved.
   This is what makes a tie harmless: a molecule with a symmetry has
@@ -45,6 +49,12 @@ from pydantic import BaseModel
 MOVED_TOLERANCE = 1e-3
 #: On a score, which is a log: the same probes, 0.016.
 SCORE_TOLERANCE = 0.1
+#: And relative, for the scores that are not small: an element the networks
+#: have no name for (deuterium, say) sends them past -100,000, where one
+#: float32 is 0.016 wide and the last few of them are the summing order's.
+SCORE_RELATIVE = 1e-5
+#: Two probabilities that are one tie.
+TIE = 1e-6
 #: On an average molecular weight, in daltons.
 WEIGHT_TOLERANCE = 1e-2
 
@@ -102,6 +112,14 @@ def moved(mine: list[dict[str, Any]], theirs: list[dict[str, Any]]) -> float:
     left = {one["outcome"]["smiles"]: one["prob"] for one in mine}
     right = {one["outcome"]["smiles"]: one["prob"] for one in theirs}
     return sum(abs(left.get(smiles, 0.0) - right.get(smiles, 0.0)) for smiles in left.keys() | right.keys())
+
+
+def tied(mine: list[dict[str, Any]], theirs: list[dict[str, Any]]) -> bool:
+    """Whether `theirs`' first product is, in `mine`, level with `mine`'s first."""
+    if not mine or not theirs:
+        return False
+    level = [one["outcome"]["smiles"] for one in mine if abs(one["prob"] - mine[0]["prob"]) <= TIE]
+    return theirs[0]["outcome"]["smiles"] in level
 
 
 @dataclasses.dataclass(frozen=True)
@@ -170,7 +188,7 @@ def judge(
         return refuse("neither arm was asked anything")
 
     unlike, other_first, redistributed, off = [], [], [], []
-    both = failed_alike = same_text = compared = 0
+    both = failed_alike = same_text = compared = ties = 0
     worst_moved = worst_score = worst_weight = 0.0
     where_moved = where_score = ""
     for mine, theirs in zip(a.cases, b.cases, strict=True):
@@ -185,7 +203,10 @@ def judge(
         if mine.named == theirs.named:
             same_text += 1
         if mine.named[:1] != theirs.named[:1]:
-            other_first.append({**at, a.arm: mine.named[:1], b.arm: theirs.named[:1]})
+            if tied(mine.products, theirs.products) and tied(theirs.products, mine.products):
+                ties += 1
+            else:
+                other_first.append({**at, a.arm: mine.named[:1], b.arm: theirs.named[:1]})
         gap = moved(mine.products, theirs.products)
         if gap > worst_moved:
             worst_moved, where_moved = gap, f"{mine.model} {mine.reactants}"
@@ -203,12 +224,13 @@ def judge(
             if score_gap > worst_score:
                 worst_score, where_score = score_gap, f"{mine.model} {mine.reactants}"
             worst_weight = max(worst_weight, weight_gap)
-            if score_gap > score_tolerance or weight_gap > weight_tolerance:
+            wide = max(score_tolerance, SCORE_RELATIVE * max(abs(one["score"]), abs(other["score"])))
+            if score_gap > wide or weight_gap > weight_tolerance:
                 off.append({**at, "product": one["outcome"]["smiles"], "score": [one["score"], other["score"]],
                             "mol_wt": [one["mol_wt"], other["mol_wt"]]})
 
     stats.update({
-        "both_answered": both, "both_failed": failed_alike, "same_text": same_text,
+        "both_answered": both, "both_failed": failed_alike, "same_text": same_text, "first_tied": ties,
         "worst_moved": worst_moved, "worst_moved_at": where_moved,
         "worst_score": worst_score, "worst_score_at": where_score, "worst_weight": worst_weight,
         "products_compared": compared,
@@ -225,7 +247,8 @@ def judge(
         claim("first", predictions["first"], "undecided", empty) if not both else
         claim("first", predictions["first"], "refuted" if other_first else "confirmed",
               f"{len(other_first)} of {both} requests rank another product first" if other_first
-              else f"{both} requests; {same_text} of them the same list throughout", other_first))
+              else f"{both} requests; {same_text} of them the same list throughout, and {ties} a tie for first taken "
+                   "the other way round", other_first))
     judgements.append(
         claim("distribution", predictions["distribution"], "undecided", empty) if not both else
         claim("distribution", predictions["distribution"], "refuted" if redistributed else "confirmed",

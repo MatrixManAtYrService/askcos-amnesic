@@ -174,6 +174,7 @@
           context-recommender-run = contextRun;
           forward-wldn5-weights = weights.forwardWldn5.weights;
           forward-wldn5-run = forwardRun;
+          forward-wldn5-run-pinned = forwardRun.runPinned;
           forward-chem = chem.forward;
           forward-chem-nixpkgs = chem.forwardVariants."2025.03.6";
           expand-one-run = expandOneRun.run;

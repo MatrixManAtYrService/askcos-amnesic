@@ -22,6 +22,8 @@ let
       ${runner} ${forwardChem} ${modulesWasm} ${model} "$1" "$2" ''${3:-}
   '';
   run = runWith "forward-wldn5-run" chem.forward;
+  # At the release upstream's service pins (`conda install rdkit=2020.09.5`).
+  runPinned = runWith "forward-wldn5-run-pinned" chem.forwardVariants."2020.09.5";
   runRecorded = runWith "forward-wldn5-run-recorded" chem.forwardVariants.${pkgs.python3Packages.rdkit.version};
 
   # What a build can know. At the RDKit the weights' probes were recorded
@@ -39,4 +41,4 @@ let
     jq -e '.cases[0].results[0][0].outcome.smiles == "CCCCOCCCC"' answers.json
   '';
 in
-run // { inherit check runner runRecorded; }
+run // { inherit check runner runRecorded runPinned; }

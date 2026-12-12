@@ -202,13 +202,15 @@ def upstream_products(start: Deployed, commit: str, corpora: str, reactions: str
     return str(out)
 
 
-@stage("forward-tab-{reads}-{commit}", checkpoint=True, uses_stack=False, reads=True)
-def tab_products(commit: str, corpora: str, reactions: str, reads: str) -> str:
+@stage("forward-tab-{build}-{reads}-{commit}", checkpoint=True, uses_stack=False, reads=True)
+def tab_products(commit: str, corpora: str, reactions: str, reads: str, build: str = "forward-wldn5-run") -> str:
     """The same lines through the port, under node: wasm for the networks,
     the forward predictor's own Emscripten RDKit for the chemistry. `reads`
-    is what a removed bond reads as: `as-it-was` or `nothing`."""
+    is what a removed bond reads as: `as-it-was` or `nothing`. `build` is
+    the page's, or `forward-wldn5-run-pinned`, whose chemistry is built at
+    the RDKit release upstream's service pins."""
     printed = run_fetching(
-        "nix build --no-link --print-out-paths '.#forward-wldn5-run'",
+        f"nix build --no-link --print-out-paths '.#{build}'",
         what="building the ported forward predictor",
     )
     paths = [line.strip() for line in printed.splitlines() if line.strip().startswith("/nix/store/")]
@@ -216,11 +218,12 @@ def tab_products(commit: str, corpora: str, reactions: str, reads: str) -> str:
         raise Broken(f"the build printed no store path:\n{printed[-2000:]}")
     corpus = work_path("forward-corpus", arch(), commit, ".txt")
     corpus.write_text("".join(f"{line}\n" for line in _corpus(corpora, reactions)))
-    raw = work_path(f"forward-tab-raw-{reads}", arch(), commit)
-    run(f"{paths[-1]}/bin/forward-wldn5-run {corpus} {raw} {reads}", what=f"asking the port for products ({reads})")
+    raw = work_path(f"forward-tab-raw-{build}-{reads}", arch(), commit)
+    run(f"{paths[-1]}/bin/{build} {corpus} {raw} {reads}", what=f"asking the port for products ({build}, {reads})")
     read = json.loads(raw.read_text())
-    recording = forward.from_port(read, arm=f"tab, a removed bond read as {'it was' if reads == 'as-it-was' else 'nothing'}")
-    out = work_path(f"forward-tab-{reads}", arch(), commit)
+    recording = forward.from_port(
+        read, arm=f"tab on RDKit {read.get('rdkit')}, a removed bond read as {'it was' if reads == 'as-it-was' else 'nothing'}")
+    out = work_path(f"forward-tab-{build}-{reads}", arch(), commit)
     out.write_text(recording.model_dump_json(indent=1))
     times = sorted(case.ms or 0.0 for case in recording.cases if case.products is not None)
     note(arm=recording.arm, requests=len(recording.cases), answered=recording.answered, rdkit=read.get("rdkit"),
@@ -257,6 +260,12 @@ def forward_wldn5_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
     control = forward.judge(upstream, nothing)
     for claim in control.judgements:
         x.note(control=f"{claim.verdict}: {claim.prediction} - {claim.why}")
+    # And the port with its chemistry at the service's own RDKit release,
+    # which is not the page's: what the release between them changes.
+    pinned = forward.judge(upstream, forward.Recording.model_validate_json(
+        Path(tab_products(commit, p.corpora, p.reactions, "as-it-was", "forward-wldn5-run-pinned")).read_text()))
+    for claim in pinned.judgements:
+        x.note(pinned=f"{claim.verdict}: {claim.prediction} - {claim.why}")
     report = compare.summarise([judged])
     return x.report(
         commit=commit,
@@ -267,5 +276,6 @@ def forward_wldn5_matches(x: FlowExperiment, p: Params) -> dict[str, object]:
         comparison_checked=checked,
         stats=judged.stats,
         control=control.as_json(),
+        pinned=pinned.as_json(),
         **report,
     )
