@@ -1032,6 +1032,62 @@ has what followed. What is worth a paragraph:
   same reader who wrote the Rust. They agreed at once, which said little.
   The fermenter's upstream is what made it evidence.
 
+## 6j. The second model, and a bug that depends on the operating system (2026-12-11)
+
+The next refusal on the bar was `POST /api/forward/controller/call-async`:
+the Product Prediction tab. `docs/equivalence/forward_wldn5.md` has what
+followed. What is worth a paragraph:
+
+- **"The forward predictors need beam search" was wrong for the one that
+  mattered.** The plan filed all three under sequence models. The
+  frontend's default is WLDN5, which is two graph networks and a
+  combinatorial search between them: no decoding at all, 20 MB for both
+  trained models, MIT. Reading what the frontend actually sends, before
+  reading the plan's table, is what found that.
+- **Upstream's product editing reads memory it has freed, and its answers
+  depend on the allocator.** `edit_mol_smiles` removes a bond and then
+  asks the removed bond its type to decide two special cases for aromatic
+  nitrogens. On Linux the freed bond still reads as what it was. On a Mac
+  the allocator zeroes freed memory and the special cases never run. The
+  port was first checked against upstream's own Python on the laptop and
+  matched 6,068 of 6,090 candidates; the 22 were all aromatic nitrogens,
+  and the transcription was right where the reference was wrong for the
+  machine upstream deploys on. The port takes a switch, the build records
+  which way its reference read, and the fermenter's control arm says the
+  service reads it as Linux does: the other way, 88 requests of 646
+  differ. A candidate for an upstream issue, and the best single case in
+  these notes for "the same code is not the same program". Not filed.
+- **The editing is correct because of stale caches.** It changes bonds,
+  recomputes nothing, writes SMILES and reads it back: an oxygen with a
+  new bond is written as the hydroxyl it was and read back as an ether.
+  A cleaner rewrite would have been a different predictor. The C++ keeps
+  upstream's lines in upstream's order and says why.
+- **Two lookups in the enumeration can never match.** A two-number bond is
+  looked up in a list of four-number proposals (the valence check never
+  gives an atom its bond back), and a bond *type index* is compared with a
+  bond *order* (an untouched aromatic bond is always "changed"). Both are
+  reproduced; the models were trained through the same code, so fixing
+  either would change what they were trained to rank. Candidates for
+  upstream, as questions more than bugs.
+- **A reactant is removed from the products by its spelling**, so the same
+  request spelled two ways gets lists of different lengths. Also a
+  candidate.
+- **Symmetry makes exact ties, and a tie at a cut makes upstream's own
+  answer arbitrary.** Benzene's carbons, a tetrazole's nitrogens. Three
+  comparisons in a row were "refuted" by ties before the comparison
+  learned to judge a product list as a distribution, and the last one
+  (one request of 646) only went when the port measured how much room
+  each cut had and showed that eight proposals scored alike across the
+  cut at sixteen. The lesson repeats from the search: equality of floats
+  is not on offer, and what is has to be said in the claim.
+- **The model was not the slow part to write, and was the slow part to
+  run.** Without SIMD the ranker's inner loop ran ten times slower in WASM
+  than natively. One function compiled with it brought a prediction to
+  about half a second, which is upstream's own speed.
+- **A module with its own RDKit cost 64 MB, not a library.** The linker
+  keeps what the module calls: 1.2 MB of code. The memory is Emscripten's
+  initial heap.
+
 ## 7. Open, as of this date
 
 - Thirty seconds of search on a slow machine: how many iterations, and

@@ -66,10 +66,17 @@ catalogue, `bkms_metabolic`.
 | `context-recommender/v1/condition-uncleaned/call-sync` (run 131) | four reactions; by default; in camelCase with structures only and no scores; counts of -1, -5 and 0 | the same conditions, scores and temperatures within 1e-4 ([context_recommender.md](context_recommender.md)) |
 | `context-recommender/v1/condition-cleaned/call-sync` (run 131) | with reagents empty, with reagents given, a count of -1 | the same |
 | the same two, refused | no reagents on the cleaned route, a field the route does not have, no reaction: 422 on both sides. Three strings that are not reactions: 500 on both | the same status; upstream's words are a server's and are not compared |
+| `forward/controller/call-sync`, `forward/call-sync`, `forward/wldn5/call-sync` (run 137) | three reactions; by default; with reagents and solvent; the other model in camelCase; two at once; the wrapper with one and with a list | the same products in the same order, scores and probabilities within 1e-3 ([forward_wldn5.md](forward_wldn5.md)) |
+| the same, failed and refused | unreadable reactants, two atoms, nothing, a failure before an answer, contexts given: a body that says 500. No reactants, an unknown field, backend or model, an empty list: 422 or 500 on both sides | the same; upstream's message is a traceback and is not compared |
+| a forward backend that is not ported | `graph2smiles` | **documented**: 501 here by name; 500 from upstream, whose stack did not start it |
+| `fast-filter/call-sync` (run 137) | two reactions; a side that cannot be read; one side only; no reaction | the same score within 1e-5, the same failures |
 
-**Since run 80 the list has grown to 75 steps.** Run 131, x86_64, commit
-`d94f53b`: 70 the same, 5 different only as documented, 0 otherwise, and all
-three claims confirmed. The historian's five steps came with run 122
+**Since run 80 the list has grown to 103 steps.** Run 137, x86_64, commit
+`5f60169`: 98 the same, 5 different only as documented, 0 otherwise, and all
+three claims confirmed. The frontend's config is compared as answered since
+run 135: what upstream answers there is what its database holds, which a
+stack just started has none of. Before that, run 131 at `d94f53b`: 75
+steps, 70 the same. The historian's five steps came with run 122
 ([step5.md](step5.md)); the tooltips' three and the conditions' twenty with
 this one.
 

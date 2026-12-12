@@ -430,7 +430,7 @@ greyed-out checkbox so the gap is visible.
 
 | Deferred | Why it waits |
 |---|---|
-| `retro_augmented_transformer`, `retro_graph2smiles`, and the three forward predictors | they decode a sequence, so they need beam search (below). Hardest to port, and template relevance already covers one-step retro |
+| `retro_augmented_transformer`, `retro_graph2smiles`, and the two forward transformers (`forward_wldn5`, the third forward predictor and the one the frontend asks by default, is a graph network and is ported: `docs/equivalence/forward_wldn5.md`) | they decode a sequence, so they need beam search (below). Hardest to port, and template relevance already covers one-step retro |
 | `retro_retrosim` | similarity retrieval over the whole reaction corpus: the largest data dependency for the least marginal benefit here |
 | the `reactions.*.json.gz` corpora | only needed to show literature precedents beside a predicted step. A good UI touch, and among the biggest files |
 | `context_recommender`'s v2 models / `context_quarc` | predict reaction conditions. The v1 model, which is what the frontend asks by default, is ported (2026-12-11, `docs/equivalence/context_recommender.md`); these are other networks with other weights, one a graph network |
@@ -1767,7 +1767,9 @@ and each gets its comparison before it gets its checkbox.
    turns a route into something a chemist can run. **Its v1 model is done,
    2026-12-11** (run 126): the frontend's Condition Recommendation tab
    answers. Its v2 models and QUARC are not.
-3. **Graph networks**: `atom_map_wln`, `forward_wldn5`, `site_selectivity`,
+3. **Graph networks**: `atom_map_wln`, `forward_wldn5` (**done,
+   2026-12-11**, run 136: written in Rust from the SavedModels' graphs, not
+   exported), `site_selectivity`,
    `general_selectivity`, `qm_descriptors`, and the chemprop-based modules.
    `atom_map_rxnmapper` joins them here, handed over by phase 4's read: it is
    an ALBERT transformer behind a pip package that fetches its own weights,
@@ -1821,9 +1823,19 @@ amnesic view, started again by the next request with no host asked. So the
 rule holds for a module shaped like this one, and the shape to repeat is:
 the model in its own worker, the chemistry asked of the worker that has it.
 
-Still not decided: a module whose own code needs RDKit throughout (the
-atom mappers, the selectivity models) cannot be split that way. Whether
-those share a worker by group is to be measured on the first of them.
+**Measured on the second, 2026-12-11** (`forward_wldn5`,
+`docs/equivalence/forward_wldn5.md`), which is chemistry throughout and so
+could not be split that way: it was given an RDKit of its own, in its own
+worker, beside its networks. That cost 67 MB of memory (Emscripten's
+initial 64 MB, not outgrown) and 1.2 MB of code, since only the part of
+RDKit a module calls is linked into it; with 42 MB for the two models,
+110 MB a worker. A request is answered in the worker from end to end. So a
+module that needs chemistry carries its own, and the cost is a fixed
+64 MB a worker and not a copy of the 20 MB library.
+
+Still not decided: whether several small chemistry modules (the atom
+mappers, the selectivity models) should share one worker by group, since
+64 MB each is most of what they would cost.
 
 What this port added to the rule's vocabulary: a dataset of kind `module`
 in the manifest, a profile's `modules`, a first-screen row and a row under
