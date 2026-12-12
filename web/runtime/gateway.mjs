@@ -34,6 +34,7 @@ import { Refused, makeDispatcher } from "../../amnesic/dispatch.mjs";
 import { FAILURE, PENDING, STARTED, SUCCESS } from "../../amnesic/jobs.mjs";
 import { canonical, contentHash, sha256 } from "../../amnesic/digest.mjs";
 import { conditionRoutes } from "./context.mjs";
+import { filterRoutes, forwardRoutes } from "./forward.mjs";
 import { upstreamResults } from "./expand.mjs";
 import { frontendRoutes } from "./frontend.mjs";
 
@@ -250,7 +251,11 @@ export const answerHash = (text) => contentHash(JSON.parse(text));
 // `conditions` is the condition recommender's routes' other half
 // (`context.mjs`'s `makeConditions`), where a runtime has that module; with
 // none, its paths are the dispatcher's 501 like any other not here.
-export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"], withheld = () => null, conditions = null }) {
+//
+// `forward` is the forward predictor's (`forward.mjs`'s `makeForward`),
+// likewise. `here` names the modules with data of their own that this
+// build has, for the status route to list.
+export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"], withheld = () => null, conditions = null, forward = null, here = [] }) {
   const gate = (expandOptions) => {
     for (const backend of expandOptions.backends) {
       const why = withheld(backend.retro_model_name);
@@ -332,7 +337,7 @@ export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"],
 
   if (runtime.chemistry) {
     routes.push(...frontendRoutes({
-      runtime, store, jobs, models, search,
+      runtime, store, jobs, models, search, here,
       translate: (planner, body) => {
         const translated = translate(planner, body, models);
         gate(translated.expandOptions);
@@ -344,6 +349,8 @@ export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"],
   }
 
   if (conditions) routes.push(...conditionRoutes({ conditions, jobs }));
+  if (forward) routes.push(...forwardRoutes({ forward, jobs }));
+  if (runtime.plausibility) routes.push(...filterRoutes({ plausibility: runtime.plausibility, jobs }));
 
   const missing = [];
   const dispatcher = makeDispatcher(routes, { missing: (call) => missing.push(call) });

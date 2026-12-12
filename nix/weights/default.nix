@@ -95,6 +95,22 @@ in
     '';
   };
 
+  # The WLDN5 forward predictor (`forward_predictor/wldn5`), which is what
+  # the gateway's forward controller asks by default. Both of its trained
+  # models ship inside its own repository, so the flake input is the pin.
+  # The module's README: "Models are released under the same license as the
+  # source code (MIT license)."
+  forwardWldn5 = {
+    name = "forward_wldn5";
+    licence = "MIT (the module's README: its models are under the source's licence)";
+    bundle = true;
+    tier = "open";
+    source = inputs.forward-wldn5;
+    weights = pkgs.runCommand "forward-wldn5-weights" { nativeBuildInputs = [ tensorflowPython ]; } ''
+      python ${./convert_wldn5.py} ${inputs.forward-wldn5} ${../../corpus/forward_wldn5.txt} $out
+    '';
+  };
+
   templateRelevance = {
     bkms_metabolic = mar {
       name = "bkms_metabolic";

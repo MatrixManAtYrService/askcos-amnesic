@@ -31,6 +31,7 @@
 import { Refused } from "../../amnesic/dispatch.mjs";
 import { contentHash } from "../../amnesic/digest.mjs";
 import { upstreamResults } from "./expand.mjs";
+import { DESCRIPTION as FORWARD_DESCRIPTION, MODELS as FORWARD_MODELS, NAME as FORWARD } from "./forward.mjs";
 import { tooltipRoutes } from "./tooltips.mjs";
 
 // Upstream's guest. Nobody logs in to a page that has no server; every route
@@ -41,7 +42,7 @@ const BACKENDS = { mcts: "mcts", retro_star: "retro_star" };
 
 // The modules this build answers for, as `get-backend-status` lists them. The
 // frontend reads `retro_*` entries to decide which strategies to offer.
-const modulesOf = (models) => [
+const modulesOf = (models, here = []) => [
   // The descriptions are upstream's own, as its status route gives them.
   { name: "retro_template_relevance", description: "One-step retrosynthesis model with an FFN-based template classifier", models },
   { name: "fast_filter", description: "Fast binary classification model for filtering out unlikely reaction", models: [] },
@@ -49,6 +50,9 @@ const modulesOf = (models) => [
   { name: "tree_search_expand_one", description: "The controller for one-step expansion in IPP and tree builder", models: [] },
   { name: "tree_search_mcts", description: "The controller for Monte Carlo Tree Search (i.e., the Tree Builder)", models: [] },
   { name: "tree_search_retro_star", description: "The controller for the Retro* planner", models: [] },
+  // Listed where the build's data has it, chosen or not: the frontend
+  // offers a forward model and its training sets from this.
+  ...(here.includes(FORWARD) ? [{ name: FORWARD, description: FORWARD_DESCRIPTION, models: FORWARD_MODELS }] : []),
 ];
 
 // -- `standardize_result_tb` ---------------------------------------------------------
@@ -154,7 +158,7 @@ async function draw(runtime, query) {
 }
 
 export function frontendRoutes({
-  runtime, store, jobs, models, search, translate, expansionOptions, only, answerHash,
+  runtime, store, jobs, models, search, translate, expansionOptions, only, answerHash, here = [],
   now = () => new Date(), newId = () => crypto.randomUUID(),
 }) {
   const molwts = async (result) => {
@@ -491,7 +495,7 @@ export function frontendRoutes({
       method: "GET",
       path: "/api/admin/get-backend-status",
       handle: () => ({
-        modules: modulesOf(models).map(({ name, description, models }) => ({
+        modules: modulesOf(models, here).map(({ name, description, models }) => ({
           name,
           description,
           available_model_names: models,

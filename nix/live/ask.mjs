@@ -32,6 +32,7 @@ const { makeStore } = await at("amnesic/state.mjs");
 const { makeGateway } = await at("web/runtime/gateway.mjs");
 const { standardize } = await at("web/runtime/frontend.mjs");
 const { loadRecommender, makeConditions } = await at("web/runtime/context.mjs");
+const { loadPredictor, makeForward, NAME: FORWARD } = await at("web/runtime/forward.mjs");
 
 const runtime = await loadRuntime(dirs, { model });
 console.error(`ask: loaded ${JSON.stringify(runtime.versions)}`);
@@ -51,6 +52,16 @@ const conditions = makeConditions({
   },
   bitsOf: async (smiles, params) => runtime.gateway.reactionBits(smiles, params),
 });
+// The forward predictor, likewise.
+let predictor = null;
+const forward = makeForward({
+  async predictor({ load = true } = {}) {
+    if (!load) return null;
+    const held = await (predictor ??= loadPredictor(nodeIo(dirs)));
+    return { predict: async (...args) => held.predict(...args) };
+  },
+  weigh: async (smiles) => runtime.gateway.chemistry("exactMolWt", smiles),
+});
 const gateway = makeGateway({
   runtime: {
     search: (...args) => runtime.search(...args),
@@ -62,6 +73,7 @@ const gateway = makeGateway({
     chemistry: (op, ...args) => runtime.gateway.chemistry(op, ...args),
     sources: () => runtime.gateway.sources(),
     precedents: (...args) => runtime.gateway.precedents(...args),
+    plausibility: async (...args) => runtime.plausibility(...args),
   },
   store: makeStore({ build: { versions: runtime.versions }, datasets: runtime.datasets }),
   jobs,
@@ -69,6 +81,8 @@ const gateway = makeGateway({
   // lists every set it was started with, whichever a request names.
   models: [model, ...Object.keys(dirs.modelDirs).filter((name) => name !== model).sort()],
   conditions,
+  forward,
+  here: [FORWARD],
 });
 
 const steps = readFileSync(resolve(stepsPath), "utf8")

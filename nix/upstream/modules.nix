@@ -26,6 +26,7 @@ let
     "atom_map_rxnmapper"
     "context_recommender"
     "fast_filter"
+    "forward_wldn5"
     "retro_template_relevance"
     "scscore"
     "tree_search_expand_one"
@@ -271,6 +272,33 @@ in
       ln -sfn ${weights.contextRecommender.v1} app/resources/models/context/v1
     '';
     start = "uvicorn app.main:app --host 127.0.0.1 --port 9901";
+  };
+
+  # The WLDN5 forward predictor, from its Dockerfile: the environment is
+  # scscore's and the condition recommender's, package for package. Both of
+  # its trained models are in its repository, and it loads both as it
+  # starts.
+  forward_wldn5 = {
+    src = inputs.forward-wldn5;
+    port = 9501;
+    conda = [ (forge ([ "python=3.8.17" (sub "pip=20.0.2" "pip=23.2.1") (sub "rdkit=2020.09.5" "rdkit=2021.03.5") ] ++ oldLibcxx)) ];
+    pip = [
+      [
+        "fastapi==0.95.1"
+        "pillow==10.1.0"
+        "protobuf==3.19.0"
+        "pydantic==1.10.12"
+        "rdchiral==1.1.0"
+        "requests==2.31.0"
+        "scikit-learn==1.0.2"
+        "scipy==1.7.3"
+        (sub "tensorflow-cpu==2.7.4" "tensorflow-macos==2.7.0")
+        "urllib3==1.26.16"
+        "uvicorn==0.21.1"
+        "zipp==3.20.2"
+      ]
+    ];
+    start = "python wldn5_server.py --server_ip 127.0.0.1";
   };
 
   expand_one = {

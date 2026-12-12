@@ -13,7 +13,7 @@ const load = (path) => import(pathToFileURL(resolve(path)).href);
 // A `model` path starts with the name of a template set, as the site's
 // `model/<name>/` does; here each set is a directory of its own.
 export function nodeIo(dirs) {
-  const { chemDir, plannerChemDir, gatewayChemDir, moduleDir, modelDirs, filterDir, scorerDir, contextDir, duckdbDir, ortDir, pricerDir,
+  const { chemDir, plannerChemDir, gatewayChemDir, moduleDir, modelDirs, filterDir, scorerDir, contextDir, forwardDir, forwardChemDir, duckdbDir, ortDir, pricerDir,
     cataloguePath, precedents = [] } = dirs;
   const where = {
     chem: chemDir,
@@ -23,6 +23,8 @@ export function nodeIo(dirs) {
     filter: filterDir,
     scorer: scorerDir,
     context: contextDir,
+    forward: forwardDir,
+    forwardChem: forwardChemDir,
     ort: resolve(ortDir, "dist"),
     pricer: pricerDir,
   };

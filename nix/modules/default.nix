@@ -1,5 +1,5 @@
 # Rust module crates: native tests, and wasm-bindgen builds for the browser.
-{ pkgs, lib, scscoreWeights, fastFilterWeights, contextWeights }:
+{ pkgs, lib, scscoreWeights, fastFilterWeights, contextWeights, forwardWeights }:
 let
   src = ../../modules;
   cargoLock.lockFile = ../../modules/Cargo.lock;
@@ -21,6 +21,11 @@ let
     # recommender's port to a transcription of upstream's arithmetic over 60
     # real reactions' fingerprints: every choice the same, in order.
     CONTEXT_RECOMMENDER_WEIGHTS = contextWeights;
+    # And `the_real_weights_answer_the_probes` of the forward predictor,
+    # which holds its port to what upstream's own Python made of 64 lines of
+    # a corpus, on TensorFlow, at every stage between the two halves of the
+    # chemistry.
+    FORWARD_WLDN5_WEIGHTS = forwardWeights;
     # Only the library crates matter here; there is nothing to install.
     postInstall = "mkdir -p $out";
   };

@@ -603,11 +603,11 @@ let
       visit "$out.vendor.json" "$work/profile-vendor" "[\"$app\", \"$good\"]" "$one_vendor"
       stop_data
 
-      # Another, by a link that asks for the condition recommender with the
-      # rest: fetched on the first screen, and answered from with no host.
+      # Another, by a link that asks for the condition recommender and the
+      # forward predictor with the rest: fetched on the first screen, and answered from with no host.
       with_conditions=$(node --input-type=module -e '
         const { toFragment } = await import(process.argv[1]);
-        console.log(toFragment({ sets: ["bkms_metabolic"], modules: ["context_recommender"], start: { set: "bkms_metabolic", iterations: 30 } }));
+        console.log(toFragment({ sets: ["bkms_metabolic"], modules: ["context_recommender", "forward_wldn5"], start: { set: "bkms_metabolic", iterations: 30 } }));
       ' ${../../amnesic/profile.mjs})
       serve_data $((port + 1))
       visit "$out.conditions.json" "$work/profile-conditions" "[\"$app\", \"$good\"]" "$with_conditions"

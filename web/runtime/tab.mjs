@@ -22,6 +22,7 @@ import { makeJobs } from "../../amnesic/jobs.mjs";
 import { loadStore, makeStore } from "../../amnesic/state.mjs";
 import { Refused } from "../../amnesic/dispatch.mjs";
 import { NAME as CONDITIONS, makeConditions } from "./context.mjs";
+import { NAME as FORWARD, makeForward } from "./forward.mjs";
 import { makeGateway } from "./gateway.mjs";
 
 // The memory of a page with a set loaded, at or above which the set waits
@@ -143,6 +144,10 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
     sources: () => remote.call("sources"),
     precedents: (...args) => remote.call("precedents", ...args),
     reactionBits: (...args) => remote.call("reactionBits", ...args),
+    plausibility: async (...args) => {
+      await live();
+      return remote.call("plausibility", ...args);
+    },
   };
   const runtime = Object.fromEntries(
     Object.entries(modules).map(([name, call]) => [name, whileRecording("module", name, call)])
@@ -206,7 +211,7 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
   // forgets the permission when it is reloaded. Stopping one ends its
   // worker, which is the only way its memory comes back, and the next
   // request starts it again from what this browser kept.
-  const WORKERS = { [CONDITIONS]: "web/runtime/context_worker.mjs" };
+  const WORKERS = { [CONDITIONS]: "web/runtime/context_worker.mjs", [FORWARD]: "web/runtime/forward_worker.mjs" };
   const chosen = new Set(parts ?? []);
   const running = {};
   const start = (name) =>
@@ -247,18 +252,24 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
       if (one) (await one.catch(() => null))?.worker.terminate();
     },
   };
+  // A module's worker, started if it is not running; or why it may not be
+  // asked. With `load` false, only the second.
+  const asked = async (name, load) => {
+    const one = (info.parts ?? []).find((part) => part.name === name);
+    if (!one) throw new Refused(422, `not in this build: the data this page was built from has no ${name}`);
+    if (!chosen.has(name)) {
+      throw new Refused(422,
+        `the module ${name} was not chosen for this session (a ${megabytes(one.download ?? 0)} download` +
+        (one.licence ? `; its terms: ${one.licence}` : "") +
+        "); allow it in the amnesic view before asking it anything");
+    }
+    return load ? start(name) : null;
+  };
   const conditions = makeConditions({
     async model({ load = true } = {}) {
-      const one = (info.parts ?? []).find((part) => part.name === CONDITIONS);
-      if (!one) throw new Refused(422, `not in this build: the data this page was built from has no ${CONDITIONS}`);
-      if (!chosen.has(CONDITIONS)) {
-        throw new Refused(422,
-          `the module ${CONDITIONS} was not chosen for this session (a ${megabytes(one.download ?? 0)} download` +
-          (one.licence ? `; its terms: ${one.licence}` : "") +
-          "); allow it in the amnesic view before asking it anything");
-      }
-      if (!load) return null;
-      const { remote: there, told } = await start(CONDITIONS);
+      const started = await asked(CONDITIONS, load);
+      if (!started) return null;
+      const { remote: there, told } = started;
       return {
         params: told.params,
         uncleaned: (...args) => there.call("uncleaned", ...args),
@@ -267,7 +278,18 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
     },
     bitsOf: (smiles, params) => runtime.reactionBits(smiles, params),
   });
-  const gateway = makeGateway({ runtime, store, jobs, models: info.models, withheld, conditions });
+  const forward = makeForward({
+    async predictor({ load = true } = {}) {
+      const started = await asked(FORWARD, load);
+      if (!started) return null;
+      return { predict: (...args) => started.remote.call("predict", ...args) };
+    },
+    weigh: (smiles) => runtime.chemistry("exactMolWt", smiles),
+  });
+  // The modules this build's data has, whether or not they were chosen:
+  // what the gateway's status lists.
+  const here = (info.parts ?? []).map((part) => part.name);
+  const gateway = makeGateway({ runtime, store, jobs, models: info.models, withheld, conditions, forward, here });
 
   // -- the session file ---------------------------------------------------------
   // Saving is the store as it stands. Loading reads a file's operations into

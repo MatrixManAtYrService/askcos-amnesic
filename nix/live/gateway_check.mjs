@@ -611,6 +611,125 @@ check(
   check("the model was loaded once", loads === 1);
 }
 
+// -- forward prediction ---------------------------------------------------------------
+// The forward controller's routes and the wrapper's under it, over the real
+// predictor: in the process here, where a page has it in a worker of its
+// own. And the fast filter's own route, which the same tab asks.
+{
+  const { filterRoutes, forwardRoutes, loadPredictor, makeForward } = await at("web/runtime/forward.mjs");
+  const { taskView } = await at("web/runtime/gateway.mjs");
+  const { Refused } = await at("amnesic/dispatch.mjs");
+  let loads = 0;
+  let allowed = false;
+  let held = null;
+  const forward = makeForward({
+    async predictor({ load = true } = {}) {
+      if (!allowed) throw new Refused(422, "the module was not chosen");
+      if (!load) return null;
+      held ??= await (loads++, loadPredictor(nodeIo(dirs)));
+      return { predict: async (...args) => held.predict(...args) };
+    },
+    weigh: async (smiles) => runtime.gateway.chemistry("exactMolWt", smiles),
+  });
+  const jobs = makeJobs();
+  const gate = makeDispatcher([
+    ...forwardRoutes({ forward, jobs }),
+    ...filterRoutes({ plausibility: async (...args) => runtime.plausibility(...args), jobs }),
+  ]);
+  const post = (path, body) => gate.dispatch({ method: "POST", url: `/api/${path}`, body });
+  const amide = "CC(=O)Cl.Nc1ccc(O)cc1";
+
+  const shut = await post("forward/controller/call-async", { smiles: [amide] });
+  check("the forward predictor, not chosen, is refused at the door, and is not loaded",
+    shut.status === 422 && /not chosen/.test(shut.body.detail) && loads === 0 && jobs.list().length === 0);
+  const other = await post("forward/controller/call-async", { smiles: [amide], backend: "graph2smiles" });
+  check("a backend that is not ported is refused by name", other.status === 501 && /graph2smiles/.test(other.body.detail));
+  allowed = true;
+
+  const asked = await post("forward/controller/call-sync", { smiles: [amide] });
+  const rows = asked.body?.result?.[0] ?? [];
+  check("products are answered as upstream's controller answers: a list a request, ranked, each a product with a score, a probability and a weight",
+    asked.status === 200 && asked.body.status_code === 200 && asked.body.message === "" && asked.body.result.length === 1 &&
+      rows.length > 5 && rows.every((one, i) => one.rank === i + 1 && typeof one.outcome === "string" &&
+        typeof one.score === "number" && typeof one.prob === "number" && typeof one.mol_wt === "number"),
+    JSON.stringify(rows[0]));
+  check("an acid chloride and an aniline give the amide, and nearly all of the probability",
+    rows[0]?.outcome === "CC(=O)Nc1ccc(O)cc1" && rows[0].prob > 0.9 && Math.abs(rows[0].mol_wt - 151.063) < 1e-2,
+    JSON.stringify(rows[0]));
+  check("the probabilities are of one distribution",
+    Math.abs(rows.reduce((sum, one) => sum + one.prob, 0) - 1) < 1e-9 && rows.every((one, i) => i === 0 || one.prob <= rows[i - 1].prob));
+
+  const under = await post("forward/wldn5/call-sync", { reactants: amide });
+  const raw = under.body?.result?.[0] ?? [];
+  check("the wrapper under it answers the same products as the service names them, with the average weight",
+    under.status === 200 && raw.length === rows.length &&
+      raw.every((one, i) => one.outcome.smiles === rows[i].outcome && one.outcome.template_ids.length === 0 &&
+        one.outcome.num_examples === 0 && one.score === rows[i].score && one.prob === rows[i].prob) &&
+      Math.abs(raw[0].mol_wt - 151.165) < 1e-2,
+    JSON.stringify(raw[0]));
+
+  const also = await post("forward/call-sync", { smiles: [amide], modelName: "uspto_500k" });
+  check("the controller's other prefix, the other model and a camelCase field are read",
+    also.status === 200 && also.body.result[0][0].outcome === "CC(=O)Nc1ccc(O)cc1" && also.body.result[0][0].score !== rows[0].score);
+
+  const joined = await post("forward/controller/call-sync",
+    { smiles: ["OB(O)c1ccccc1.Brc1ccc(C)cc1"], reagents: "O=C([O-])[O-].[K+].[K+]", solvent: "CCO.O" });
+  check("reagents and solvent are joined on, and a Suzuki coupling couples",
+    joined.status === 200 && joined.body.result[0][0].outcome === "Cc1ccc(-c2ccccc2)cc1", JSON.stringify(joined.body.result?.[0]?.[0]));
+
+  const two = await post("forward/controller/call-sync", { smiles: [amide, "CCCCO.CCCCBr"] });
+  check("two requests are two lists", two.status === 200 && two.body.result.length === 2 && two.body.result[1][0].outcome === "CCCCOCCCC");
+
+  for (const [what, smiles] of [["unreadable reactants", "C((.OCC"], ["three atoms", "CCO"], ["nothing", ""]]) {
+    const failed = await post("forward/controller/call-sync", { smiles: [smiles] });
+    check(`${what} is an answer that says it failed, as upstream's is`,
+      failed.status === 200 && failed.body.status_code === 500 && failed.body.result === null &&
+        /^Backend error encountered in forward\/wldn5/.test(failed.body.message), JSON.stringify(failed.body).slice(0, 200));
+  }
+  const mixed = await post("forward/controller/call-sync", { smiles: ["CO", amide] });
+  check("the last answer's status is the request's: a failure before an answer is one list",
+    mixed.status === 200 && mixed.body.status_code === 200 && mixed.body.result.length === 1);
+  const last = await post("forward/controller/call-sync", { smiles: [amide, "CO"] });
+  check("and an answer before a failure is a failure", last.status === 200 && last.body.status_code === 500 && last.body.result === null);
+
+  const refused = [
+    ["no reactants said", "forward/controller/call-sync", { backend: "wldn5" }, 422],
+    ["a field nobody reads", "forward/controller/call-sync", { smiles: [amide], contexts: [] }, 422],
+    ["a backend there is none of", "forward/controller/call-sync", { smiles: [amide], backend: "wln" }, 422],
+    ["a model the wrapper has no name for", "forward/wldn5/call-sync", { reactants: amide, model_name: "reaxys" }, 422],
+    ["a model the controller cannot hand on", "forward/controller/call-sync", { smiles: [amide], model_name: "reaxys" }, 500],
+    ["no reactants in the list", "forward/controller/call-sync", { smiles: [] }, 500],
+  ];
+  for (const [what, path, body, status] of refused) {
+    const answer = await post(path, body);
+    check(`${what} is a ${status}`, answer.status === status, `${answer.status} ${JSON.stringify(answer.body).slice(0, 160)}`);
+  }
+
+  const submitted = await post("forward/controller/call-async", { smiles: [amide] });
+  await jobs.idle();
+  const task = taskView(submitted.body, jobs.get(submitted.body));
+  check("asked as a task, the answer is the task's output, which is what the frontend reads the products from",
+    typeof submitted.body === "string" && task.status === 200 && task.body.complete &&
+      task.body.output.status_code === 200 && task.body.output.result[0][0].outcome === "CC(=O)Nc1ccc(O)cc1");
+  check("the predictor was loaded once", loads === 1);
+
+  const scored = await post("fast-filter/call-sync", { smiles: [amide, "CC(=O)Nc1ccc(O)cc1"] });
+  const score = scored.body?.result?.score;
+  check("the fast filter's own route answers one reaction's score, as upstream's wrapper does",
+    scored.status === 200 && scored.body.status_code === 200 && typeof score === "number" && score > 0.9 && score <= 1 &&
+      scored.body.result.prob === score && scored.body.result.rank === 1 &&
+      scored.body.result.outcome.smiles === "CC(=O)Nc1ccc(O)cc1",
+    JSON.stringify(scored.body));
+  const lone = await post("fast-filter/call-sync", { smiles: [amide] });
+  check("one side only is an answer that says it failed", lone.status === 200 && lone.body.status_code === 500 && lone.body.result === null);
+  const none = await post("fast-filter/call-sync", {});
+  check("no reaction is refused", none.status === 422);
+  const queued = await post("fast-filter/call-async", { smiles: [amide, "CC(=O)Nc1ccc(O)cc1"] });
+  await jobs.idle();
+  const filtered = taskView(queued.body, jobs.get(queued.body));
+  check("asked as a task, the score is the task's output's", filtered.status === 200 && filtered.body.output.result.score === score);
+}
+
 // A task that failed says why where a refusal does, for whoever lists them.
 {
   const { dispatch, calls } = makeDispatcher([

@@ -16,6 +16,9 @@ let
   # worker reported it in a browser (docs/equivalence/context_recommender.md):
   # the weights once, and little else. The worker's own heap is not in it.
   contextMemory = 156303360;
+  # The forward predictor's two WASM memories with both models loaded, as
+  # its worker reported them in a browser (docs/equivalence/forward_wldn5.md).
+  forwardMemory = 109510656;
 
   # manifest.mjs beside the two files it imports.
   tool = pkgs.runCommand "amnesic-manifest-tool" { } ''
@@ -79,6 +82,25 @@ let
       files = {
         "context/meta.json" = "${weights.contextRecommender.weights}/meta.json";
         "context/weights.bin" = "${weights.contextRecommender.weights}/weights.bin";
+      };
+    };
+    # The forward predictor: both of its trained models, which are 10 MB
+    # each. `memory` is its worker's two WASM memories with it loaded: the
+    # networks' and its own RDKit's.
+    forward_wldn5 = part {
+      name = "forward_wldn5";
+      kind = "module";
+      does = "the product of a reaction, from its reactants (WLDN5, both trained models)";
+      inherit (weights.forwardWldn5) licence tier;
+      derived_from = {
+        name = "askcos2 forward_predictor/wldn5, its data/";
+        url = "https://gitlab.com/mlpds_mit/askcosv2/forward_predictor/wldn5";
+        sha256 = weights.forwardWldn5.source.narHash;
+      };
+      memory = forwardMemory;
+      files = {
+        "forward/meta.json" = "${weights.forwardWldn5.weights}/meta.json";
+        "forward/weights.bin" = "${weights.forwardWldn5.weights}/weights.bin";
       };
     };
     # Six rows, so that a page with nothing else answers. The real catalogue
@@ -279,7 +301,7 @@ in
   allSets = lib.attrNames sets;
   allCatalogues = lib.attrNames vendors;
   allPrecedents = lib.attrNames precedentSeed;
-  allModules = [ "context_recommender" ];
+  allModules = [ "context_recommender" "forward_wldn5" ];
   inherit byVendor precedentFiles;
 
   # A run's own catalogue, handed to a page as data it names: a manifest

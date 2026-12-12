@@ -10,6 +10,7 @@
     fast-filter = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/fast_filter.git"; flake = false; };
     scscore = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/scscore.git"; flake = false; };
     context-recommender = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/context_recommender.git"; flake = false; };
+    forward-wldn5 = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/forward_predictor/wldn5.git"; flake = false; };
     rxnmapper = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/atom_map/rxnmapper.git"; flake = false; };
     expand-one = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/tree_search/expand_one.git"; flake = false; };
     mcts = { url = "git+https://gitlab.com/mlpds_mit/askcosv2/tree_search/mcts.git"; flake = false; };
@@ -50,12 +51,17 @@
 
           upstream = import ./nix/upstream { inherit pkgs lib inputs; };
           weights = import ./nix/weights { inherit pkgs inputs; };
-          chem = import ./nix/chem { inherit pkgs lib; rdchiralSrc = inputs.rdchiral-cpp; };
+          chem = import ./nix/chem {
+            inherit pkgs lib;
+            rdchiralSrc = inputs.rdchiral-cpp;
+            forwardWeights = weights.forwardWldn5.weights;
+          };
           modules = import ./nix/modules {
             inherit pkgs lib;
             scscoreWeights = weights.scscore.weights;
             fastFilterWeights = weights.fastFilter.weights;
             contextWeights = weights.contextRecommender.weights;
+            forwardWeights = weights.forwardWldn5.weights;
           };
           harness = import ./nix/checks {
             inherit pkgs lib inputs chem weights upstream;
@@ -82,6 +88,10 @@
             modulesWasm = modules.wasm;
           };
           contextRun = import ./nix/context_recommender {
+            inherit pkgs lib chem weights;
+            modulesWasm = modules.wasm;
+          };
+          forwardRun = import ./nix/forward_wldn5 {
             inherit pkgs lib chem weights;
             modulesWasm = modules.wasm;
           };
@@ -127,12 +137,12 @@
           };
         in
         f {
-          inherit system pkgs upstream weights chem modules harness browser data scscoreRun fastFilterRun contextRun
+          inherit system pkgs upstream weights chem modules harness browser data scscoreRun fastFilterRun contextRun forwardRun
             expandOneRun mctsRun retroStarRun duckdb pricerRun liveRun frontend;
         });
     in
     {
-      packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun, contextRun
+      packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun, contextRun, forwardRun
         , expandOneRun, mctsRun, retroStarRun, duckdb, pricerRun, liveRun, frontend, ... }:
         upstream.packages // frontend.packages // {
           default = upstream.packages.upstream-stack;
@@ -162,6 +172,10 @@
           fast-filter-run = fastFilterRun;
           context-recommender-weights = weights.contextRecommender.weights;
           context-recommender-run = contextRun;
+          forward-wldn5-weights = weights.forwardWldn5.weights;
+          forward-wldn5-run = forwardRun;
+          forward-chem = chem.forward;
+          forward-chem-nixpkgs = chem.forwardVariants."2025.03.6";
           expand-one-run = expandOneRun.run;
           expand-one-smoke = expandOneRun.check;
           mcts-run = mctsRun.run;
@@ -195,11 +209,12 @@
           (name: drv: { type = "app"; program = "${drv}/bin/${name}"; })
           (harness.apps // browser.apps // frontend.apps));
 
-      checks = forAllSystems ({ harness, modules, chem, pricerRun, expandOneRun, mctsRun, retroStarRun, liveRun, data, contextRun, ... }:
+      checks = forAllSystems ({ harness, modules, chem, pricerRun, expandOneRun, mctsRun, retroStarRun, liveRun, data, contextRun, forwardRun, ... }:
         harness.checks // {
           # The condition recommender under wasm with the models' chemistry:
           # its probes answered, and both routes answering a reaction.
           context-recommender-smoke = contextRun.check;
+          forward-wldn5-smoke = forwardRun.check;
           # Data by hash: a host serving other bytes is refused by name, and
           # what was fetched once is not asked for again.
           data-check = data.check;

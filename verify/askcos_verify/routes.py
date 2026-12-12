@@ -63,6 +63,15 @@ CONDITIONS = (
     "CC(=O)C(=O)O>>C[C@H](O)C(=O)O",
 )
 
+#: Reactants a product is asked of: a Suzuki coupling, an amide from an acid
+#: chloride, and an SNAr. None has a symmetry that ties two of its products,
+#: which the two sides would be free to rank either way.
+FORWARD = (
+    "OB(O)c1ccccc1.Brc1ccc(C)cc1",
+    "CC(=O)Cl.Nc1ccc(O)cc1",
+    "Fc1ccc([N+](=O)[O-])cc1.C1COCCN1",
+)
+
 Step = dict[str, Any]
 
 
@@ -152,6 +161,65 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
     # What the module's route raises on, which its gateway answers 500 for.
     for index, smiles in enumerate(("CCO", "C((.OCC>>CCOC(C)=O", "CC(=O)O.OCC>>c1ccccc")):
         out.append(_same(f"conditions, not a reaction {index}", "POST", uncleaned, {"smiles": smiles}, lens="status"))
+
+    # The forward predictor, through the controller the frontend's Product
+    # Prediction tab asks (asynchronously there), its other prefix, and the
+    # WLDN5 wrapper under it. Scores and probabilities are f32 sums taken in
+    # another order; the products named, and their order, are not.
+    controller = "/api/forward/controller/call-sync"
+    wldn5 = "/api/forward/wldn5/call-sync"
+    words = {"message": "upstream's text carries its traceback"}
+    for index, reactants in enumerate(FORWARD):
+        out.append(_same(f"forward {index}", "POST", controller,
+                         {"smiles": [reactants], "backend": "wldn5", "model_name": "pistachio"}, tolerance=1e-3))
+    out.append(_same("forward, by default", "POST", controller, {"smiles": [FORWARD[1]]}, tolerance=1e-3))
+    out.append(_same("forward, with conditions, as the frontend asks", "POST", controller,
+                     {"smiles": [FORWARD[0]], "backend": "wldn5", "model_name": "pistachio",
+                      "reagents": "O=C([O-])[O-].[K+].[K+]", "solvent": "CCO.O"}, tolerance=1e-3))
+    out.append(_same("forward, the other model, in camelCase", "POST", controller,
+                     {"smiles": [FORWARD[2]], "modelName": "uspto_500k"}, tolerance=1e-3))
+    out.append(_same("forward, two at once", "POST", controller, {"smiles": [FORWARD[1], FORWARD[2]]}, tolerance=1e-3))
+    out.append(_same("forward, the controller's other prefix", "POST", "/api/forward/call-sync",
+                     {"smiles": [FORWARD[1]]}, tolerance=1e-3))
+    out.append(_same("forward, the wrapper", "POST", wldn5, {"reactants": FORWARD[1]}, tolerance=1e-3))
+    out.append(_same("forward, the wrapper, a list and the other model", "POST", wldn5,
+                     {"reactants": [FORWARD[1], FORWARD[2]], "model_name": "uspto_500k"}, tolerance=1e-3))
+    # What the service fails on, which its wrapper answers as a body that
+    # says 500 under a status that says 200: molecules that cannot be read,
+    # and fewer than four atoms.
+    for index, reactants in enumerate(("C((.OCC", "CO", "")):
+        out.append(_same(f"forward, not reactants {index}", "POST", controller, {"smiles": [reactants]}, ignore=words))
+    out.append(_same("forward, the wrapper, not reactants", "POST", wldn5, {"reactants": "c1ccccc.CCO"}, ignore=words))
+    # The last answer's status is the request's: one failure before an
+    # answer is an answer with a list missing.
+    out.append(_same("forward, a failure and then an answer", "POST", controller,
+                     {"smiles": ["CO", FORWARD[1]]}, tolerance=1e-3))
+    out.append(_same("forward, the wrapper, contexts given", "POST", wldn5,
+                     {"reactants": FORWARD[1], "contexts": ["CCO"]}, ignore=words))
+    # Refused by the gateway's validation, or failed inside the controller.
+    out.append(_same("forward, with no reactants said", "POST", controller, {"backend": "wldn5"}, lens="status"))
+    out.append(_same("forward, with a field nobody reads", "POST", controller,
+                     {"smiles": [FORWARD[1]], "contexts": []}, lens="status"))
+    out.append(_same("forward, a backend there is none of", "POST", controller,
+                     {"smiles": [FORWARD[1]], "backend": "wln"}, lens="status"))
+    out.append(_same("forward, a model there is none of", "POST", controller,
+                     {"smiles": [FORWARD[1]], "model_name": "reaxys"}, lens="status"))
+    out.append(_same("forward, the wrapper, a model there is none of", "POST", wldn5,
+                     {"reactants": FORWARD[1], "model_name": "reaxys"}, lens="status"))
+    out.append(_same("forward, no reactants in the list", "POST", controller, {"smiles": []}, lens="status"))
+    out.append(_same("forward, a backend that is not in this build", "POST", controller,
+                     {"smiles": [FORWARD[1]], "backend": "graph2smiles"}, lens="status",
+                     known={"status": "upstream fails on a backend its stack did not start, 500; the port refuses "
+                                      "one it has not ported, 501"}))
+
+    # The fast filter's own route, which is what "Get reaction score" asks.
+    filtered = "/api/fast-filter/call-sync"
+    for index, reaction in enumerate(CONDITIONS[:2]):
+        reactants, _, product = reaction.partition(">>")
+        out.append(_same(f"fast filter {index}", "POST", filtered, {"smiles": [reactants, product]}, tolerance=1e-5))
+    out.append(_same("fast filter, a side that cannot be read", "POST", filtered, {"smiles": ["C((", "CCO"]}, tolerance=1e-5))
+    out.append(_same("fast filter, one side only", "POST", filtered, {"smiles": ["CCO"]}, ignore=words))
+    out.append(_same("fast filter, with no reaction", "POST", filtered, {}, lens="status"))
 
     one_step = {
         "smiles": target,

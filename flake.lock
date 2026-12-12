@@ -80,6 +80,22 @@
         "url": "https://gitlab.com/mlpds_mit/askcosv2/fast_filter.git"
       }
     },
+    "forward-wldn5": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793831102,
+        "narHash": "sha256-6pJgL3aGhmX+42f1u0zLdnw2D6QsvQbcN9aG33wtK+8=",
+        "ref": "refs/heads/main",
+        "rev": "d1de48ed71bca2d41e039134a1f476418be298b9",
+        "revCount": 22,
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/forward_predictor/wldn5.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/mlpds_mit/askcosv2/forward_predictor/wldn5.git"
+      }
+    },
     "mcts": {
       "flake": false,
       "locked": {
@@ -151,6 +167,7 @@
         "context-recommender": "context-recommender",
         "expand-one": "expand-one",
         "fast-filter": "fast-filter",
+        "forward-wldn5": "forward-wldn5",
         "mcts": "mcts",
         "nixpkgs": "nixpkgs",
         "rdchiral-cpp": "rdchiral-cpp",

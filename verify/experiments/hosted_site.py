@@ -58,6 +58,13 @@ and these claims:
   the browser kept. That the conditions *are upstream's* is
   `context_recommender_matches`'s claim.
 
+- *Products are refused by name where the forward predictor was not chosen,
+  and answered by a worker of its own where it was.* The same, for the
+  module behind the Product Prediction tab and "Predict with conditions":
+  20 MB of weights and an RDKit of its own. The filter's own route, which
+  "Get reaction score" asks, is answered either way. That the products
+  *are upstream's* is `forward_wldn5_matches`'s claim.
+
 Upstream's stack is not asked anything, and nothing is seeded: the catalogue
 is built from upstream's four seed files by the conversion that was checked
 against the collection (`docs/equivalence/pricer.md`), cut a vendor a file.
@@ -465,6 +472,56 @@ def hosted_site(x: FlowExperiment, p: Params) -> dict[str, object]:
                 f"{got['first']['conditions'][0]}. The worker's WASM memory is {told['memory'] / 1e6:.0f} MB. Ended and asked again: the same "
                 f"answer in {got['reloaded']['ms']} ms, no host asked. Not a reaction: a failed task, and the bar says why. "
                 "The cleaned route answers; a v2 route is a 501 by name",
+            )
+        )
+
+    # -- the product of a reaction, where the module was chosen ------------------------------
+    what = "products are refused by name where the forward predictor was not chosen, and answered by a worker of its own where it was"
+    module = "forward_wldn5"
+    bare = _steps(first).get("products", {})
+    got = _steps(chose).get("products", {})
+    told, again_told = got.get("told") or {}, got.get("reloaded_told") or {}
+    refusal = (bare.get("first") or {}).get("detail") or ""
+    listed = got.get("status") or {}
+    if bare.get("threw") or got.get("threw"):
+        claims.append(("refuted", what, f"the step threw: {bare.get('threw') or got.get('threw')}"))
+    elif bare.get("chosen") or not bare.get("offered") or bare["first"].get("status") != 422 \
+            or module not in refusal or "MB" not in refusal or "amnesic view" not in refusal:
+        claims.append(("refuted", what, f"a bare visit, asked for a product: {bare}"))
+    elif module not in chose["init"]["before"]["profile"].get("modules", []) \
+            or "kept" not in chose["init"]["after"]["notes"].get(module, ""):
+        claims.append(("refuted", what, f"the link's first screen: {chose['init']['before']['profile']}, {chose['init']['after']['notes']}"))
+    elif chose["init"]["failed"] or len(chose["init"]["unplugged"]) != 2:
+        claims.append(("undecided", what, f"it did not run with both hosts stopped: {chose['init']['failed']}, {chose['init']['unplugged']}"))
+    elif (got.get("first") or {}).get("state") != "SUCCESS" or got["first"].get("said") != 200 or not got.get("shape"):
+        claims.append(("refuted", what, f"asked as the frontend asks, with the module chosen: {got.get('first')}"))
+    elif got["first"]["products"][0]["outcome"] != "Cc1ccc(-c2ccccc2)cc1":
+        claims.append(("refuted", what, f"a Suzuki coupling's first product: {got['first']['products'][0]}"))
+    elif sorted(listed.get("available_model_names") or []) != ["pistachio", "uspto_500k"]:
+        claims.append(("refuted", what, f"what the frontend lists the models from: {listed}"))
+    elif not got.get("same") or not got.get("unloaded") or not got.get("reloaded_same"):
+        claims.append(("refuted", what, f"asked again {got.get('same')}, unloaded {got.get('unloaded')}, loaded again {got.get('reloaded_same')}"))
+    elif told.get("data", {}).get("requests") or again_told.get("data", {}).get("requests") \
+            or not again_told.get("data", {}).get("fromStoreBytes"):
+        claims.append(("refuted", what, f"the worker's data: {told.get('data')}, and started again {again_told.get('data')}"))
+    elif (got.get("other_model") or {}).get("state") != "SUCCESS" or (got.get("too_small") or {}).get("said") != 500:
+        claims.append(("refuted", what, f"the other model {got.get('other_model')}, and too few atoms {got.get('too_small')}"))
+    elif (got.get("other_backend") or {}).get("status") != 501 or not isinstance((got.get("score") or {}).get("score"), float):
+        claims.append(("refuted", what, f"another backend {got.get('other_backend')}, the filter's score {got.get('score')}"))
+    else:
+        memory = told.get("memory") or {}
+        claims.append(
+            (
+                "confirmed",
+                what,
+                f"a bare visit: 422, {refusal!r}. By a link that names the module, with both hosts gone, a Suzuki coupling with its "
+                f"conditions asked as the frontend's tab asks answered {got['first']['count']} products in {got['first']['ms']} ms, the "
+                f"worker's start and {told['data']['fromStoreBytes'] / 1e6:.0f} MB read from the browser included, and {got['again']['ms']} ms "
+                f"again; the first is {got['first']['products'][0]['outcome']} at {got['first']['products'][0]['prob']:.3f}. The worker's two "
+                f"WASM memories are {((memory.get('networks') or 0) + (memory.get('chemistry') or 0)) / 1e6:.0f} MB, on RDKit {told.get('rdkit')}. "
+                f"Ended and asked again: the same answer in {got['reloaded']['ms']} ms, no host asked. The other model answers in "
+                f"{got['other_model']['ms']} ms; two atoms are an answer that says 500; a sequence backend is a 501 by name; and the "
+                f"filter's own route scores the reaction {got['score']['score']:.3f} in {got['score']['ms']} ms",
             )
         )
 

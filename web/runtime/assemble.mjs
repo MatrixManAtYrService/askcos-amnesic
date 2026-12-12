@@ -225,12 +225,23 @@ export function assembleLazily(io, { models = ["bkms_metabolic"] } = {}) {
     const filterMetaText = await io.text("filter", "meta.json");
     const filter = new modules.fast_filter.Filter(filterMetaText, await io.bytes("filter", "weights.bin"));
 
+    // The filter asked on its own, as upstream's `/fast_filter_evaluate`
+    // asks it: the two strings as given, and the zero fingerprint for one
+    // RDKit cannot read.
+    const filterMeta = JSON.parse(filterMetaText);
+    const filterFp = (part) => {
+      const fp = new Float32Array(filterMeta.fp_len);
+      for (const bit of chem.morganBits(part, filterMeta.fp_radius, filterMeta.fp_len, filterMeta.use_chirality) ?? []) fp[bit] = 1;
+      return fp;
+    };
+    const plausibility = (reactants, product) => filter.score(filterFp(product), filterFp(reactants));
+
     const services = makeServices({
       chem,
       plannerChem,
       templateSets,
       filter,
-      filterMeta: JSON.parse(filterMetaText),
+      filterMeta,
       scorer,
       scorerMeta,
       prices: held.prices,
@@ -239,6 +250,7 @@ export function assembleLazily(io, { models = ["bkms_metabolic"] } = {}) {
 
     return {
       services,
+      plausibility,
       expand: (smiles, options) => expandLive(modules.expand_one, services, smiles, options),
       async search(planner, target, options, expandOptions, seconds = null) {
         if (!planners[planner]) throw new Error(`no planner called ${planner}`);

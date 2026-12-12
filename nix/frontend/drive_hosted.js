@@ -367,6 +367,72 @@
       return out;
     });
 
+    // The product of a reaction, as the frontend's Product Prediction tab
+    // and "Predict with conditions" ask for it: a task, polled. The forward
+    // predictor is a module like the condition recommender, with its own
+    // RDKit beside its networks: refused by name where it was not chosen,
+    // and answered by a worker of its own where it was.
+    await step("products", async () => {
+      const name = "forward_wldn5";
+      const inside = frame.contentWindow;
+      await until("the frontend's fetch", () => inside.amnesicFetch, 180_000);
+      const post = (path, body) =>
+        inside.amnesicFetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const task = async (path, body) => {
+        const started = performance.now();
+        const submitted = await post(path, body);
+        const said = await submitted.json();
+        if (!submitted.ok) return { status: submitted.status, detail: said?.detail ?? null };
+        for (;;) {
+          const polled = await (await inside.amnesicFetch(`/api/legacy/celery/task/${said}/`)).json();
+          if (polled.complete || polled.failed) {
+            return { status: 200, state: polled.state, ms: Math.round(performance.now() - started), output: polled.output ?? null };
+          }
+          await sleep(50);
+        }
+      };
+      // A Suzuki coupling with the conditions the recommender puts first.
+      const asked = { smiles: ["OB(O)c1ccccc1.Brc1ccc(C)cc1"], backend: "wldn5", model_name: "pistachio", reagents: "O=C([O-])[O-].[K+]", solvent: "CCO.O" };
+      const ask = async (body = asked) => {
+        const answer = await task("/api/forward/controller/call-async", body);
+        const rows = answer.output?.result?.[0] ?? null;
+        return { ...answer, output: undefined, said: answer.output?.status_code ?? null, products: rows ? rows.slice(0, 5) : null, count: rows?.length ?? null };
+      };
+      const listed = () => tab.parts.list().find((one) => one.name === name) ?? null;
+      const out = {
+        chosen: (window.amnesicShell.init.profile().modules ?? []).includes(name),
+        offered: Boolean(listed()),
+        first: await ask(),
+      };
+      // What the frontend lists a forward model and its training sets from.
+      const status = await (await inside.amnesicFetch("/api/admin/get-backend-status")).json();
+      out.status = status.modules.find((one) => one.name === name) ?? null;
+      if (out.first.state !== "SUCCESS") return out;
+      out.loaded = listed().loaded;
+      out.told = await tab.parts.told(name);
+      out.again = await ask();
+      out.same = JSON.stringify(out.again.products) === JSON.stringify(out.first.products);
+      out.shape = out.first.products.every((one, i) => one.rank === i + 1 && typeof one.outcome === "string" &&
+        typeof one.score === "number" && typeof one.prob === "number" && typeof one.mol_wt === "number");
+      out.other_model = await ask({ ...asked, model_name: "uspto_500k" });
+      // Too few atoms: upstream's service fails, and its controller's answer says so.
+      out.too_small = await ask({ smiles: ["CO"] });
+      // Ended, its memory is given back; asked again, it starts again from
+      // what this browser kept, with no host there to ask.
+      await tab.parts.stop(name);
+      out.unloaded = !listed().loaded;
+      out.reloaded = await ask();
+      out.reloaded_same = JSON.stringify(out.reloaded.products) === JSON.stringify(out.first.products);
+      out.reloaded_told = await tab.parts.told(name);
+      // A sequence model is another backend, and is not here.
+      const other = await post("/api/forward/controller/call-sync", { ...asked, backend: "augmented_transformer" });
+      out.other_backend = { status: other.status, detail: (await other.json())?.detail ?? null };
+      // "Get reaction score": the filter every search runs on, asked on its own.
+      const scored = await task("/api/fast-filter/call-async", { smiles: [asked.smiles[0], "Cc1ccc(-c2ccccc2)cc1"] });
+      out.score = { state: scored.state, ms: scored.ms, score: scored.output?.result?.score ?? null };
+      return out;
+    });
+
     // Built from a folder, everything above is in the folder's session and
     // was replayed. Something the session does not hold has to be worked
     // out, from the folder's data.

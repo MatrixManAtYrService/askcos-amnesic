@@ -90,7 +90,10 @@ let
     cp ${chem.planner}/chem.mjs ${chem.planner}/chem.wasm $out/planner-chem/
     mkdir -p $out/gateway-chem
     cp ${chem.gateway}/chem.mjs ${chem.gateway}/chem.wasm $out/gateway-chem/
-    for module in expand_one fast_filter scscore mcts retro_star context_recommender; do
+    # The forward predictor's own chemistry: see `nix/chem/forward.cpp`.
+    mkdir -p $out/forward-chem
+    cp ${chem.forward}/chem.mjs ${chem.forward}/chem.wasm $out/forward-chem/
+    for module in expand_one fast_filter scscore mcts retro_star context_recommender forward_wldn5; do
       cp -r ${modulesWasm}/$module $out/module/
     done
     cp ${weights.fastFilter.weights}/meta.json ${weights.fastFilter.weights}/weights.bin $out/filter/
@@ -101,7 +104,7 @@ let
     du -Lshc $out/chem $out/planner-chem $out/gateway-chem $out/module $out/model $out/filter $out/scorer \
             $out/ort $out/duckdb $out/duckdb-extensions $out/catalogue.parquet \
             $out/web $out/amnesic | tail -1 | cut -f1 > $out/.runtime-size
-    for part in chem planner-chem gateway-chem module model filter scorer ort duckdb duckdb-extensions; do
+    for part in chem planner-chem gateway-chem forward-chem module model filter scorer ort duckdb duckdb-extensions; do
       echo "$part $(du -Lsk $out/$part | cut -f1)"
     done > $out/.runtime-parts
     # Everything the host serves, before compression. Not what one visitor

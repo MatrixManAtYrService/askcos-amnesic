@@ -1,0 +1,85 @@
+# Corpus for the WLDN5 forward predictor: what its service is handed as
+# `reactants`, which is the reactants with any reagents and solvents joined
+# on by dots (the controller does that before it asks). Written by hand: the
+# reactions a chemist would ask the product of, upstream's own examples, the
+# cases its product editing has special rules for, and the ways a request can
+# be something else.
+#
+# upstream's examples (the module's README, its test, the gateway's schema)
+CCCCO.CCCCBr
+CCCBr.CCCO
+CS(=N)(=O)Cc1cccc(Br)c1.Nc1cc(Br)ccn1
+CCO.CC(=O)O
+# an esterification, an amide coupling, a Suzuki coupling, a Boc protection
+CC(=O)O.OCC
+CC(=O)Cl.Nc1ccc(O)cc1
+OB(O)c1ccccc1.Brc1ccc(C)cc1
+CC(C)(C)OC(=O)OC(=O)OC(C)(C)C.NCc1ccccc1
+# the same Suzuki coupling with its conditions joined on, as the frontend's
+# "Predict with conditions" sends it
+OB(O)c1ccccc1.Brc1ccc(C)cc1.O=C([O-])[O-].[K+].[K+].CCO.O
+OB(O)c1ccccc1.Brc1ccccc1.c1ccc(P(c2ccccc2)c2ccccc2)cc1.[Pd].O=C([O-])[O-].[Na+].[Na+].Cc1ccccc1
+# a reduction, an oxidation, a Grignard addition, a Wittig, a Diels-Alder
+CC(=O)c1ccccc1.[BH4-].[Na+]
+OCc1ccccc1.O=[Cr](=O)(O)Cl.c1ccncc1
+C[Mg]Br.O=Cc1ccccc1
+O=Cc1ccccc1.C=P(c1ccccc1)(c1ccccc1)c1ccccc1
+C=CC=C.C=CC(=O)OC
+# an SNAr, a reductive amination, a nitration, a hydrogenation, a deprotection
+Fc1ccc([N+](=O)[O-])cc1.C1COCCN1
+O=Cc1ccccc1.NCCc1ccccc1.[BH3-]C#N.[Na+]
+c1ccccc1.O=[N+]([O-])O.OS(=O)(=O)O
+O=[N+]([O-])c1ccccc1.[H][H]
+CC(C)(C)OC(=O)NCc1ccccc1.OC(=O)C(F)(F)F
+# aromatic nitrogens, which the product editing has its own rules for: an
+# alkylation of imidazole and of pyridine, a pyridone, an indole, a tetrazole
+c1cnc[nH]1.CCBr
+c1ccncc1.CI
+O=c1cccc[nH]1.CCI
+c1ccc2[nH]ccc2c1.CC(=O)Cl
+Clc1ccccn1.OC
+c1nn[nH]n1.BrCc1ccccc1
+Oc1ccccn1.CC(=O)Cl
+# phosphorus, sulfur, boron, silicon, magnesium, zinc: each has a charge rule
+c1ccc(P(c2ccccc2)c2ccccc2)cc1.BrCC
+CS(C)=O.CI
+CSc1ccccc1.OO
+B(O)(O)c1ccccc1.OO
+C[Si](C)(C)Cl.OCc1ccccc1
+Br[Mg]c1ccccc1.CC(C)=O
+C[Zn]C.O=Cc1ccccc1
+# charges on the way in: a carboxylate, an ammonium, an azide, a halide
+CC(=O)[O-].[Na+].BrCc1ccccc1
+C[NH3+].[Cl-].CC(=O)Cl
+[N-]=[N+]=[N-].[Na+].BrCCc1ccccc1
+CCCCBr.[I-].[Na+]
+# stereo, which the products are written without
+C[C@H](N)C(=O)O.OCc1ccccc1
+C[C@@H](O)c1ccccc1.CC(=O)Cl
+C/C=C/C.BrBr
+# atom maps: a full set is kept, a partial set is replaced
+[CH3:1][C:2](=[O:3])[OH:4].[OH:5][CH2:6][CH3:7]
+[CH3:1]C(=O)O.OCC
+[CH3:7][C:2](=[O:3])[OH:4].[OH:5][CH2:6][CH3:9]
+# a reaction, of which only the reactants are read
+CC(=O)O.OCC>OS(=O)(=O)O>CCOC(C)=O
+CC(=O)O.OCC>>CCOC(C)=O
+# spelled another way, which is the same molecules
+OC(C)=O.CCO
+# one molecule on its own, and the same molecule twice
+CC(=O)OCC
+CCO.CCO
+# larger: a peptide coupling, a glycosylation-sized pair
+CC(C)C[C@H](NC(=O)OC(C)(C)C)C(=O)O.N[C@@H](Cc1ccccc1)C(=O)OC.CCN=C=NCCCN(C)C.On1nnc2ccccc21
+COc1ccc(CN2CCN(c3ccc(Br)cn3)CC2)cc1.OB(O)c1cccc(C(=O)N2CCOCC2)c1
+# fewer than four atoms: the classifier is asked for eighty scores of fewer
+CO
+C
+CCO
+# an atom with more than ten neighbours cannot be drawn, so none is here; a
+# dative bond is a bond type the ranker has no index for
+[NH3]->[Cu]Cl.CCO
+# the ways a request is not a molecule
+C((.OCC
+c1ccccc.CCO
+not a smiles

@@ -241,5 +241,7 @@ serve(self, {
   precedents: async (list, named = null) => (await need().catalogue()).counted(list, named),
   // A reaction's two fingerprints for the condition recommender, whose
   // model is in a worker of its own and whose chemistry is this one's.
+  // The filter's score of one reaction, for its own route.
+  plausibility: async (reactants, product) => (await need().live()).plausibility(reactants, product),
   reactionBits: async (smiles, params) => reactionBits((await need().scoring()).chem, params, smiles),
 });

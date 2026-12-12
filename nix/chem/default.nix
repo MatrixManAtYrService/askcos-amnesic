@@ -7,7 +7,7 @@
 # (PLAN.md, settled decision 2). `chem` is the default variant and the one the
 # checks use; `chem.variants` holds the others, so a version can be built and
 # measured without changing what everything else depends on.
-{ pkgs, lib, rdchiralSrc }:
+{ pkgs, lib, rdchiralSrc, forwardWeights }:
 let
   emscripten = pkgs.emscripten;
 
@@ -219,6 +219,52 @@ let
     '';
   };
 
+  # The forward predictor's chemistry: see `forward.cpp`. A module of its
+  # own, so that the worker that holds it can be ended. It is checked against
+  # what upstream's own code made of the corpus, which the weights'
+  # derivation recorded.
+  buildForward = rdkit: pkgs.stdenv.mkDerivation {
+    pname = "askcos-forward-chem-wasm";
+    version = "0.1.0";
+    src = lib.fileset.toSource { root = ./.; fileset = lib.fileset.unions [ ./forward.cpp ./forward_test.mjs ]; };
+
+    nativeBuildInputs = [ emscripten pkgs.nodejs ];
+    dontStrip = true;
+    dontFixup = true;
+
+    buildPhase = ''
+      runHook preBuild
+      ${emSetup}
+      mkdir -p out
+      em++ -std=c++20 ${cxxFlags} \
+        -I${rdkit}/include/rdkit -I${rdkit.boost.dev}/include \
+        -DRDK_BUILD_COORDGEN_SUPPORT=OFF \
+        forward.cpp \
+        ${rdkit}/lib/*.a \
+        -lembind \
+        -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createForwardChemModule \
+        -sEXPORTED_RUNTIME_METHODS=HEAPU8 \
+        -sENVIRONMENT=web,worker,node \
+        -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB -sSTACK_SIZE=4MB \
+        -o out/chem.mjs
+      runHook postBuild
+    '';
+
+    doCheck = true;
+    checkPhase = ''
+      runHook preCheck
+      node forward_test.mjs out/chem.mjs ${forwardWeights}
+      runHook postCheck
+    '';
+
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out
+      cp out/chem.mjs out/chem.wasm $out/
+      runHook postInstall
+    '';
+  };
+
   # The default tracks the RDKit the committed recording was made with, which
   # is what makes the comparison exact: at the same version a fingerprint
   # difference is a failure rather than an allowance, and the comparator says
@@ -241,4 +287,10 @@ variants.${default} // {
   planner = variants.${planner};
   # Upstream's gateway is on the planners' release (`Dockerfile_app`).
   gateway = buildGateway rdkits.${planner};
+  # Upstream's WLDN5 service is on the model services' release, as the
+  # default is. `forwardVariants` holds the others: the one at nixpkgs'
+  # release is the one the recording was made with, and so the one whose
+  # build holds every product to upstream's.
+  forward = buildForward rdkits.${default};
+  forwardVariants = lib.mapAttrs (_: buildForward) rdkits;
 }

@@ -41,6 +41,9 @@ let
     scorerDir = "${weights.scscore.weights}";
     # The condition recommender's weights: read when a step first asks it.
     contextDir = "${weights.contextRecommender.weights}";
+    # The forward predictor's weights and its own chemistry, likewise.
+    forwardDir = "${weights.forwardWldn5.weights}";
+    forwardChemDir = "${chem.forward}";
     duckdbDir = "${duckdb.node}";
     ortDir = "${ort}";
     pricerDir = "${pricerFiles}";
