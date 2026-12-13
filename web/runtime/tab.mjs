@@ -23,6 +23,7 @@ import { loadStore, makeStore } from "../../amnesic/state.mjs";
 import { Refused } from "../../amnesic/dispatch.mjs";
 import { NAME as CONDITIONS, makeConditions } from "./context.mjs";
 import { NAME as FORWARD, makeForward } from "./forward.mjs";
+import { NAME as MAPPER, makeMapper } from "./mapper.mjs";
 import { makeGateway } from "./gateway.mjs";
 
 // The memory of a page with a set loaded, at or above which the set waits
@@ -211,7 +212,11 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
   // forgets the permission when it is reloaded. Stopping one ends its
   // worker, which is the only way its memory comes back, and the next
   // request starts it again from what this browser kept.
-  const WORKERS = { [CONDITIONS]: "web/runtime/context_worker.mjs", [FORWARD]: "web/runtime/forward_worker.mjs" };
+  const WORKERS = {
+    [CONDITIONS]: "web/runtime/context_worker.mjs",
+    [FORWARD]: "web/runtime/forward_worker.mjs",
+    [MAPPER]: "web/runtime/mapper_worker.mjs",
+  };
   const chosen = new Set(parts ?? []);
   const running = {};
   const start = (name) =>
@@ -286,10 +291,20 @@ export async function bootTab({ base, models = null, sources = [], build = {}, e
     },
     weigh: (smiles) => runtime.chemistry("exactMolWt", smiles),
   });
+  const mapper = makeMapper({
+    async mapper({ load = true } = {}) {
+      const started = await asked(MAPPER, load);
+      if (!started) return null;
+      return {
+        map: (...args) => started.remote.call("map", ...args),
+        reactingAtoms: (...args) => started.remote.call("reactingAtoms", ...args),
+      };
+    },
+  });
   // The modules this build's data has, whether or not they were chosen:
   // what the gateway's status lists.
   const here = (info.parts ?? []).map((part) => part.name);
-  const gateway = makeGateway({ runtime, store, jobs, models: info.models, withheld, conditions, forward, here });
+  const gateway = makeGateway({ runtime, store, jobs, models: info.models, withheld, conditions, forward, mapper, here });
 
   // -- the session file ---------------------------------------------------------
   // Saving is the store as it stands. Loading reads a file's operations into

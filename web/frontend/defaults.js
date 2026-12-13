@@ -9,7 +9,8 @@
 //
 // So a visitor with no saved settings is given saved settings: upstream's
 // defaults, with the template set this build holds, an iteration bound, and
-// reacting atoms not asked for.
+// reacting atoms asked for only where the atom mapper was chosen: asked of a
+// page without it, one step is refused by name.
 // Settings a visitor has saved are never touched, and nothing is patched in
 // the frontend; this writes what its own settings panel would write.
 //
@@ -23,7 +24,7 @@
   const ITERATIONS = 30;
 
   // `src/store/init/settings.js`, at the flake's pin.
-  const pathPlanner = (model) => ({
+  const pathPlanner = (model, atoms = false) => ({
     retro_backend_options: [
       {
         retro_backend: "template_relevance",
@@ -50,15 +51,16 @@
       classification_threshold: 0.2,
     },
     extract_template: false,
-    // Upstream's default is `true`: one step then maps atoms with a mapper
-    // this build does not have. A search never obeys it either way.
-    return_reacting_atoms: false,
+    // Upstream's default is `true`: one step then maps every precursor's
+    // atoms, with a module a visitor chooses (`atom_map_rxnmapper`). A
+    // search never obeys it either way.
+    return_reacting_atoms: atoms,
     selectivity_check: false,
   });
 
-  const treeBuilder = (model) => ({
+  const treeBuilder = (model, atoms = false) => ({
     backend: "mcts",
-    expand_one_options: { template_max_count: 1000, template_max_cum_prob: 0.999, ...pathPlanner(model) },
+    expand_one_options: { template_max_count: 1000, template_max_cum_prob: 0.999, ...pathPlanner(model, atoms) },
     build_tree_options: {
       buyable_logic: "and",
       buyables_source: null,
@@ -131,6 +133,7 @@
     return {
       model: tree?.expand_one_options?.retro_backend_options?.[0]?.retro_model_name ?? null,
       iterations: tree?.build_tree_options?.max_iterations ?? null,
+      atoms: decoded(storage, "interactive_path_planner_settings")?.return_reacting_atoms ?? null,
     };
   }
 
@@ -138,11 +141,12 @@
   // and an iteration bound. Whatever else the visitor had changed in the
   // frontend's own settings panel goes: this is the way back to settings a
   // search is known to run with.
-  // `iterations` null is the clock.
-  function start(storage, { model, iterations = null }) {
-    const tree = treeBuilder(model);
+  // `iterations` null is the clock. `atoms` is whether one step asks for
+  // its reacting atoms, which is upstream's default and needs the mapper.
+  function start(storage, { model, iterations = null, atoms = false }) {
+    const tree = treeBuilder(model, atoms);
     tree.build_tree_options.max_iterations = iterations;
-    storage.setItem("interactive_path_planner_settings", encodeURIComponent(JSON.stringify(pathPlanner(model))));
+    storage.setItem("interactive_path_planner_settings", encodeURIComponent(JSON.stringify(pathPlanner(model, atoms))));
     storage.setItem("tree_builder_settings", encodeURIComponent(JSON.stringify(tree)));
   }
 

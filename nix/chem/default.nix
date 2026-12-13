@@ -265,6 +265,52 @@ let
     '';
   };
 
+  # The atom mapper's chemistry: see `mapper.cpp`. A module of its own, for
+  # the forward predictor's reasons. Its own test is of the string handling
+  # and of cases worked by hand; whether it is upstream's is held to a
+  # recording of upstream's own interpreter, in `nix/atom_map_rxnmapper`.
+  buildMapper = rdkit: pkgs.stdenv.mkDerivation {
+    pname = "askcos-mapper-chem-wasm";
+    version = "0.1.0";
+    src = lib.fileset.toSource { root = ./.; fileset = lib.fileset.unions [ ./mapper.cpp ./mapper_test.mjs ]; };
+
+    nativeBuildInputs = [ emscripten pkgs.nodejs ];
+    dontStrip = true;
+    dontFixup = true;
+
+    buildPhase = ''
+      runHook preBuild
+      ${emSetup}
+      mkdir -p out
+      em++ -std=c++20 ${cxxFlags} \
+        -I${rdkit}/include/rdkit -I${rdkit.boost.dev}/include \
+        -DRDK_BUILD_COORDGEN_SUPPORT=OFF \
+        mapper.cpp \
+        ${rdkit}/lib/*.a \
+        -lembind \
+        -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createMapperChemModule \
+        -sEXPORTED_RUNTIME_METHODS=HEAPU8 \
+        -sENVIRONMENT=web,worker,node \
+        -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB -sSTACK_SIZE=4MB \
+        -o out/chem.mjs
+      runHook postBuild
+    '';
+
+    doCheck = true;
+    checkPhase = ''
+      runHook preCheck
+      node mapper_test.mjs out/chem.mjs
+      runHook postCheck
+    '';
+
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out
+      cp out/chem.mjs out/chem.wasm $out/
+      runHook postInstall
+    '';
+  };
+
   # The default tracks the RDKit the committed recording was made with, which
   # is what makes the comparison exact: at the same version a fingerprint
   # difference is a failure rather than an allowance, and the comparator says
@@ -292,5 +338,10 @@ variants.${default} // {
   # release is the one the recording was made with, and so the one whose
   # build holds every product to upstream's.
   forward = buildForward rdkits.${default};
+  # The mapper's, at the default and at the release upstream's service pins.
+  # Only the two old releases: `mapper.cpp` calls the SMILES writer as they
+  # declare it.
+  mapper = buildMapper rdkits.${default};
+  mapperVariants = lib.mapAttrs (_: buildMapper) (lib.getAttrs [ "2020.09.5" "2021.03.5" ] rdkits);
   forwardVariants = lib.mapAttrs (_: buildForward) rdkits;
 }

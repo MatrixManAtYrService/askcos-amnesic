@@ -247,6 +247,37 @@ def steps(target: str, model: str, budget: int, raw: Path, result_id: str, user:
                 "tolerance": 1e-4,
                 "known": {"result.*.model_metadata.*.source.template":
                           "the template's own record is not beside a precursor"}})
+    # The same step asked as upstream's frontend asks it: every precursor
+    # atom-mapped against the target by `atom_map_rxnmapper`, and the
+    # target's atoms that change said beside it. Not yet run on a fermenter.
+    with_atoms = {**one_step, "return_reacting_atoms": True, "atom_map_backend": "rxnmapper"}
+    out.append({"name": "one step, with reacting atoms",
+                "upstream": {"method": "POST", "url": "/api/tree-search/expand-one/call-sync", "body": with_atoms,
+                             "token": True},
+                "port": {"method": "POST", "url": "/api/tree-search/expand-one/call-sync", "body": with_atoms},
+                "tolerance": 1e-4,
+                "known": {"result.*.model_metadata.*.source.template":
+                          "the template's own record is not beside a precursor"}})
+
+    # The atom mapper's own routes: the controller's mapped reactions, and
+    # the wrapper's with their confidence.
+    mapper = "/api/atom-map/controller/call-sync"
+    wrapper = "/api/atom-map/rxnmapper/call-sync"
+    out.append(_same("atom map, the controller", "POST", mapper, {"smiles": [REACTION, FORWARD[1] + ">>CC(=O)Nc1ccc(O)cc1"]}))
+    out.append(_same("atom map, the controller's other prefix", "POST", "/api/atom-map/call-sync", {"smiles": [REACTION]}))
+    out.append(_same("atom map, the wrapper", "POST", wrapper, {"smiles": [REACTION]}, tolerance=1e-4))
+    out.append(_same("atom map, one that cannot be mapped among those that can", "POST", mapper,
+                     {"smiles": ["C((>>CC", REACTION]}))
+    out.append(_same("atom map, the wrapper, nothing that can be mapped", "POST", wrapper, {"smiles": ["C((>>CC"]},
+                     ignore=words))
+    out.append(_same("atom map, nothing that can be mapped", "POST", mapper, {"smiles": ["C((>>CC"]}, lens="status"))
+    out.append(_same("atom map, with no reactions said", "POST", mapper, {}, lens="status"))
+    out.append(_same("atom map, a backend there is none of", "POST", mapper,
+                     {"smiles": [REACTION], "backend": "other"}, lens="status"))
+    out.append(_same("atom map, a backend that is not in this build", "POST", mapper,
+                     {"smiles": [REACTION], "backend": "indigo"}, lens="status",
+                     known={"status": "upstream fails on a backend its stack did not start, 500; the port refuses "
+                                      "one it has not ported, 501"}))
 
     planner = crossed.default_options(fuzz.PLANNERS["mcts"])
     search = {

@@ -64,7 +64,9 @@ const planner = ({ el, runtime, say, reloadApp }) => {
           onclick: () => {
             const count = iterations.value.trim() === "" ? null : Number(iterations.value);
             if (count !== null && (!Number.isInteger(count) || count < 1)) return say("iterations has to be a whole number, 1 or more, or empty for thirty seconds", true);
-            defaults.start(localStorage, { model: set.value, iterations: count });
+            // Reacting atoms stay as they were saved, unless nothing here answers them.
+            const atoms = Boolean(now.atoms) && runtime.parts.list().some((one) => one.name === "atom_map_rxnmapper" && one.allowed);
+            defaults.start(localStorage, { model: set.value, iterations: count, atoms });
             reloadApp();
             say(`searches start from ${set.value} ${count === null ? "for thirty seconds" : `at ${count} iterations`}`);
           },

@@ -433,6 +433,78 @@
       return out;
     });
 
+    // The atoms that change in each precursor, as the frontend's one step
+    // asks for them by default (`return_reacting_atoms`). The atom mapper is
+    // a module like the two above, with its own RDKit and a graph ONNX
+    // Runtime runs: one step that asks for it is refused by the module's
+    // name where it was not chosen, and where it was, every precursor comes
+    // back mapped against the target.
+    await step("reacting atoms", async () => {
+      const name = "atom_map_rxnmapper";
+      const inside = frame.contentWindow;
+      await until("the frontend's fetch", () => inside.amnesicFetch, 180_000);
+      const post = (path, body) =>
+        inside.amnesicFetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const one = { smiles: "CC(=O)OCC", retro_backend_options: expandOptions.retro_backend_options, return_reacting_atoms: true };
+      const ask = async (body = one) => {
+        const started = performance.now();
+        const submitted = await post("/api/tree-search/expand-one/call-async", body);
+        const said = await submitted.json();
+        if (!submitted.ok) return { status: submitted.status, detail: said?.detail ?? null };
+        for (;;) {
+          const polled = await (await inside.amnesicFetch(`/api/legacy/celery/task/${said}/`)).json();
+          if (polled.complete || polled.failed) {
+            const rows = polled.output?.result ?? null;
+            const ester = rows?.find((row) => row.outcome === "CC(=O)O.CCO")?.reaction_properties ?? null;
+            return {
+              status: 200,
+              state: polled.state,
+              ms: Math.round(performance.now() - started),
+              precursors: rows?.length ?? null,
+              mapped: rows?.filter((row) => row.reaction_properties.mapped_smiles).length ?? null,
+              with_atoms: rows?.filter((row) => row.reaction_properties.reacting_atoms.length).length ?? null,
+              ester: ester && { mapped_smiles: ester.mapped_smiles, reacting_atoms: ester.reacting_atoms },
+              all: rows?.map((row) => [row.outcome, row.reaction_properties.mapped_smiles, row.reaction_properties.reacting_atoms]) ?? null,
+            };
+          }
+          await sleep(50);
+        }
+      };
+      const listed = () => tab.parts.list().find((part) => part.name === name) ?? null;
+      const out = {
+        chosen: (window.amnesicShell.init.profile().modules ?? []).includes(name),
+        offered: Boolean(listed()),
+        // What one step starts from, as the first screen wrote it.
+        asks_by_default: window.amnesicDefaults.starting(localStorage).atoms,
+        first: await ask(),
+      };
+      const status = await (await inside.amnesicFetch("/api/admin/get-backend-status")).json();
+      out.status = status.modules.find((part) => part.name === name) ?? null;
+      // Not asked for, one step is what it was whether or not the mapper is here.
+      const plain = await ask({ ...one, return_reacting_atoms: false });
+      out.unasked = { status: plain.status, precursors: plain.precursors, mapped: plain.mapped };
+      if (out.first.state !== "SUCCESS") return out;
+      out.loaded = listed().loaded;
+      out.told = await tab.parts.told(name);
+      out.again = await ask();
+      out.same = JSON.stringify(out.again.all) === JSON.stringify(out.first.all);
+      // The mapper's own route, which is what anything else that wants a
+      // reaction mapped asks.
+      const route = await post("/api/atom-map/controller/call-sync", { smiles: ["CC(=O)O.CCO>>CCOC(C)=O"] });
+      out.route = { status: route.status, body: await route.json() };
+      const other = await post("/api/atom-map/controller/call-sync", { smiles: ["CC(=O)O.CCO>>CCOC(C)=O"], backend: "indigo" });
+      out.other_backend = { status: other.status, detail: (await other.json())?.detail ?? null };
+      // Ended, its memory is given back; asked again, it starts again from
+      // what this browser kept, with no host there to ask.
+      await tab.parts.stop(name);
+      out.unloaded = !listed().loaded;
+      out.reloaded = await ask();
+      out.reloaded_same = JSON.stringify(out.reloaded.all) === JSON.stringify(out.first.all);
+      out.reloaded_told = await tab.parts.told(name);
+      for (const kept of ["first", "again", "reloaded"]) delete out[kept].all;
+      return out;
+    });
+
     // Built from a folder, everything above is in the folder's session and
     // was replayed. Something the session does not hold has to be worked
     // out, from the folder's data.

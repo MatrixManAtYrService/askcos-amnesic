@@ -62,6 +62,7 @@
             fastFilterWeights = weights.fastFilter.weights;
             contextWeights = weights.contextRecommender.weights;
             forwardWeights = weights.forwardWldn5.weights;
+            mapperWeights = weights.atomMapRxnmapper.weights;
           };
           harness = import ./nix/checks {
             inherit pkgs lib inputs chem weights upstream;
@@ -93,6 +94,10 @@
           };
           forwardRun = import ./nix/forward_wldn5 {
             inherit pkgs lib chem weights;
+            modulesWasm = modules.wasm;
+          };
+          mapperRun = import ./nix/atom_map_rxnmapper {
+            inherit pkgs lib chem weights ort;
             modulesWasm = modules.wasm;
           };
           expandOneRun = import ./nix/expand_one {
@@ -137,12 +142,12 @@
           };
         in
         f {
-          inherit system pkgs upstream weights chem modules harness browser data scscoreRun fastFilterRun contextRun forwardRun
+          inherit system pkgs upstream weights chem modules harness browser data scscoreRun fastFilterRun contextRun forwardRun mapperRun
             expandOneRun mctsRun retroStarRun duckdb pricerRun liveRun frontend;
         });
     in
     {
-      packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun, contextRun, forwardRun
+      packages = forAllSystems ({ upstream, weights, chem, modules, browser, scscoreRun, fastFilterRun, contextRun, forwardRun, mapperRun
         , expandOneRun, mctsRun, retroStarRun, duckdb, pricerRun, liveRun, frontend, ... }:
         upstream.packages // frontend.packages // {
           default = upstream.packages.upstream-stack;
@@ -176,6 +181,11 @@
           forward-wldn5-run = forwardRun;
           forward-wldn5-run-pinned = forwardRun.runPinned;
           forward-chem = chem.forward;
+          # The atom mapper: RXNMapper's graph, its chemistry, and a run.
+          atom-map-rxnmapper-weights = weights.atomMapRxnmapper.weights;
+          atom-map-rxnmapper-run = mapperRun;
+          atom-map-rxnmapper-run-pinned = mapperRun.runPinned;
+          mapper-chem = chem.mapper;
           forward-chem-nixpkgs = chem.forwardVariants."2025.03.6";
           expand-one-run = expandOneRun.run;
           expand-one-smoke = expandOneRun.check;
@@ -210,12 +220,15 @@
           (name: drv: { type = "app"; program = "${drv}/bin/${name}"; })
           (harness.apps // browser.apps // frontend.apps));
 
-      checks = forAllSystems ({ harness, modules, chem, pricerRun, expandOneRun, mctsRun, retroStarRun, liveRun, data, contextRun, forwardRun, ... }:
+      checks = forAllSystems ({ harness, modules, chem, pricerRun, expandOneRun, mctsRun, retroStarRun, liveRun, data, contextRun, forwardRun, mapperRun, ... }:
         harness.checks // {
           # The condition recommender under wasm with the models' chemistry:
           # its probes answered, and both routes answering a reaction.
           context-recommender-smoke = contextRun.check;
           forward-wldn5-smoke = forwardRun.check;
+          # The atom mapper, whole, against upstream's own interpreters'
+          # recording of the corpus: every line the same.
+          atom-map-rxnmapper-smoke = mapperRun.check;
           # Data by hash: a host serving other bytes is refused by name, and
           # what was fetched once is not asked for again.
           data-check = data.check;

@@ -71,7 +71,7 @@ started · ⏸ deferred, with the reason in PLAN.md
 | `pmi_calculator` | process mass intensity | ported | ☐ | — |
 | `molecular_complexity` | complexity measures; off by default in the search | ported | ☐ | — |
 | `reaction_classification` | reaction class, Pistachio-trained | converted | ☐ | — |
-| `atom_map_rxnmapper` | IBM RXNMapper, an ALBERT transformer | converted | ⏸ | — |
+| `atom_map_rxnmapper` | the atoms that change in each precursor of one step, which upstream's frontend asks of every one: IBM RXNMapper, an ALBERT transformer | converted (the network) + ported (the tokenizer, the mapping, the chemistry either side); a module chosen on the first screen, in a worker of its own | ◑ | [287 reactions: the same question to the network, the same mapping, the same mapped reaction and the same reacting atoms in every one, confidence within 2.7e-6; against a recording of upstream's own interpreters on a laptop, not yet the running service](docs/equivalence/atom_map_rxnmapper.md) |
 | `ocsr_molscribe` | image to structure | converted, with a decoding loop | ⏸ | — |
 
 ### What the gateway does itself

@@ -70,7 +70,10 @@ nothing.
   all three by name, and a first click that is refused is a poor
   introduction. So the settings a visitor starts from are upstream's with
   `bkms_metabolic`, `max_iterations: 30` and `return_reacting_atoms: false`.
-  The 30 is this project's number; upstream has none.
+  The 30 is this project's number; upstream has none. Since 2026-12-12
+  there is an atom mapper, a module a visitor chooses
+  ([atom_map_rxnmapper.md](atom_map_rxnmapper.md)): where it was chosen
+  the settings start with `return_reacting_atoms: true`, as upstream's do.
 
 ## The routes, and how each stands to upstream's
 
@@ -102,7 +105,8 @@ Three things about upstream were found while writing these, and are kept:
   send `false` to `expand_one` whatever they were asked
   (`api/expand_one_api.py`), and the frontend asks for `true`. So a search
   here reads it and ignores it, as upstream's does; one step obeys it
-  upstream, and here refuses it.
+  upstream, and here obeys it where the atom mapper was chosen and refuses
+  it, naming the module, where it was not.
 - **The gateway's default for Retro\* is the value network on**, where the
   module's own default is off. A request that does not say has asked for
   it. The port treated a missing value as off until this stage, which was

@@ -1088,6 +1088,69 @@ followed. What is worth a paragraph:
   keeps what the module calls: 1.2 MB of code. The memory is Emscripten's
   initial heap.
 
+## 6k. The third model, and a decision made on two things that were not so (2026-12-12)
+
+The refusal on the bar this time was `POST
+/api/tree-search/expand-one/call-async: not in this build: the
+request.return_reacting_atoms`, seen by the user on the live site.
+`docs/equivalence/atom_map_rxnmapper.md` has what followed. What is worth a
+paragraph:
+
+- **The decision not to port it rested on two guesses.** "An ALBERT
+  transformer behind a pip package that fetches its own weights", "the
+  weights' terms are unread", "the item likeliest to miss the date". Read:
+  the weights are inside the wheel, 3 MB, and the wheel is MIT. Nothing is
+  fetched. The model is one shared layer applied twelve times, of which
+  one head of one layer is read. It was ported in one sitting, most of it reading.
+  The lesson is the plan's own, applied late: phase 4 was "six models"
+  until the modules were read and it was two.
+- **A tokenizer that works by an accident of `hasattr`.** `transformers`
+  lower-cases the text when `hasattr(self, "do_lower_case")` and it is
+  true; `BertTokenizer` defaults it to true. `SmilesTokenizer` subclasses
+  it and would feed the network `cco`, except that in 4.46.3 the attribute
+  is a property that reads the basic tokenizer's, RXNMapper replaces the
+  basic tokenizer with its own, which has none, the property raises
+  `AttributeError`, and `hasattr` says false. Nothing in rxnmapper asks for
+  that. Upstream's Dockerfile pins neither `transformers` nor
+  rxn-chem-utils, so which release is underneath is whatever pip resolved
+  on the day of the build. **A candidate for an issue upstream, and
+  rxnmapper's rather than ASKCOS's**; not filed.
+- **Two RDKits read one numbering.** The mapper (RDKit 2020.09.5) numbers
+  the product's atoms in the order it writes them. `expand_one` (RDKit
+  2022.09.5) turns the numbers back into the target's atoms with its own
+  `_smilesAtomOutputOrder`. It works where the two releases order a
+  molecule alike. On 287 reactions they did for every target, and did not
+  for one reactant, which shows only as a spelling. Where they differ for
+  a target, upstream highlights the wrong atoms and nothing says so. The
+  port has one RDKit for both and cannot have the fault; it also cannot
+  reproduce it. **A candidate for an issue upstream**; not filed, and not
+  yet seen to happen.
+- **An allowance that swallowed a broken build.** The one spelling
+  difference needed an allowance, and the first one written was "the same
+  compounds carrying the same set of numbers". Run against a build with
+  the neighbour multiplier at 1, it passed 67 different mappings as
+  respellings. The project's rule that every allowance has a perturbation
+  aimed at it is what found this, the same day. It is now both sides
+  read and written by one RDKit and compared as strings.
+- **Converted this time, where the last four were ported.** The other
+  models were dense layers whose surroundings were the work. This one is a
+  transformer, and what is around it is small; ONNX Runtime Web was
+  already in the page for the template sets. 20 ms a reaction on one
+  thread under node. The conversion does not import `transformers`:
+  nixpkgs has version 5, and the network written out in forty lines of
+  PyTorch is easier to hold to the checkpoint than a library two major
+  versions from upstream's.
+- **A local stand-in for upstream that the tooling would not run.** The
+  first attempt at a reference was the wheels from PyPI on a Nix Python,
+  run from a scratch directory; the agent's own permission check refused
+  to execute downloaded packages there. What was used instead is better:
+  the module's own conda environment, which the upstream stack had already
+  resolved, through `upstream-python-rxnmapper`. It is upstream's
+  `transformers`, which is the one fact that mattered.
+- **`write` is taken.** A C++ function of that name in an Emscripten
+  module collides with `unistd.h`'s through embind's template deduction,
+  and the error is "couldn't infer template argument".
+
 ## 7. Open, as of this date
 
 - Thirty seconds of search on a slow machine: how many iterations, and
@@ -1129,3 +1192,18 @@ followed. What is worth a paragraph:
 - The 93 s laptop search under a debugger-attached tab (5c).
 - A merge of a loaded file into a page with its own work, on the fermenter.
 - The fetch-failure signs in `stages.FETCH_FAILURES` are a guess.
+
+- The atom mapper against the running service on x86: the steps are in
+  `routes.py` and have not been run.
+- Whether a bare visit should have the atom mapper ticked: it is 3 MB and
+  upstream's default asks for it, and every other module is off unless
+  chosen. The user's call.
+- A target RDKit 2020.09.5 and 2022.09.5 order differently, where
+  upstream's highlight would be of the wrong atoms.
+- The atom mapper's memory in a browser with ONNX Runtime's included,
+  and the highlight seen in the frontend: the hosted site could not be
+  driven on the laptop on 2026-12-12 (`browser-hosted` fails at the first
+  screen, from the commit before the mapper too; the disk was 98% full
+  and that was not shown to be why).
+- A saved one step shown in a browser without the mapper: refused, where
+  it might be shown without its highlight.

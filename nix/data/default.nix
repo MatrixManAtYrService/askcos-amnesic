@@ -19,6 +19,11 @@ let
   # The forward predictor's two WASM memories with both models loaded, as
   # its worker reported them in a browser (docs/equivalence/forward_wldn5.md).
   forwardMemory = 109510656;
+  # The atom mapper's two WASM memories as its worker reported them in a
+  # browser (docs/equivalence/atom_map_rxnmapper.md): the tokenizer and
+  # mapping's, and its own RDKit's. ONNX Runtime's own memory, with a 3 MB
+  # graph in it, is not in this figure.
+  mapperMemory = 68288512;
 
   # manifest.mjs beside the two files it imports.
   tool = pkgs.runCommand "amnesic-manifest-tool" { } ''
@@ -101,6 +106,24 @@ let
       files = {
         "forward/meta.json" = "${weights.forwardWldn5.weights}/meta.json";
         "forward/weights.bin" = "${weights.forwardWldn5.weights}/weights.bin";
+      };
+    };
+    # The atom mapper: IBM's RXNMapper as a 3 MB graph and its vocabulary.
+    # What one step's reacting atoms are made with.
+    atom_map_rxnmapper = part {
+      name = "atom_map_rxnmapper";
+      kind = "module";
+      does = "the atoms that change in each precursor of one step (IBM RXNMapper)";
+      inherit (weights.atomMapRxnmapper) licence tier;
+      derived_from = {
+        name = "rxnmapper 0.3.0 (PyPI), models/transformers/albert_heads_8_uspto_all_1310k";
+        url = weights.atomMapRxnmapper.wheel.url;
+        sha256 = weights.atomMapRxnmapper.wheel.outputHash;
+      };
+      memory = mapperMemory;
+      files = {
+        "mapper/meta.json" = "${weights.atomMapRxnmapper.weights}/meta.json";
+        "mapper/model.onnx" = "${weights.atomMapRxnmapper.weights}/model.onnx";
       };
     };
     # Six rows, so that a page with nothing else answers. The real catalogue
@@ -301,7 +324,7 @@ in
   allSets = lib.attrNames sets;
   allCatalogues = lib.attrNames vendors;
   allPrecedents = lib.attrNames precedentSeed;
-  allModules = [ "context_recommender" "forward_wldn5" ];
+  allModules = [ "atom_map_rxnmapper" "context_recommender" "forward_wldn5" ];
   inherit byVendor precedentFiles;
 
   # A run's own catalogue, handed to a page as data it names: a manifest

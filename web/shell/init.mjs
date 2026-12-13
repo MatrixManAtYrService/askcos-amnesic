@@ -487,7 +487,15 @@ export function startInit({ root, site, base, files = null, defaults = null, boo
       localStorage.setItem(REMEMBERED, canonical(profile));
       // What a search starts from is the frontend's to keep; it is written
       // when a visitor chose it here, and left alone on a later visit.
-      if (first && defaults && profile.start.set) defaults.start(localStorage, { model: profile.start.set, iterations: profile.start.iterations });
+      if (first && defaults && profile.start.set) {
+        defaults.start(localStorage, {
+          model: profile.start.set,
+          iterations: profile.start.iterations,
+          // One step asks for its reacting atoms, as upstream's does, where
+          // the module that answers was chosen.
+          atoms: (profile.modules ?? []).includes("atom_map_rxnmapper"),
+        });
+      }
       remembered = profile;
       state = "fetched";
       return made;

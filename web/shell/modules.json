@@ -1,15 +1,15 @@
 {
   "atom_map_indigo": {
     "state": "not here",
-    "why": "nothing here maps atoms"
+    "why": "not ported; atom_map_rxnmapper is the mapper here"
   },
   "atom_map_rxnmapper": {
-    "state": "not here",
-    "why": "nothing here maps atoms"
+    "state": "here",
+    "why": "where it was chosen on the first screen or allowed under Datasets; one step's reacting atoms and the atom mapping routes"
   },
   "atom_map_wln": {
     "state": "not here",
-    "why": "nothing here maps atoms"
+    "why": "not ported; atom_map_rxnmapper is the mapper here"
   },
   "cluster": {
     "state": "not here",

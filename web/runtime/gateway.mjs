@@ -35,6 +35,7 @@ import { FAILURE, PENDING, STARTED, SUCCESS } from "../../amnesic/jobs.mjs";
 import { canonical, contentHash, sha256 } from "../../amnesic/digest.mjs";
 import { conditionRoutes } from "./context.mjs";
 import { filterRoutes, forwardRoutes } from "./forward.mjs";
+import { mapperRoutes } from "./mapper.mjs";
 import { upstreamResults } from "./expand.mjs";
 import { frontendRoutes } from "./frontend.mjs";
 
@@ -253,9 +254,11 @@ export const answerHash = (text) => contentHash(JSON.parse(text));
 // none, its paths are the dispatcher's 501 like any other not here.
 //
 // `forward` is the forward predictor's (`forward.mjs`'s `makeForward`),
-// likewise. `here` names the modules with data of their own that this
-// build has, for the status route to list.
-export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"], withheld = () => null, conditions = null, forward = null, here = [] }) {
+// likewise, and `mapper` the atom mapper's (`mapper.mjs`'s `makeMapper`),
+// which a one-step expansion asks for its reacting atoms. `here` names the
+// modules with data of their own that this build has, for the status route
+// to list.
+export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"], withheld = () => null, conditions = null, forward = null, mapper = null, here = [] }) {
   const gate = (expandOptions) => {
     for (const backend of expandOptions.backends) {
       const why = withheld(backend.retro_model_name);
@@ -337,7 +340,7 @@ export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"],
 
   if (runtime.chemistry) {
     routes.push(...frontendRoutes({
-      runtime, store, jobs, models, search, here,
+      runtime, store, jobs, models, search, here, mapper,
       translate: (planner, body) => {
         const translated = translate(planner, body, models);
         gate(translated.expandOptions);
@@ -350,6 +353,7 @@ export function makeGateway({ runtime, store, jobs, models = ["bkms_metabolic"],
 
   if (conditions) routes.push(...conditionRoutes({ conditions, jobs }));
   if (forward) routes.push(...forwardRoutes({ forward, jobs }));
+  if (mapper) routes.push(...mapperRoutes({ mapper, jobs }));
   if (runtime.plausibility) routes.push(...filterRoutes({ plausibility: runtime.plausibility, jobs }));
 
   const missing = [];

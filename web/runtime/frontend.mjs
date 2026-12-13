@@ -32,6 +32,7 @@ import { Refused } from "../../amnesic/dispatch.mjs";
 import { contentHash } from "../../amnesic/digest.mjs";
 import { upstreamResults } from "./expand.mjs";
 import { DESCRIPTION as FORWARD_DESCRIPTION, MODELS as FORWARD_MODELS, NAME as FORWARD } from "./forward.mjs";
+import { DESCRIPTION as MAPPER_DESCRIPTION, NAME as MAPPER } from "./mapper.mjs";
 import { tooltipRoutes } from "./tooltips.mjs";
 
 // Upstream's guest. Nobody logs in to a page that has no server; every route
@@ -53,6 +54,7 @@ const modulesOf = (models, here = []) => [
   // Listed where the build's data has it, chosen or not: the frontend
   // offers a forward model and its training sets from this.
   ...(here.includes(FORWARD) ? [{ name: FORWARD, description: FORWARD_DESCRIPTION, models: FORWARD_MODELS }] : []),
+  ...(here.includes(MAPPER) ? [{ name: MAPPER, description: MAPPER_DESCRIPTION, models: [] }] : []),
 ];
 
 // -- `standardize_result_tb` ---------------------------------------------------------
@@ -158,7 +160,7 @@ async function draw(runtime, query) {
 }
 
 export function frontendRoutes({
-  runtime, store, jobs, models, search, translate, expansionOptions, only, answerHash, here = [],
+  runtime, store, jobs, models, search, translate, expansionOptions, only, answerHash, here = [], mapper = null,
   now = () => new Date(), newId = () => crypto.randomUUID(),
 }) {
   const molwts = async (result) => {
@@ -243,8 +245,13 @@ export function frontendRoutes({
   // already made is answered from its recording and one made here is there
   // for a search.
   //
-  // On this path upstream does obey `return_reacting_atoms`, with an atom
-  // mapper this build does not have, so asking for it is refused.
+  // On this path upstream does obey `return_reacting_atoms`: every precursor
+  // is atom-mapped against the target, and the target's atoms that change
+  // are said beside it. That is the atom mapper's (`mapper.mjs`), where the
+  // build's data has it and a visitor chose it; `atoms` says whether this
+  // request asks for it. It is not part of what an expansion is kept as:
+  // the recording is the search's, which never asks, and the mapping is
+  // made again for a result that is shown again.
   function expansionOf(body) {
     if (!body || typeof body !== "object") throw new Refused(422, "an expansion needs a JSON body");
     only("the request", body, [
@@ -254,8 +261,16 @@ export function frontendRoutes({
     ]);
     if (typeof body.smiles !== "string" || body.smiles === "") throw new Refused(422, "smiles: field required");
     // Upstream's default is on, so a request that does not say has asked.
-    const asked = { ...body, return_reacting_atoms: body.return_reacting_atoms ?? true };
-    return { smiles: body.smiles, options: expansionOptions(asked, "the request", body.fast_filter_threshold) };
+    const atoms = Boolean(body.return_reacting_atoms ?? true);
+    if (atoms) {
+      if (!mapper) throw new Refused(422, `not in this build: the request.return_reacting_atoms, which needs ${MAPPER}`);
+      const backend = body.atom_map_backend ?? "rxnmapper";
+      if (backend !== "rxnmapper") {
+        throw new Refused(501, `not in this build: the atom mapping backend ${backend}; rxnmapper is`);
+      }
+    }
+    const options = expansionOptions({ ...body, return_reacting_atoms: false }, "the request", body.fast_filter_threshold);
+    return { smiles: body.smiles, options, atoms };
   }
 
   // What the route's answer has that a search's recording of the same
@@ -285,7 +300,7 @@ export function frontendRoutes({
     })) ?? null;
 
   async function expandOne(body) {
-    const { smiles, options } = expansionOf(body);
+    const { smiles, options, atoms } = expansionOf(body);
     const key = await contentHash({ smiles, options });
     const held = store.get("expansions", key);
     let expanded;
@@ -299,6 +314,15 @@ export function frontendRoutes({
       }
     }
     const result = asTheRouteGivesIt(upstreamResults(expanded), body.retro_backend_options ?? []);
+    if (atoms && result?.length) {
+      // `expand_one_controller.py`: each precursor as it is answered, `>>`,
+      // and the target as it was asked.
+      const made = await mapper.reactingAtoms(smiles, result.map((one) => one.outcome));
+      result.forEach((one, at) => {
+        one.reaction_properties.mapped_smiles = made[at].mapped_smiles;
+        one.reaction_properties.reacting_atoms = made[at].reacting_atoms;
+      });
+    }
     const response = result
       ? { status_code: 200, message: "expand_one.call_raw() successfully executed.", result }
       : { status_code: 500, message: `${expanded.answer.outcome}: ${expanded.answer.why ?? ""}`.trim(), result: null };
@@ -336,8 +360,10 @@ export function frontendRoutes({
     {
       method: "POST",
       path: "/api/tree-search/expand-one/call-async",
-      handle: ({ body }) => {
-        expansionOf(body);
+      // A mapper that may not be asked is refused at the door, with what
+      // allowing it costs, and not after the expansion it would follow.
+      handle: async ({ body }) => {
+        if (expansionOf(body).atoms) await mapper.allowed();
         return jobs.submit("tree-search/expand-one", () => expandOne(body));
       },
     },

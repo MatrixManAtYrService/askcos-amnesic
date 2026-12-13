@@ -44,6 +44,9 @@ let
     # The forward predictor's weights and its own chemistry, likewise.
     forwardDir = "${weights.forwardWldn5.weights}";
     forwardChemDir = "${chem.forward}";
+    # The atom mapper's graph and its own chemistry, likewise.
+    mapperDir = "${weights.atomMapRxnmapper.weights}";
+    mapperChemDir = "${chem.mapper}";
     duckdbDir = "${duckdb.node}";
     ortDir = "${ort}";
     pricerDir = "${pricerFiles}";

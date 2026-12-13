@@ -33,6 +33,7 @@ const { makeGateway } = await at("web/runtime/gateway.mjs");
 const { standardize } = await at("web/runtime/frontend.mjs");
 const { loadRecommender, makeConditions } = await at("web/runtime/context.mjs");
 const { loadPredictor, makeForward, NAME: FORWARD } = await at("web/runtime/forward.mjs");
+const { loadMapper, makeMapper, NAME: MAPPER } = await at("web/runtime/mapper.mjs");
 
 const runtime = await loadRuntime(dirs, { model });
 console.error(`ask: loaded ${JSON.stringify(runtime.versions)}`);
@@ -62,6 +63,14 @@ const forward = makeForward({
   },
   weigh: async (smiles) => runtime.gateway.chemistry("exactMolWt", smiles),
 });
+// The atom mapper, likewise.
+let mapping = null;
+const mapper = makeMapper({
+  async mapper({ load = true } = {}) {
+    if (!load) return null;
+    return mapping ??= loadMapper(nodeIo(dirs));
+  },
+});
 const gateway = makeGateway({
   runtime: {
     search: (...args) => runtime.search(...args),
@@ -82,7 +91,8 @@ const gateway = makeGateway({
   models: [model, ...Object.keys(dirs.modelDirs).filter((name) => name !== model).sort()],
   conditions,
   forward,
-  here: [FORWARD],
+  mapper,
+  here: [FORWARD, MAPPER],
 });
 
 const steps = readFileSync(resolve(stepsPath), "utf8")

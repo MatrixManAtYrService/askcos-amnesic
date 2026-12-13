@@ -144,6 +144,20 @@ serve(channel.port1, {
 const remote = client(channel.port2);
 const store = makeStore({ build: { versions: runtime.versions }, datasets: runtime.datasets });
 const jobs = makeJobs();
+// The atom mapper: in the process here, where a page has it in a worker of
+// its own, and not chosen until a check below allows it.
+const mapping = { allowed: false, loads: 0, held: null };
+const { loadMapper, makeMapper } = await at("web/runtime/mapper.mjs");
+const mapper = makeMapper({
+  async mapper({ load = true } = {}) {
+    if (!mapping.allowed) {
+      const { Refused } = await at("amnesic/dispatch.mjs");
+      throw new Refused(422, "the module atom_map_rxnmapper was not chosen for this session");
+    }
+    if (!load) return null;
+    return mapping.held ??= (mapping.loads++, loadMapper(nodeIo(dirs)));
+  },
+});
 const gateway = makeGateway({
   runtime: {
     search: (...args) => remote.call("search", ...args),
@@ -159,6 +173,7 @@ const gateway = makeGateway({
   store,
   jobs,
   models: [model],
+  mapper,
 });
 
 // Upstream's `MCTSInput` as `verify/askcos_verify/endtoend.py` sends it.
@@ -393,10 +408,14 @@ check("an unported path says so", elsewhere.status === 501 && gateway.missing.le
   const clean = (one) => JSON.parse(JSON.stringify(one));
   const mapped = await post("/api/tree-search/expand-one/call-async", clean(step("CCOC(C)=O", { return_reacting_atoms: true })));
   check(
-    "one step with reacting atoms, which needs an atom mapper, is refused by name",
-    mapped.status === 422 && mapped.body.detail.includes("return_reacting_atoms"),
+    "one step with reacting atoms, where the atom mapper was not chosen, is refused at the door by the module's name",
+    mapped.status === 422 && mapped.body.detail.includes("atom_map_rxnmapper") && mapping.loads === 0,
     mapped.body.detail
   );
+  const otherMapper = await post("/api/tree-search/expand-one/call-async",
+    clean(step("CCOC(C)=O", { return_reacting_atoms: true, atom_map_backend: "wln" })));
+  check("and with a mapper that is not in this build, by that mapper's name",
+    otherMapper.status === 501 && otherMapper.body.detail.includes("wln"), otherMapper.body.detail);
   const livedBefore = expansions;
   const stepped = await post("/api/tree-search/expand-one/call-sync", clean(step("CCOC(C)=O")));
   const precursors = stepped.body.result ?? [];
@@ -416,6 +435,64 @@ check("an unported path says so", elsewhere.status === 501 && gateway.missing.le
       store.keys("expansions").length > 0,
     `${freshDone.output?.result?.length} precursor set(s)`
   );
+
+  // The atom mapper, chosen: one step is answered with each precursor
+  // mapped against the target and the target's atoms that change, which is
+  // what upstream's frontend asks of every one step. The expansion is the
+  // one a search already made; only the mapping is new.
+  {
+  mapping.allowed = true;
+  const livedMapped = expansions;
+  const atoms = await post("/api/tree-search/expand-one/call-sync", clean(step("CCOC(C)=O", { return_reacting_atoms: true })));
+  const ester = (atoms.body.result ?? []).find((one) => one.outcome === "CC(=O)O.CCO")?.reaction_properties;
+  const numbered = (smiles) => [...(smiles ?? "").matchAll(/:(\d+)\]/g)].map((found) => Number(found[1])).sort((a, b) => a - b);
+  check(
+    "one step with reacting atoms says, for each precursor, the reaction mapped and the target's atoms that change",
+    atoms.status === 200 && atoms.body.status_code === 200 && atoms.body.result.length === precursors.length &&
+      expansions === livedMapped && mapping.loads === 1 &&
+      atoms.body.result.every((one) => Array.isArray(one.reaction_properties.reacting_atoms)) &&
+      // Ethyl acetate from acetic acid and ethanol: the ester oxygen and the
+      // carbonyl carbon, as the target was written (C C O C(C)=O: atoms 3 and 4).
+      JSON.stringify(ester?.reacting_atoms.slice().sort()) === "[3,4]" &&
+      JSON.stringify(numbered(ester?.mapped_smiles.split(">>")[1])) === "[1,2,3,4,5,6]",
+    JSON.stringify(ester)
+  );
+  const unasked = await post("/api/tree-search/expand-one/call-sync", clean(step("CCOC(C)=O")));
+  check("and asked without them, it is what it was: nothing mapped",
+    unasked.body.result.every((one) => one.reaction_properties.mapped_smiles === "" && one.reaction_properties.reacting_atoms.length === 0));
+  const asTask = await post("/api/tree-search/expand-one/call-async", clean(step("CCOC(C)=O", { return_reacting_atoms: undefined })));
+  await jobs.idle();
+  const asTaskDone = (await get(`/api/legacy/celery/task/${asTask.body}/`)).body;
+  check("a request that does not say has asked for them, as upstream's default is",
+    asTaskDone.complete === true && asTaskDone.output.result.some((one) => one.reaction_properties.reacting_atoms.length > 0));
+
+  // The mapper's own routes.
+  const reaction = "CC(=O)O.CCO>>CCOC(C)=O";
+  const viaController = await post("/api/atom-map/controller/call-sync", { smiles: [reaction, "not a reaction"] });
+  check("the atom mapping controller answers a mapped reaction for each, and null for what cannot be mapped",
+    viaController.status === 200 && viaController.body.status_code === 200 && viaController.body.result[1] === null &&
+      JSON.stringify(numbered(viaController.body.result[0].split(">>")[1])) === "[1,2,3,4,5,6]",
+    JSON.stringify(viaController.body));
+  const viaWrapper = await post("/api/atom-map/rxnmapper/call-sync", { smiles: [reaction] });
+  check("the wrapper under it answers the confidence as well",
+    viaWrapper.body.result?.[0]?.mapped_rxn === viaController.body.result[0] &&
+      viaWrapper.body.result[0].confidence > 0.5 && viaWrapper.body.result[0].confidence <= 1,
+    JSON.stringify(viaWrapper.body));
+  const nothingMapped = await post("/api/atom-map/rxnmapper/call-sync", { smiles: ["not a reaction"] });
+  check("nothing mapped is an answer that says it failed", nothingMapped.status === 200 && nothingMapped.body.status_code === 500 && nothingMapped.body.result === null);
+  for (const [what, path, sent, status] of [
+    ["nothing mapped, through the controller", "/api/atom-map/call-sync", { smiles: ["not a reaction"] }, 500],
+    ["a mapper that is not in this build", "/api/atom-map/controller/call-sync", { smiles: [reaction], backend: "indigo" }, 501],
+    ["a backend there is none of", "/api/atom-map/controller/call-sync", { smiles: [reaction], backend: "other" }, 422],
+    ["a backend said to the wrapper", "/api/atom-map/rxnmapper/call-sync", { smiles: [reaction], backend: "rxnmapper" }, 422],
+    ["no reactions said", "/api/atom-map/controller/call-sync", {}, 422],
+    ["fragment bonds, which this build does not read", "/api/atom-map/controller/call-sync", { smiles: ["[Na+]~[Cl-]>>[Na+].[Cl-]"] }, 501],
+  ]) {
+    const answer = await post(path, sent);
+    check(`${what} is a ${status}`, answer.status === status, `${answer.status} ${JSON.stringify(answer.body).slice(0, 160)}`);
+  }
+  check("the mapper was loaded once", mapping.loads === 1);
+  }
 
   // What the planner asks about each molecule it puts on the canvas.
   const scored = await post("/api/scscore/batch/call-sync", { smiles: ["CCO", "CCO.c1ccccc1"] });

@@ -111,6 +111,32 @@ in
     '';
   };
 
+  # IBM's RXNMapper (`atom_map/rxnmapper`), which is what upstream's
+  # `expand_one` asks for the atoms that change in each precursor. Upstream's
+  # service is `pip install rxnmapper==0.3.0` and `RXNMapper()`: the model is
+  # inside the wheel, so the wheel's hash is the pin. The wheel's LICENSE is
+  # MIT ("Copyright 2020 RXN4Chemistry team"), and so is the module's.
+  atomMapRxnmapper = rec {
+    name = "atom_map_rxnmapper";
+    licence = "MIT (the rxnmapper wheel's LICENSE, which the model ships inside)";
+    bundle = true;
+    tier = "open";
+    wheel = pkgs.fetchurl {
+      url = "https://files.pythonhosted.org/packages/c4/89/2942b36d92b394ea9e26812b7e29d261c14a0d8fb91bfc5df3e22eb0ca2e/rxnmapper-0.3.0-py3-none-any.whl";
+      hash = "sha256-2uDNJpp87ufIHlmwRQ09mv6D9hQBXRfHycBTgGAuUos=";
+    };
+    source = pkgs.runCommand "rxnmapper-0.3.0-model" { nativeBuildInputs = [ pkgs.unzip ]; } ''
+      unzip -q ${wheel} 'rxnmapper/models/*' 'rxnmapper-0.3.0.dist-info/LICENSE' -d wheel
+      mkdir -p $out
+      cp wheel/rxnmapper/models/transformers/albert_heads_8_uspto_all_1310k/{config.json,pytorch_model.bin,vocab.txt} $out/
+      cp wheel/rxnmapper-0.3.0.dist-info/LICENSE $out/LICENSE
+    '';
+    weights = pkgs.runCommand "atom-map-rxnmapper-onnx" { nativeBuildInputs = [ convertPython ]; } ''
+      python ${./convert_rxnmapper.py} ${source} ${../../corpus/fast_filter.txt} $out
+      cp ${source}/LICENSE $out/LICENSE
+    '';
+  };
+
   templateRelevance = {
     bkms_metabolic = mar {
       name = "bkms_metabolic";

@@ -1,5 +1,5 @@
 # Rust module crates: native tests, and wasm-bindgen builds for the browser.
-{ pkgs, lib, scscoreWeights, fastFilterWeights, contextWeights, forwardWeights }:
+{ pkgs, lib, scscoreWeights, fastFilterWeights, contextWeights, forwardWeights, mapperWeights }:
 let
   src = ../../modules;
   cargoLock.lockFile = ../../modules/Cargo.lock;
@@ -26,6 +26,10 @@ let
     # a corpus, on TensorFlow, at every stage between the two halves of the
     # chemistry.
     FORWARD_WLDN5_WEIGHTS = forwardWeights;
+    # And `the_probes_tokenize_as_python_does` of the atom mapper, which
+    # holds its tokenizer to Python's own regular expression and the
+    # vocabulary over 48 real reactions.
+    ATOM_MAP_RXNMAPPER_WEIGHTS = mapperWeights;
     # Only the library crates matter here; there is nothing to install.
     postInstall = "mkdir -p $out";
   };

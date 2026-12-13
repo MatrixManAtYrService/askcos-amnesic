@@ -126,6 +126,13 @@ precursor, not a route or a number. The frontend's default here stays
 It is the first candidate for the rule each port now follows (PLAN.md,
 phase 8).
 
+**Changed 2026-12-12.** The mapper was ported at the user's asking
+([atom_map_rxnmapper.md](atom_map_rxnmapper.md)). Two things above turned
+out otherwise when read: the weights are inside the `rxnmapper` wheel,
+which is MIT, and are 3 MB; nothing is fetched from anywhere else. One
+step now answers with reacting atoms where a visitor chose the module, and
+the frontend's default is `true` there and `false` elsewhere.
+
 ## The claims
 
 All on the fermenter, 2026-12-10. Every claim of every run below is
