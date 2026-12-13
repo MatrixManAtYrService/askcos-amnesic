@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy: ASKCOS, amnesic</title>
+    <style>
+      body { font: 16px/1.55 system-ui, sans-serif; max-width: 44rem; margin: 3rem auto; padding: 0 1.25rem; color: #1d2433; }
+      h1 { font-size: 1.6rem; margin-bottom: 0.25rem; }
+      h2 { font-size: 1.15rem; margin-top: 2rem; }
+      .lede { color: #4a5468; margin-top: 0; }
+      code { font-size: 0.92em; }
+      #build { color: #4a5468; font-size: 0.9rem; margin-top: 2.5rem; border-top: 1px solid #d8dce4; padding-top: 1rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Privacy statement</h1>
+    <p class="lede">For ASKCOS, amnesic: upstream ASKCOS running entirely in your browser,
+      on amnesic-app-framework.</p>
+
+    <h2>Nothing you enter is sent to a server</h2>
+    <p>This page is static files. The searches and the models they call, the
+      chemistry and the catalogue lookups all run in this tab. The molecules you
+      type, the routes found and the settings you choose are never sent anywhere.
+      This build makes no request to any ASKCOS service, including MIT's.</p>
+
+    <h2>What whoever hosts this page can still see</h2>
+    <p>A web server sees which files a browser asks for. Whoever runs the
+      server hosting this page can see what any web host can: your IP address,
+      the time, your browser, and which files were fetched. Which model and data
+      files were fetched shows which parts of the app you used and which datasets
+      you enabled, but not what you searched for.</p>
+    <p>The models and the catalogue may be held by a different host from the
+      page. That host sees the same things a web host does, and no more: the
+      data is fetched in pieces named by a hash of their contents, so the
+      names say which dataset was fetched and nothing about what was asked of
+      it. Each piece is checked against its name before it is used, so a host
+      cannot substitute other data without the page refusing it. The amnesic
+      view's Datasets panel says which hosts were asked.</p>
+    <p>Every data file is downloaded whole, the buyables catalogue included,
+      so no host can tell which molecules were looked up. No build reads only
+      the parts of a file that a search needs: because such files are sorted,
+      the parts read could show roughly which entries were looked up.</p>
+    <p>Nothing is fetched until you approve it. The first screen lists what
+      would be fetched, from which host and on what terms; before you approve,
+      the page has asked its own host for that screen and nothing else. Once
+      everything approved has arrived the page asks no host for anything
+      more, and can be used with the network unplugged. A browser checks by
+      itself, now and then, whether a site's service worker has changed; that
+      request says nothing about what you did.</p>
+    <p>A link to this page can carry a configuration: which template sets,
+      and what a search starts from. It is in the part of the address after
+      the <code>#</code>, which a browser does not send to any host. It holds
+      nothing that was searched for.</p>
+    <p>This statement describes the software. How long a host keeps its
+      logs is up to that host.</p>
+
+    <h2>What stays on this device after you close the tab</h2>
+    <p>"Amnesic" means the work in progress is forgotten when the tab closes.
+      Some things are kept on this device:</p>
+    <ul>
+      <li><strong>ASKCOS's own browser storage.</strong> Upstream's frontend
+        saves your settings, its colour theme, your recent search history and the
+        last target you searched for in the browser's local storage. This page
+        adds a guest label in place of a login, and the configuration you last
+        approved on the first screen, so that it is not asked again.</li>
+      <li><strong>The app's files.</strong> The service worker keeps a copy of
+        the app, and the page keeps a copy of the code that answers in place
+        of a server, so that it opens and runs without a host.</li>
+      <li><strong>The data that was downloaded.</strong> The models and the
+        catalogue are kept in this site's private storage in the browser, so
+        that a second visit asks no host for them. They are the same for
+        everyone and hold nothing about what you did with them, though they
+        do show which datasets were fetched.</li>
+    </ul>
+    <p>None of this leaves the device. To remove it, clear this site's data in
+      your browser's settings.</p>
+
+    <h2>Keeping your work, on purpose</h2>
+    <p>You can download a session file to keep your work and load it again
+      later. It holds what you entered and what was found. It is a file on your
+      computer, and nobody else has it unless you give it to them.</p>
+
+    <h2>No third parties</h2>
+    <p>Apart from the data's host, described above, the page loads nothing
+      from any other host: no analytics, no advertising, no fonts from a font
+      service. Links in the page, such as
+      to source code, go elsewhere only when you click them.</p>
+
+    <h2>Upstream ASKCOS</h2>
+    <p>The ASKCOS service hosted by MIT has
+      <a href="https://askcos-docs.mit.edu/guide/Privacy-&-Terms-of-Service/ASKCOS-Privacy-Statement.html">its
+      own privacy statement</a>, which applies there and not here.</p>
+
+    <p id="build">This statement describes the build named in the page's footer.</p>
+    <script src="../amnesic-build.js"></script>
+    <script>
+      const b = globalThis.amnesicBuild;
+      if (b) {
+        document.getElementById("build").textContent =
+          `This statement describes askcos-amnesic ${b.amnesicRev}, built on ASKCOS ${b.askcosVersion} ` +
+          `(askcos2_core ${String(b.upstreamRev).slice(0, 7)}).`;
+      }
+    </script>
+  </body>
+</html>

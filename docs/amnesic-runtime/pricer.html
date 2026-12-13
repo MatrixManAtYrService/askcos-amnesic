@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>askcos2_amnesic: the buyables catalogue in a tab</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+        margin: 0 auto; padding: 2rem 1.5rem; max-width: 62rem;
+      }
+      h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 .25rem; }
+      p.sub { margin: 0 0 1.5rem; opacity: .7; }
+      .row { display: flex; gap: .5rem; margin-bottom: 1rem; flex-wrap: wrap; }
+      input { flex: 1 1 24rem; padding: .4rem .6rem; font: inherit; }
+      button { padding: .4rem .9rem; font: inherit; }
+      pre {
+        background: color-mix(in srgb, currentColor 7%, transparent);
+        padding: .75rem; border-radius: 4px; overflow: auto; margin: 0 0 1rem;
+      }
+      #log { max-height: 22rem; }
+      #results { max-height: 30rem; }
+      a { color: inherit; }
+    </style>
+  </head>
+  <body>
+    <h1>Is it purchasable, and for how much, entirely in this tab</h1>
+    <p class="sub">
+      DuckDB-WASM in a worker over the buyables catalogue as Parquet, the
+      pricer rules as wasm-bindgen. The host served static files and nothing
+      else &mdash; the query engine, its parquet extension and the catalogue
+      all came from this origin. <a href="./index.html">one retro step</a>
+    </p>
+
+    <div class="row">
+      <input id="smiles" value="CCO" aria-label="SMILES" />
+      <button id="one" disabled>one molecule</button>
+      <button id="corpus" disabled>the corpus</button>
+    </div>
+
+    <pre id="log"></pre>
+    <pre id="results"></pre>
+
+    <script type="module" src="./pricer.mjs"></script>
+  </body>
+</html>

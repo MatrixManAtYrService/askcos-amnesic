@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ASKCOS, amnesic</title>
+    <link rel="icon" href="../favicon.ico" />
+  </head>
+  <body>
+    <script src="../amnesic-defaults.js"></script>
+    <script type="module">
+      // The runtime's code is kept in a cache once a visitor has approved it
+      // (`web/shell/init.mjs`), and the service worker answers from there.
+      // A cache of another build is dropped here, before anything is read
+      // from it. With no host to ask, what is kept is used as it is.
+      const site = new URL("../", location.href);
+      try {
+        const listed = await (await fetch(new URL("amnesic-files.json", site), { cache: "no-cache" })).json();
+        if (localStorage.getItem("amnesicCode") !== listed.rev) {
+          localStorage.removeItem("amnesicCode");
+          await globalThis.caches?.delete("amnesic-code");
+        }
+        window.amnesicFiles = listed;
+      } catch {
+        window.amnesicFiles = null;
+      }
+      await import("../amnesic-runtime/web/shell/main.mjs");
+    </script>
+  </body>
+</html>
